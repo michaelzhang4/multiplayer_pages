@@ -1,6 +1,6 @@
 // Hanabi table: partner's hand with the hint pad on top, the five fireworks in the middle, my hand face down below.
 // The view only ever knows what view(state, seat) reveals. Every control stays where it is and one click is one move.
-import { el, render } from '../../core/dom.js';
+import { clamp, el, render } from '../../core/dom.js';
 import { COPIES, FUSES, MAX_CLUES, RANKS, SUITS, legal, suitMax, touched } from './logic.js';
 import { burstSVG, fuseSVG, lanternSVG, symbolSVG } from './art.js';
 
@@ -98,15 +98,24 @@ export function mount(root, api) {
 
   // ------------------------------------------------------------ cards
 
-  const faceHTML = (c) => `<span class="hb-face suit-${c.suit}"><span class="hb-rank">${c.rank}</span>${symbolSVG(c.suit)}${burstSVG(c.suit, c.rank, c.rank)}</span>`;
+  // The host's page sends what is shown here, and it could send anything: only known suits and plain numbers get into markup.
+  const vetted = (c) => ({ suit: SUITS.includes(c?.suit) ? c.suit : null, rank: RANKS.includes(c?.rank) ? c.rank : null });
+  function faceHTML(c) {
+    const { suit, rank } = vetted(c);
+    return suit && rank ? `<span class="hb-face suit-${suit}"><span class="hb-rank">${rank}</span>${symbolSVG(suit)}${burstSVG(suit, rank, rank)}</span>` : '';
+  }
 
   /** My card, face down: exactly what I was told. Colour and number together are the card itself. */
-  function backHTML({ suit, rank }) {
+  function backHTML(told) {
+    const { suit, rank } = vetted(told);
     if (suit && rank) return faceHTML({ suit, rank });
     return `<span class="hb-face hb-back${suit ? ` is-suited suit-${suit}` : ''}">${suit ? symbolSVG(suit) : ''}${rank ? `<span class="hb-rank">${rank}</span>` : ''}</span>`;
   }
 
-  const toldHTML = ({ suit, rank }) => (suit ? `<i class="suit-${suit}">${symbolSVG(suit)}</i>` : '') + (rank ? `<b>${rank}</b>` : '');
+  function toldHTML(told) {
+    const { suit, rank } = vetted(told);
+    return (suit ? `<i class="suit-${suit}">${symbolSVG(suit)}</i>` : '') + (rank ? `<b>${rank}</b>` : '');
+  }
   const toldWords = ({ suit, rank }) => [suit, rank].filter(Boolean).join(' ') || 'nothing';
 
   function newCard(seat, id) {
@@ -179,7 +188,8 @@ export function mount(root, api) {
 
   function paintSky() {
     for (const suit of SUITS) {
-      const col = columns[suit], height = state.fireworks[suit], top = suitMax(state, suit);
+      const upTo5 = (n) => clamp(Math.trunc(Number(n)) || 0, 0, 5); // goes into markup below, see vetted()
+      const col = columns[suit], height = upTo5(state.fireworks[suit]), top = upTo5(suitMax(state, suit));
       const gone = RANKS.map((r) => state.discard.filter((c) => c.suit === suit && c.rank === r).length);
       const key = JSON.stringify([height, top, gone]);
       if (key === col.key) continue;

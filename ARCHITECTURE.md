@@ -212,7 +212,9 @@ Runtime variables on `:root`: `--p0`, `--p1` (player colours by seat), `--me`, `
 ## House rules
 
 - Vanilla ES modules, modern evergreen browsers. No framework, no runtime CDN requests.
-- Player names and any partner-supplied text are untrusted: text nodes only, never `innerHTML`. Validate incoming messages.
+- Everything from the partner's page is untrusted, including the state a host sends: names and text go into text nodes only, and a value
+  from the state enters markup only after checking it against a fixed list or as a number. The Content-Security-Policy in `index.html`
+  is the second lock: no inline scripts or handlers, no code from elsewhere. `tests/e2e/safety.mjs` plays a hostile partner.
 - Never rely on colour alone. Keyboard focus visible. Respect `prefers-reduced-motion`.
 - `data-testid` on every control a test needs.
 - UI copy: plain, short, sentence case. Say what a button does.
