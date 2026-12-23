@@ -1,5 +1,7 @@
 // Real-network test of js/core/net: two browsers, public brokers and relays, real WebRTC.
 // Usage: node tests/e2e/net.mjs [name-filter] [--port=5101]     exits 1 if any check fails
+import http from 'node:http';
+import net from 'node:net';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
 
@@ -18,8 +20,48 @@ function check(name, ok, info = '') {
 const server = await startServer(port).catch(() => null); // already running is fine too
 const browser = await chromium.launch({ channel: 'chrome' });
 
-async function open(room, role, cid, mode, { context, blockPorts, deaf } = {}) {
-  const ctx = context ?? await browser.newContext();
+/**
+ * One player's internet connection, as a proxy that can go silent without closing anything. That is what happens when
+ * somebody walks out of the Wi-Fi or a laptop sleeps, and "offline" in the browser does not imitate it: there every
+ * connection closes at once. (The direct link does not use the proxy, see blockDirect and killDirect.)
+ */
+async function startLine() {
+  const tunnels = new Set();
+  const retries = [0, 1000, 3000, 7000, 15000]; // when an operating system repeats an unanswered connection attempt
+  let up = true;
+  const flow = (t, out, back) => { if (t.dead) return; t.page[out ? 'resume' : 'pause'](); t.server[back ? 'resume' : 'pause'](); };
+  const proxy = http.createServer((req, res) => { res.writeHead(405); res.end(); });
+  proxy.on('connect', (req, page) => {
+    page.on('error', () => {});
+    const dial = (n) => {
+      if (page.destroyed) return;
+      if (!up) { if (n + 1 < retries.length) setTimeout(dial, retries[n + 1] - retries[n], n + 1); return; }
+      const at = req.url.lastIndexOf(':');
+      const server = net.connect(Number(req.url.slice(at + 1)), req.url.slice(0, at));
+      const t = { page, server, dead: false };
+      const end = () => { tunnels.delete(t); page.destroy(); server.destroy(); };
+      server.on('error', end); server.on('close', end); page.on('close', end);
+      server.on('data', (d) => page.write(d)); page.on('data', (d) => server.write(d));
+      flow(t, false, false);
+      server.on('connect', () => { page.write('HTTP/1.1 200 OK\r\n\r\n'); if (up) flow(t, true, true); });
+      tunnels.add(t);
+    };
+    dial(0);
+  });
+  await new Promise((ok) => proxy.listen(0, '127.0.0.1', ok));
+  return {
+    settings: { server: `http://127.0.0.1:${proxy.address().port}`, bypass: 'localhost,127.0.0.1' },
+    down() { up = false; for (const t of tunnels) flow(t, false, false); },
+    /** Back on another network: new connections work, the old ones never say another word. */
+    elsewhere() { up = true; for (const t of tunnels) t.dead = true; },
+    /** What is open keeps receiving, but nothing sent over it arrives any more. */
+    mute() { for (const t of tunnels) { flow(t, false, true); t.dead = true; } },
+    close() { for (const t of tunnels) { t.page.destroy(); t.server.destroy(); } proxy.close(); },
+  };
+}
+
+async function open(room, role, cid, mode, { context, blockPorts, deaf, line } = {}) {
+  const ctx = context ?? await browser.newContext(line ? { proxy: line.settings } : {});
   const page = await ctx.newPage();
   // A firewall that only lets https ports through. (One broker does listen on 443, so it is blocked by name.)
   if (blockPorts) await page.routeWebSocket(/:8\d\d\d\/|eclipseprojects/, (ws) => ws.close());
@@ -223,6 +265,40 @@ const tests = {
       await page.evaluate(() => T.t.debug.blockDirect(false));
       check('halfdirect: and returns to the direct link later', await onPath(page, 'p2p', 40000));
       await s.close();
+    }
+  },
+
+  /** Connections that are open but dead. Before they were checked properly, a game stood still for 17 to 42 s here. */
+  async outage() {
+    for (const [name, mode, who, seconds, limit] of [
+      ['the guest moves to another network', 'relay', ['guest'], 3, 8000],
+      ['both lose the network for 12 s, the direct link too', 'auto', ['host', 'guest'], 12, 8000],
+      ['what the host sends no longer arrives, on any path', 'auto', ['host'], 0, 12000],
+    ]) {
+      const line = { host: await startLine(), guest: await startLine() };
+      const s = await pair(mode, { line: line.host }, { line: line.guest });
+      const pages = [s.host, s.guest];
+      const all = (fn, arg) => Promise.all(pages.map((p) => p.evaluate(fn, arg)));
+      await Promise.all(pages.map((p) => (mode === 'auto' ? onPath(p, 'p2p') : connected(p))));
+      await sleep(1500);
+      const say = () => all(() => T.t.send({ n: ++T.sent }));
+      if (mode === 'auto') await all(() => T.t.debug.blockDirect(true));
+      for (const w of who) { if (seconds) line[w].down(); else line[w].mute(); }
+      await say();
+      await sleep(seconds * 1000);
+      if (seconds) for (const w of who) line[w].elsewhere();
+      if (mode === 'auto') await all(() => { T.t.debug.killDirect(); T.t.debug.blockDirect(false); });
+      const t0 = Date.now();
+      await say();
+      const flowing = await Promise.all(pages.map((p) => until(p, () => T.got.length >= 2 && T.t.status.phase === 'connected', null, 45000)));
+      const ms = Date.now() - t0;
+      const ends = await all(() => ({ got: T.got, peers: T.peers.length }));
+      check(`outage: ${name}: playing again within ${limit / 1000} s`, flowing.every(Boolean) && ms < limit, `${ms} ms`);
+      check(`outage: ${name}: nothing lost, no extra peer event`, ends.every((e) => inOrder(e.got, 2) && e.peers === 1));
+      if (ms >= limit) { await dump('host', s.host); await dump('guest', s.guest); }
+      if (mode === 'auto' && seconds) check(`outage: ${name}: the direct link returns too`, (await onPath(s.host, 'p2p', 45000)) && (await onPath(s.guest, 'p2p', 10000)), `${Date.now() - t0} ms`);
+      await s.close();
+      line.host.close(); line.guest.close();
     }
   },
 

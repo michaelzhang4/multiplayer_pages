@@ -1,11 +1,10 @@
-// Tiny MQTT 3.1.1 client over WebSocket: QoS 0 publish/subscribe, keep-alive, automatic reconnect.
+// Tiny MQTT 3.1.1 client over WebSocket: QoS 0 publish/subscribe, automatic reconnect. brokers.js checks that it is alive.
 // Public brokers only need this much, and a full client library would be 50 times larger.
 
 const utf8 = new TextEncoder();
 const text = new TextDecoder();
 const CONNECT_TIMEOUT = 9000;
-const KEEPALIVE = 25000; // how often we ping; the broker is told 60 s, so one throttled background minute is fine
-const PROBE_TIMEOUT = 5000;
+const ASK_EVERY = 9000; // every second look of brokers.js. The broker is told 60 s, so one throttled background minute is fine
 const MAX_BACKOFF = 30000;
 
 const str = (s) => { const b = utf8.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
@@ -48,7 +47,7 @@ export function createParser(onPacket) {
 export function createMqttSocket(url, handlers) {
   const topics = new Set();
   let ws = null, open = false, closed = false, failures = 0, packetNo = 0, subNo = 0;
-  let connectTimer, retryTimer, keepTimer, probeTimer, triedAt = 0;
+  let connectTimer, retryTimer, triedAt = 0, askedAt = 0, answeredAt = 0, took = 0;
 
   const write = (bytes) => { if (ws?.readyState === 1) { ws.send(bytes); return true; } return false; };
   const subscribe = (list) => {
@@ -79,13 +78,9 @@ export function createMqttSocket(url, handlers) {
       } else if (type === 3) { // PUBLISH
         const n = (body[0] << 8) | body[1];
         handlers.onMessage(text.decode(body.subarray(2, 2 + n)), body.slice(2 + n + (flags & 6 ? 2 : 0)));
-      }
+      } else if (type === 13 && askedAt) { answeredAt = Date.now(); took = answeredAt - askedAt; askedAt = 0; } // PINGRESP, see ask()
     });
-    sock.onmessage = (e) => {
-      if (ws !== sock) return;
-      clearTimeout(probeTimer); probeTimer = undefined; // any traffic proves the socket is alive
-      parse(new Uint8Array(e.data));
-    };
+    sock.onmessage = (e) => { if (ws === sock) parse(new Uint8Array(e.data)); };
     sock.onclose = sock.onerror = () => drop(sock);
   }
 
@@ -93,8 +88,9 @@ export function createMqttSocket(url, handlers) {
     clearTimeout(connectTimer);
     open = true;
     failures = 0;
-    clearInterval(keepTimer);
-    keepTimer = setInterval(probe, KEEPALIVE);
+    askedAt = 0;
+    answeredAt = Date.now();
+    took = (answeredAt - triedAt) / 4; // connecting takes about that many round trips
     handlers.onOpen();
   }
 
@@ -103,10 +99,10 @@ export function createMqttSocket(url, handlers) {
     ws = null;
     sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
     try { sock.close(); } catch { /* already closed */ }
-    clearTimeout(connectTimer); clearTimeout(probeTimer); clearInterval(keepTimer);
-    probeTimer = undefined;
+    clearTimeout(connectTimer);
     const was = open;
     open = false;
+    askedAt = 0;
     if (was) handlers.onClose();
     retry();
   }
@@ -116,14 +112,6 @@ export function createMqttSocket(url, handlers) {
     const wait = Math.min(MAX_BACKOFF, 1000 * 2 ** failures++) * (0.6 + Math.random() * 0.4);
     clearTimeout(retryTimer);
     retryTimer = setTimeout(connect, wait);
-  }
-
-  /** Ask the broker for a sign of life; reconnect if there is none. */
-  function probe() {
-    if (!open || probeTimer) return;
-    const sock = ws;
-    write(new Uint8Array([0xc0, 0]));
-    probeTimer = setTimeout(() => drop(sock), PROBE_TIMEOUT);
   }
 
   connect();
@@ -138,18 +126,28 @@ export function createMqttSocket(url, handlers) {
       write(packet(0xa2, [packetNo >> 8, packetNo & 255], str(topic)));
     },
     publish(topic, bytes) { return open && write(encodePublish(topic, bytes)); },
-    /** The network or the page just came back: do not sit out the backoff. */
-    wake() {
-      if (open) return probe();
-      failures = 0;
-      if (ws && Date.now() - triedAt > 1500) drop(ws); // that attempt started on the network we just left
-      if (!ws) connect();
+    /** Since when a question has gone unanswered. 0: none. */
+    get askedAt() { return askedAt; },
+    /** How long the last answer took, in ms. */
+    get took() { return took; },
+    /** Ask for a sign of life. Only the answer counts: other traffic shows that we can receive, not that we can send. */
+    ask(soon) {
+      if (!open || askedAt || Date.now() - answeredAt < (soon ? 2000 : ASK_EVERY)) return;
+      askedAt = Date.now();
+      write(new Uint8Array([0xc0, 0]));
+    },
+    /** Not open yet: skip the backoff, and start over if the attempt is so old that the network has probably changed. */
+    hurry(age = Math.min(CONNECT_TIMEOUT, 4000 + 2000 * failures), pause = 2500) {
+      const waited = Date.now() - triedAt;
+      if (open || closed) return;
+      if (!pause) failures = 0;
+      if (ws && waited > age) drop(ws);
+      if (!ws && waited >= pause) connect();
     },
     close() {
       closed = true;
       const sock = ws;
-      for (const t of [connectTimer, retryTimer, probeTimer]) clearTimeout(t);
-      clearInterval(keepTimer);
+      clearTimeout(connectTimer); clearTimeout(retryTimer);
       if (!sock) return;
       write(new Uint8Array([0xe0, 0]));
       ws = null; open = false;

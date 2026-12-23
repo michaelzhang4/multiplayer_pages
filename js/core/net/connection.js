@@ -214,6 +214,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   /** Any packet of the current pairing proves the partner is there and that this path works. */
   function heard(via) {
     const p = partner;
+    const silence = clock() - p.heardAt;
     p.heardAt = clock();
     p.waitingSince = 0;
     if (via.kind === 'direct') { p.direct = via; p.directWaitingSince = 0; } else noteBroker(p.epoch, via.broker);
@@ -221,7 +222,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     p.lost = false;
     const before = p.path;
     refresh();
-    if (wasLost && p.path === before) p.stream.resend();
+    if ((wasLost || silence > 4000) && p.path === before) p.stream.resend(); // no need to wait for the next timeout
   }
 
   // ---------------------------------------------------------------- pairing
@@ -313,7 +314,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       direct: via.kind === 'direct' ? via : null, directPingAt: 0, directWaitingSince: 0,
       brokers: new Map(), relayPingAt: 0, rtt: { p2p: null, relay: null },
       volatile: new Map(), volatileTimer: null, volatileAt: 0, volatileSent: 0, volatileSeen: 0,
-      shoutUntil: 0, directBadUntil: 0, oldest: 0, oldestAt: 0, // see shout() and tick()
+      shoutUntil: 0, directBadUntil: 0, oldest: 0, oldestAt: 0, troubleSince: 0, // see shout() and tick()
     };
     p.stream = createStream({
       transmit(str, again, late) {
@@ -360,7 +361,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       const path = pathTo(p);
       if (path !== p.path) {
         const first = p.path === null && !p.stream.pending;
-        if (p.path === 'p2p') busyUntil = clock() + 60_000; // look for a new direct link eagerly for a while
+        if (p.path === 'p2p') { busyUntil = clock() + 60_000; brokers.check(); } // look for a new direct link eagerly for a while
         p.path = path;
         if (path && !first) p.stream.resend(); // what was in flight on the old path may be gone
       }
@@ -396,6 +397,10 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       const { oldest } = p.stream;
       if (oldest !== p.oldest) { p.oldest = oldest; p.oldestAt = now; }
       else if (oldest && now - p.oldestAt > TIMING.stuck && p.path === 'relay') shout(p);
+      // Silence, or messages nobody confirms: perhaps it is my own connection to the relays. Keep checking for a minute.
+      const trouble = p.lost || (p.waitingSince && now - p.waitingSince > TIMING.stuck) || (oldest && now - p.oldestAt > TIMING.stuck);
+      p.troubleSince = trouble ? p.troubleSince || now : 0;
+      if (trouble && now - p.troubleSince < 60_000) brokers.check();
       if (p.direct?.open && (p.directWaitingSince || now - p.directPingAt >= TIMING.pingDirect)) ping(p, 'direct');
       const every = p.path === 'relay' || p.lost ? TIMING.pingRelay : TIMING.pingSpare;
       if (now - p.relayPingAt >= every) ping(p, 'relay');
@@ -452,7 +457,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     // Sockets open while the keys are being derived.
     brokers = createBrokers({ mqtt: MQTT_BROKERS, nostr: usesRelay ? BACKUP_RELAYS : [] }, { 
       onOpen(i) {
-        if (secrets && usesRelay) { if (!partner || partner.lost) hello({ kind: 'relay', broker: i }); if (partner) ping(partner, 'relay'); }
+        if (secrets && usesRelay) { if (!partner || partner.lost) hello({ kind: 'relay', broker: i }); if (partner) ping(partner, 'relay'); if (partner?.troubleSince) partner.stream.resend(); }
         refresh();
       },
       onClose: refresh,
@@ -503,7 +508,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       killDirect: () => direct?.debug.kill() ?? 0,
       blockDirect: (on) => direct?.debug.block(on),
       dropSockets: () => brokers?.sockets.forEach((s) => s.socket?.close()),
-      openSockets: () => (brokers?.sockets.filter((s) => s.socket && s.socket.readyState < 2).length ?? 0) + (direct?.debug.sockets() ?? 0),
+      openSockets: () => (brokers?.inUse ?? 0) + (direct?.debug.sockets() ?? 0),
       info: () => ({
         epoch, status, brokers: brokers?.sockets.map((s) => `${new URL(s.url).hostname}:${s.open ? 'open' : 'closed'}`),
         nostr: direct?.signalling ?? 0, directLinks: direct?.debug.count() ?? 0,

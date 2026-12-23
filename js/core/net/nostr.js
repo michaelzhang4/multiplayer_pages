@@ -3,8 +3,7 @@
 // all we need. They are run by volunteers and rate limited, so connection.js uses them only when nothing else works.
 
 const CONNECT_TIMEOUT = 9000;
-const KEEPALIVE = 45000;
-const PROBE_TIMEOUT = 5000;
+const ASK_EVERY = 45000;
 const MAX_BACKOFF = 60000;
 
 const toBase64 = (bytes) => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
@@ -15,7 +14,7 @@ export function createNostrSocket(url, handlers) {
   const topics = new Set();
   const subId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('');
   let ws = null, open = false, closed = false, failures = 0, quietUntil = 0;
-  let connectTimer, retryTimer, keepTimer, probeTimer;
+  let connectTimer, retryTimer, triedAt = 0, askedAt = 0, answeredAt = 0, took = 0;
   let lib = null, signer = null;
   let live = false; // false while the relay may still be sending stored events
 
@@ -36,16 +35,19 @@ export function createNostrSocket(url, handlers) {
     let sock;
     try { sock = new WebSocket(url); } catch { return retry(); }
     ws = sock;
+    triedAt = Date.now();
     connectTimer = setTimeout(() => drop(sock), CONNECT_TIMEOUT);
     sock.onopen = () => { if (topics.size) request(); };
     sock.onmessage = (e) => {
       if (ws !== sock) return;
-      clearTimeout(probeTimer); probeTimer = undefined;
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
       if (!Array.isArray(msg)) return;
       if (msg[0] === 'EOSE' && msg[1] === subId) { live = true; ready(); }
-      else if (msg[0] === 'EOSE') write(JSON.stringify(['CLOSE', msg[1]])); // answer to probe()
+      else if (msg[0] === 'EOSE') { // the answer to ask()
+        if (askedAt) { answeredAt = Date.now(); took = answeredAt - askedAt; askedAt = 0; }
+        write(JSON.stringify(['CLOSE', msg[1]]));
+      }
       else if (msg[0] === 'CLOSED' && msg[1] === subId) drop(sock);
       else if (msg[0] === 'OK' && msg[2] === false && !/^duplicate/.test(msg[3])) quietUntil = Date.now() + 5000; // slow down
       else if (msg[0] === 'EVENT' && live && typeof msg[2]?.content === 'string') {
@@ -62,8 +64,9 @@ export function createNostrSocket(url, handlers) {
     if (open) return;
     open = true;
     failures = 0;
-    clearInterval(keepTimer);
-    keepTimer = setInterval(probe, KEEPALIVE);
+    askedAt = 0;
+    answeredAt = Date.now();
+    took = (answeredAt - triedAt) / 4;
     handlers.onOpen();
   }
 
@@ -79,8 +82,8 @@ export function createNostrSocket(url, handlers) {
   function release() {
     const sock = ws;
     ws = null;
-    clearTimeout(connectTimer); clearTimeout(probeTimer); clearInterval(keepTimer);
-    probeTimer = undefined;
+    clearTimeout(connectTimer);
+    askedAt = 0;
     if (!sock) return;
     sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
     try { sock.close(); } catch { /* already closed */ }
@@ -90,14 +93,6 @@ export function createNostrSocket(url, handlers) {
     if (closed) return;
     clearTimeout(retryTimer);
     retryTimer = setTimeout(connect, Math.min(MAX_BACKOFF, 2000 * 2 ** failures++) * (0.6 + Math.random() * 0.4));
-  }
-
-  /** An empty query makes the relay answer, which is the only liveness check browsers allow here. */
-  function probe() {
-    if (!open || probeTimer) return;
-    const sock = ws;
-    write(JSON.stringify(['REQ', `${subId}p`, { kinds: [20000], '#x': ['-'], limit: 1 }]));
-    probeTimer = setTimeout(() => drop(sock), PROBE_TIMEOUT);
   }
 
   connect();
@@ -113,7 +108,21 @@ export function createNostrSocket(url, handlers) {
       lib.createEvent(topic, toBase64(bytes), signer).then(write, () => {});
       return true;
     },
-    wake() { if (open) return probe(); if (!ws) { failures = 0; connect(); } },
+    get askedAt() { return askedAt; }, // these four: see mqtt.js
+    get took() { return took; },
+    /** An empty query makes the relay answer, which is the only liveness check browsers allow here. */
+    ask(soon) {
+      if (!open || askedAt || Date.now() - answeredAt < (soon ? 5000 : ASK_EVERY)) return;
+      askedAt = Date.now();
+      write(JSON.stringify(['REQ', `${subId}p`, { kinds: [20000], '#x': ['-'], limit: 1 }]));
+    },
+    hurry(age = Math.min(CONNECT_TIMEOUT, 4000 + 2000 * failures), pause = 2500) {
+      const waited = Date.now() - triedAt;
+      if (open || closed) return;
+      if (!pause) failures = 0;
+      if (ws && waited > age) drop(ws);
+      if (!ws && waited >= pause) connect();
+    },
     close() { closed = true; open = false; clearTimeout(retryTimer); release(); },
   };
 }
