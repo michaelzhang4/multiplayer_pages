@@ -34,7 +34,6 @@ export function mount(root, api) {
   const turnMine = el('span', { class: 'hb-turn' });
   const handPartner = el('div', { class: 'hb-hand', role: 'group' });
   const handMine = el('div', { class: 'hb-hand', role: 'group', 'aria-label': 'Your hand' });
-  const legend = el('span', { class: 'hb-legend' });
   const stats = el('div', { class: 'hb-stats' });
   const sky = el('div', { class: 'hb-sky' });
   const key = el('p', { class: 'hb-key hb-tally suit-white', 'aria-hidden': 'true', html: '<i class="is-gone">1</i> discarded <i class="is-played">1</i> played <i class="is-left">1</i> still to come' });
@@ -55,7 +54,7 @@ export function mount(root, api) {
   const wrap = el('div', { class: 'g-hanabi hb' },
     el('div', { class: 'hb-layout' },
       el('section', { class: 'hb-zone hb-zone--partner' },
-        el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner), turnPartner, legend),
+        el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner), turnPartner),
         handPartner),
       el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky, key),
       el('div', {}, news, note),
@@ -121,11 +120,11 @@ export function mount(root, api) {
   const suitPips = (suits, all) => (all ? SUITS : suits).map((s) => `<i class="hb-pip suit-${s}${suits.includes(s) ? '' : ' is-out'}">${symbolSVG(s)}</i>`).join('');
   const rankPips = (ranks, all) => (all ? RANKS : ranks).map((r) => `<i class="hb-pip${ranks.includes(r) ? '' : ' is-out'}">${r}</i>`).join('');
 
-  /** What a player knows about a card of theirs, in one line: certain things big, leftovers small, nothing as a dash. */
+  /** What a player knows about a card of theirs, in one line: certain things big, leftovers small, empty without clues. */
   function knowledgeHTML(know) {
     const { suits, ranks } = possible(know);
     const part = (left, pips, cls) => (left.length === 5 ? '' : `<span class="${left.length === 1 ? 'is-sure' : 'is-maybe'} ${cls}">${pips(left)}</span>`);
-    return part(suits, suitPips, 'is-suit') + part(ranks, rankPips, 'is-rank') || '<span class="is-none">no clue yet</span>';
+    return part(suits, suitPips, 'is-suit') + part(ranks, rankPips, 'is-rank');
   }
 
   const isBlank = (know) => { const { suits, ranks } = possible(know); return suits.length + ranks.length === 10; };
@@ -241,7 +240,6 @@ export function mount(root, api) {
     wrap.dataset.turn = state.over ? 'over' : mine ? 'me' : 'partner';
     whoPartner.textContent = `${partner()}'s hand`;
     handPartner.setAttribute('aria-label', `${partner()}'s hand`);
-    legend.textContent = state.over ? '' : 'Below: what they know';
     for (const seat of [0, 1]) {
       const on = !state.over && state.turn === seat;
       root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: on ? 'turn' : null, label: on ? (seat === me ? 'your turn' : 'their turn') : '' } }));
@@ -345,7 +343,7 @@ export function mount(root, api) {
 
   function myCardPage(can, mine) {
     const slot = state.hands[me].findIndex((c) => c.id === pick.id), card = state.hands[me][slot];
-    const why = [advice(card.know), !mine ? `Wait for ${partner()} to finish their turn.` : !can.discard ? 'Clue tokens are full, so you can\'t discard.' : 'A discard gives you one clue token back.'].filter(Boolean).slice(0, 1 + !can.discard).join(' ');
+    const why = [advice(card.know), !mine ? `Wait for ${partner()} to finish their turn.` : !can.discard && 'Clue tokens are full, so you can\'t discard.'].filter(Boolean).join(' ');
     return [
       prompt(el('span', {}, `Your card ${slot + 1}: ${knowledgeWords(card.know)}.`), el('small', { 'data-testid': 'why' }, why)),
       el('div', { class: 'hb-choice' },
@@ -389,9 +387,8 @@ export function mount(root, api) {
       head = el('div', { class: 'hb-prompt hb-prompt--confirm' }, el('span', { 'data-testid': 'clue-preview' }, `Tell ${partner()}: ${clueWords(armed.kind, armed.value, n)}.`),
         el('span', { class: 'hb-confirm' }, cancelButton(), button('clue-confirm', 'btn--primary', () => send({ type: 'clue', kind: armed.kind, value: armed.value }), false, 'Give clue')));
     } else if (mine) {
-      head = can.clue ? prompt(el('span', {}, `Give ${partner()} a clue, or pick one of your cards.`))
-        : prompt(el('span', {}, 'Pick one of your cards.'), el('small', { 'data-testid': 'why' }, state.clues ? `${partner()} has no cards to clue.` : 'No clue tokens left. Discard a card to get one back.'));
-    } else head = prompt(el('span', {}, busy ? 'One moment…' : `Waiting for ${partner()}.`), busy ? null : el('small', {}, 'Tap your cards to check what they could be.'));
+      head = prompt(!can.clue && el('small', { 'data-testid': 'why' }, state.clues ? `${partner()} has no cards to clue.` : 'No clue tokens left. Discard a card to get one back.'));
+    } else head = prompt();
     return [head, el('div', { class: 'hb-clues' },
       el('div', { class: 'hb-row', role: 'group', 'aria-label': 'Clue a colour' }, SUITS.map((s) => clueButton('colour', s, [el('span', { class: 'hb-clue__sym', html: symbolSVG(s) }), el('span', { class: 'hb-clue__name' }, capital(s))], `suit-${s}`, capital(s)))),
       el('div', { class: 'hb-row', role: 'group', 'aria-label': 'Clue a number' }, RANKS.map((r) => clueButton('rank', r, String(r), 'hb-clue--rank', `Number ${r}`))))];

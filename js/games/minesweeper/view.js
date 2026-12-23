@@ -382,13 +382,12 @@ export function mount(root, api) {
     if (!state) return;
     const [mineAlive, theirsAlive] = [state.alive[me], state.alive[them]];
     let tone = 'info', icon = '', text;
-    if (state.phase === 'won') { tone = 'good'; text = 'Cleared. Every safe tile is open.'; }
+    if (state.phase === 'won') { tone = 'good'; text = 'Cleared.'; }
     else if (state.phase === 'lost') { tone = 'bad'; icon = MINE_SVG; text = 'Both of you are out.'; }
     else if (!mineAlive) { tone = 'ghost'; icon = GHOST_SVG; text = `You're a ghost. Drag on the board to draw${nameOf(them).length > 8 ? '' : ` for ${nameOf(them)}`}.`; }
     else if (overlay.mode !== 'off') { tone = 'draw'; text = `${overlay.mode === 'erase' ? 'Erasing' : 'Drawing'}. ${coarse.matches ? 'Tap Draw' : 'Press D'} again to go back to playing.`; }
     else if (!theirsAlive) { tone = 'last'; icon = HEART_SVG; text = `${nameOf(them).length > 8 ? '' : `${nameOf(them)} is out. `}You're the last one alive.`; }
-    else if (state.phase === 'ready') text = 'Open any tile. The first one is always safe.';
-    else text = coarse.matches ? 'Tap to open, hold to flag. Tap a number to open around it.' : 'Right-click to flag. Click a number to open around it.';
+    else text = '';
     status.dataset.tone = tone;
     if (statusIcon.dataset.of !== tone) { statusIcon.dataset.of = tone; statusIcon.innerHTML = icon; }
     if (statusText.textContent !== text) statusText.textContent = text;
@@ -408,7 +407,7 @@ export function mount(root, api) {
       const left = state.safeLeft, who = state.last.seat === me ? 'You were' : `${nameOf(state.last.seat)} was`;
       return { tone: 'lose', title: 'You both hit a mine', subtitle: `${who} the last one out, with ${left} safe ${left === 1 ? 'tile' : 'tiles'} to go. ${took}` };
     }
-    if (state.alive[0] && state.alive[1]) return { tone: 'win', title: 'Cleared together', subtitle: `Every safe tile is open and nobody blew up. ${took}` };
+    if (state.alive[0] && state.alive[1]) return { tone: 'win', title: 'Cleared together', subtitle: took };
     return state.alive[me]
       ? { tone: 'win', title: 'You finished it alone', subtitle: `${nameOf(them)} hit a mine, and you cleared the rest. ${took}` }
       : { tone: 'win', title: `${nameOf(them)} finished it alone`, subtitle: `You hit a mine, and ${nameOf(them)} cleared the rest. ${took}` };

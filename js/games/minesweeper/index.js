@@ -13,7 +13,7 @@ export default {
       { value: 'medium', label: 'Medium', hint: '16×16 · 40 mines' },
       { value: 'large', label: 'Large', hint: '30×16 · 99 mines' },
       { value: 'marathon', label: 'Marathon', hint: '40×22 · 180 mines' },
-      { value: 'custom', label: 'Custom', hint: 'Set your own' },
+      { value: 'custom', label: 'Custom' },
     ] },
     { key: 'w', label: 'Width', type: 'range', min: LIMITS.w[0], max: LIMITS.w[1], step: 1, default: 16, showIf: custom },
     { key: 'h', label: 'Height', type: 'range', min: LIMITS.h[0], max: LIMITS.h[1], step: 1, default: 16, showIf: custom },

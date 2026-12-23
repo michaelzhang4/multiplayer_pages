@@ -34,7 +34,6 @@ export function createLobby({ session, code, onLeave }) {
   const table = el('div', { class: 'table waiting-first' }, seats);
 
   const invite = el('div', { class: 'invite' },
-    el('p', { class: 'hint' }, 'Send this link to the person you want to play with.'),
     el('input', { type: 'text', class: 'input link', readonly: true, value: roomLink(code), 'aria-label': 'Invite link', 'data-testid': 'invite-link', onfocus: (e) => e.target.select() }),
     el('div', { class: 'invite-actions' },
       el('button', { type: 'button', class: 'btn btn--primary btn--big', 'data-testid': 'copy-link', onclick: () => copyLink(code) }, icon('copy'), 'Copy link'),
@@ -63,19 +62,19 @@ export function createLobby({ session, code, onLeave }) {
     if (here) {
       render(seats[other], el('h2', {}, 'Your partner'),
         el('div', { class: 'who' }, flagIcon(partner.flag, partner.color, 'flag flag--big'),
-          el('div', {}, el('p', { class: 'who-name', 'data-testid': 'partner-name' }, partner.name), el('p', { class: 'hint' }, 'At the table'))));
+          el('div', {}, el('p', { class: 'who-name', 'data-testid': 'partner-name' }, partner.name))));
       return;
     }
     if (session.isHost) {
       const phase = session.status.phase;
       const text = phase === 'reconnecting' ? `${partner.name} dropped out. The same link brings them back.`
         : phase === 'connecting' && slow ? 'Still connecting. Check your internet connection, and keep this tab open.'
-          : 'Waiting for your partner. Keep this tab open.';
+          : 'Waiting for your partner…';
       if (!seats[other].contains(invite)) render(seats[other], el('h2', {}, 'The other seat'), invite);
       render(invite.lastChild, text);
       return;
     }
-    render(seats[other], el('h2', {}, 'Your partner'), el('p', { class: 'waiting', role: 'status', 'data-testid': 'waiting' }, session.status.phase === 'reconnecting' ? `${partner.name} dropped out. Waiting for them to come back.` : 'Knocking on the door…'),
+    render(seats[other], el('h2', {}, 'Your partner'), el('p', { class: 'waiting', role: 'status', 'data-testid': 'waiting' }, session.status.phase === 'reconnecting' ? `${partner.name} dropped out. Waiting for them to come back.` : 'Connecting…'),
       slow && el('p', { class: 'hint' }, 'This is taking a while. Ask your partner to open the room and keep the tab open.'));
   }
 
@@ -88,7 +87,7 @@ export function createLobby({ session, code, onLeave }) {
 
   async function openBox(id) {
     shownGame = id; def = null; form = null;
-    render(detail, el('p', { class: 'hint' }, 'Opening the box…'));
+    render(detail, el('p', { class: 'hint' }, 'Loading…'));
     let loaded = null;
     try { loaded = await loadGame(id); } catch (err) { console.error(err); }
     if (shownGame !== id) return;
@@ -99,7 +98,7 @@ export function createLobby({ session, code, onLeave }) {
     def = loaded;
     form = optionsForm(def.options, (values) => session.setOptions(id, values));
     form.set(session.lobby.options[id]);
-    render(detail, def.options?.length ? form.node : el('p', { class: 'hint' }, 'Nothing to set up. Just start.'));
+    render(detail, def.options?.length ? form.node : null);
     paintGame();
   }
 

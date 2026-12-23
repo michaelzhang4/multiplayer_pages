@@ -30,7 +30,6 @@
 .g-hanabi .hb-who__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-hanabi .hb-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--me, var(--p0)); }
 .g-hanabi .hb-dot--partner { background: var(--partner, var(--p1)); border-radius: 3px; }
-.g-hanabi .hb-legend { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .g-hanabi .hb-turn { flex: none; margin-top: -2px; padding: 2px 11px; border-radius: 99px; font-weight: 700; font-size: 12.5px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-hanabi .hb-turn:empty { display: none; }
 .g-hanabi .hb-zone--mine .hb-turn { background: var(--accent); color: var(--accent-ink); animation: hb-lamp 1.6s ease-in-out infinite alternate; }
@@ -72,7 +71,6 @@
 @media (hover: hover) { .g-hanabi .hb-card:hover .hb-could { opacity: 1; } }
 
 .g-hanabi .hb-know { display: flex; align-items: center; justify-content: center; gap: 5px; height: 22px; font-size: 13px; font-weight: 700; white-space: nowrap; }
-.g-hanabi .hb-know .is-none { color: var(--muted); font-weight: 400; font-size: min(12px, calc(var(--cw) * .185)); }
 .g-hanabi .hb-know .is-sure .hb-pip { font-size: 16px; }
 .g-hanabi .hb-know .is-maybe .hb-pip { font-size: clamp(11px, calc(var(--cw) * .155), 14px); opacity: .85; min-width: .75em; }
 
@@ -228,7 +226,7 @@
   .g-hanabi .hb-clues { grid-template-columns: 1.7fr 1fr; }
 }
 /* phones: colour names do not fit next to the symbol */
-@container hanabi (max-width: 420px) { .g-hanabi .hb-prompt--confirm { justify-content: space-between; text-align: left; } .g-hanabi .hb-confirm .btn { padding: 6px 12px; } .g-hanabi .hb-clue__name { display: none; } .g-hanabi .hb-legend { font-size: 11px; } }
+@container hanabi (max-width: 420px) { .g-hanabi .hb-prompt--confirm { justify-content: space-between; text-align: left; } .g-hanabi .hb-confirm .btn { padding: 6px 12px; } .g-hanabi .hb-clue__name { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .g-hanabi *, .g-hanabi *::before, .g-hanabi *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

@@ -474,7 +474,7 @@ const scenarios = {
     t.note('a broken link shows: ' + (await broken.page.evaluate(() => document.body.innerText)).slice(0, 120).replace(/\n/g, ' | '));
     await p.id('join-input').fill(base + '#r=zzzzzzzzzzzz');
     await p.click('join-room');
-    await p.page.waitForSelector('text=Knocking on the door');
+    await p.page.waitForSelector('[data-testid="waiting"]:has-text("Connecting")');
     await p.page.waitForSelector('text=This is taking a while', { timeout: 20000 });
   },
 

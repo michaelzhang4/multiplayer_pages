@@ -8,8 +8,8 @@ export default {
   options: [
     { key: 'fuses', label: 'Fuses', type: 'select', default: '3',
       choices: [
-        { value: '3', label: '3 (standard)', hint: 'The third misplay ends the show.' },
-        { value: 'none', label: 'No limit', hint: 'Misplays cost the card and are counted, nothing more.' },
+        { value: '3', label: '3 (standard)' },
+        { value: 'none', label: 'No limit' },
       ] },
   ],
   rules: [

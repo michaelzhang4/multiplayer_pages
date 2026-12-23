@@ -44,12 +44,10 @@ export function renderHome(app) {
       el('section', { class: 'seat seat--0 on', 'aria-label': 'You' }, el('h2', {}, 'Your seat'), profileEditor(paint)),
       el('section', { class: 'seat seat--1', 'aria-label': 'Your partner' },
         el('h2', {}, 'The other seat'),
-        el('p', { class: 'hint' }, 'Make a room, send the link, and play together in the browser.'),
         el('button', { type: 'button', class: 'btn btn--primary btn--big', 'data-testid': 'create-room', onclick: createRoom }, 'Make a room'),
         el('p', { class: 'or' }, 'or join one'),
         join, error)),
     el('section', { class: 'shelf' },
       el('h2', {}, 'On the shelf'),
-      el('ul', { class: 'boxes' }, listGames(env.debug).map(gameRow))),
-    el('footer', { class: 'foot' }, 'No accounts and no stats. Games run between your two browsers.')));
+      el('ul', { class: 'boxes' }, listGames(env.debug).map(gameRow)))));
 }

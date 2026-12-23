@@ -232,7 +232,8 @@ const scenarios = {
     await page.mouse.down(); await page.mouse.up();
     assert.equal((await host.state()).phase, 'ready');
     await page.keyboard.press('d');
-    assert.match(await host.text('ms-status'), /open any tile/i);
+    assert.doesNotMatch(await host.text('ms-status'), /drawing/i);
+    assert.equal(await host.frame.locator('[data-testid=overlay-pen]').getAttribute('aria-pressed'), 'false', 'the pen is off again');
 
     // Keyboard: the cursor starts in the middle.
     await host.frame.locator('[data-testid=board]').focus();
