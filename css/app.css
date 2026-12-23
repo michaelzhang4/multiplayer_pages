@@ -145,10 +145,7 @@ button { touch-action: manipulation; }
 .shelf .box { background: var(--bg-raised); }
 .cover { display: grid; place-items: center; width: 68px; height: 68px; flex: none; overflow: hidden; border-radius: 10px; background: var(--bg); font-size: 2rem; box-shadow: inset 0 0 0 1px var(--line), 3px 3px 0 var(--surface-2); }
 .cover svg { width: 100%; height: 100%; }
-.box-text { display: grid; min-width: 0; }
-.box-name { font: 650 1.125rem/1.25 var(--font-display); }
-.box-tag { color: var(--text); font-size: .9375rem; }
-.box-meta { color: var(--muted); font-size: .875rem; }
+.box-name { min-width: 0; font: 650 1.25rem/1.25 var(--font-display); }
 .box--pick { border: 1px solid var(--line); background: var(--bg-raised); cursor: pointer; transition: background .15s, border-color .15s; }
 .box--pick:hover { background: var(--surface); }
 .box--pick[aria-pressed="true"] { border-color: var(--accent); background: var(--surface); box-shadow: inset 4px 0 0 var(--accent); }

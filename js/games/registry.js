@@ -8,12 +8,9 @@ const FIREWORKS = '<svg viewBox="0 0 64 64" fill="none" stroke-linecap="round" s
 const TICTACTOE = '<svg viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-width="4"><path d="M24 9v46M40 9v46M9 24h46M9 40h46" stroke="#3b4359" stroke-width="2.500"/><path d="m11 11 8 8m0-8-8 8" stroke="var(--p0)"/><circle cx="32" cy="32" r="4.800" stroke="var(--p1)"/><path d="m45 45 8 8m0-8-8 8" stroke="var(--p0)"/></svg>';
 
 export const GAMES = [
-  { id: 'minesweeper', name: 'Co-op Minesweeper', tagline: 'One board, two lives.', icon: '💣', cover: MINES,
-    minutes: '5–15', mode: 'Co-op', load: () => import('./minesweeper/index.js') },
-  { id: 'hanabi', name: 'Hanabi', tagline: 'You see every hand but your own.', icon: '🎆', cover: FIREWORKS,
-    minutes: '20–30', mode: 'Co-op', load: () => import('./hanabi/index.js') },
-  { id: '_template', name: 'Tic-tac-toe', tagline: 'The template for new games.', icon: '⭕', cover: TICTACTOE,
-    minutes: '1', mode: 'Versus', debug: true, load: () => import('./_template/index.js') },
+  { id: 'minesweeper', name: 'Minesweeper', icon: '💣', cover: MINES, load: () => import('./minesweeper/index.js') },
+  { id: 'hanabi', name: 'Hanabi', icon: '🎆', cover: FIREWORKS, load: () => import('./hanabi/index.js') },
+  { id: '_template', name: 'Tic-tac-toe', icon: '⭕', cover: TICTACTOE, debug: true, load: () => import('./_template/index.js') },
 ];
 
 /** Entries marked `debug` are listed only with ?debug=1. */

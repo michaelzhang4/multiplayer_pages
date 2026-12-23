@@ -46,8 +46,7 @@ tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mj
 ### Registry entry (light, loaded up front)
 
 ```js
-{ id: 'minesweeper', name: 'Co-op Minesweeper', tagline: 'One board, two lives.', icon: '💣',
-  minutes: '5–15', mode: 'Co-op', load: () => import('./minesweeper/index.js') }
+{ id: 'minesweeper', name: 'Minesweeper', icon: '💣', load: () => import('./minesweeper/index.js') }
 ```
 
 ### Game definition (default export of `js/games/<id>/index.js`)

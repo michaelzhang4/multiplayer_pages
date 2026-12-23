@@ -3,7 +3,7 @@
 Two-player games in the browser. One player makes a room, sends the link, and both play.
 No accounts, no stats, no backend: static files on GitHub Pages, and the two browsers talk to each other.
 
-Games so far: Co-op Minesweeper and Hanabi.
+Games so far: Minesweeper and Hanabi.
 
 ## Run it locally
 
