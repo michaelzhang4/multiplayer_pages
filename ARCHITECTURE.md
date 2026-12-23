@@ -216,3 +216,5 @@ Runtime variables on `:root`: `--p0`, `--p1` (player colours by seat), `--me`, `
 - Never rely on colour alone. Keyboard focus visible. Respect `prefers-reduced-motion`.
 - `data-testid` on every control a test needs.
 - UI copy: plain, short, sentence case. Say what a button does.
+- No hand-holding. Controls stay on screen in one place and a move takes one click. Show what happened, not advice, inferred notes,
+  instructions or captions. Help belongs in "How to play".

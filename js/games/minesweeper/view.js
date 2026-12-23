@@ -384,8 +384,8 @@ export function mount(root, api) {
     let tone = 'info', icon = '', text;
     if (state.phase === 'won') { tone = 'good'; text = 'Cleared.'; }
     else if (state.phase === 'lost') { tone = 'bad'; icon = MINE_SVG; text = 'Both of you are out.'; }
-    else if (!mineAlive) { tone = 'ghost'; icon = GHOST_SVG; text = `You're a ghost. Drag on the board to draw${nameOf(them).length > 8 ? '' : ` for ${nameOf(them)}`}.`; }
-    else if (overlay.mode !== 'off') { tone = 'draw'; text = `${overlay.mode === 'erase' ? 'Erasing' : 'Drawing'}. ${coarse.matches ? 'Tap Draw' : 'Press D'} again to go back to playing.`; }
+    else if (!mineAlive) { tone = 'ghost'; icon = GHOST_SVG; text = 'You\'re a ghost'; }
+    else if (overlay.mode !== 'off') { tone = 'draw'; text = overlay.mode === 'erase' ? 'Erasing' : 'Drawing'; }
     else if (!theirsAlive) { tone = 'last'; icon = HEART_SVG; text = `${nameOf(them).length > 8 ? '' : `${nameOf(them)} is out. `}You're the last one alive.`; }
     else text = '';
     status.dataset.tone = tone;
