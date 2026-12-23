@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Flag sheet</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 14px; background: #12151d; color: #f5f0e6; font: 12px 'Segoe UI', sans-serif; }
+  .row { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
+  .t { display: grid; place-items: center; border-radius: 3px; }
+  .t svg { display: block; width: 86%; height: 86%; }
+  .n { width: 64px; text-align: center; }
+</style>
+<div id="out"></div>
+<script type="module">
+  import { FLAG_STYLES, flagSVG } from '../../../js/core/flags.js';
+  const out = document.getElementById('out');
+  const colors = ['#ff7a66', '#41cdbb', '#ffc65c', '#8f8bff', '#f3f3f3'];
+  for (const size of [16, 24, 44]) for (const [bg, ci] of [['#8d93a5', 0], ['#2b3142', 1], ['#a7adbd', 3], ['#1c202c', 2]]) {
+    const row = document.createElement('div'); row.className = 'row';
+    for (const { id } of FLAG_STYLES) {
+      const t = document.createElement('div'); t.className = 't';
+      t.style.cssText = `width:${size}px;height:${size}px;background:${bg}`;
+      t.innerHTML = flagSVG(id, colors[ci]);
+      row.append(t);
+    }
+    out.append(row);
+  }
+  const names = document.createElement('div'); names.className = 'row';
+  for (const { id, name } of FLAG_STYLES) {
+    const t = document.createElement('div'); t.className = 'n';
+    t.innerHTML = `<div style="width:64px;height:64px">${flagSVG(id, colors[0])}</div>`;
+    t.append(name); names.append(t);
+  }
+  out.append(names);
+</script>
+</html>

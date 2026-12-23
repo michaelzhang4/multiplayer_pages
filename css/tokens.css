@@ -1,0 +1,23 @@
+/* Design tokens. Names are a contract shared by the shell and all games; values may be tuned by the shell owner. */
+:root {
+  color-scheme: dark;
+  --bg: #12151d;          /* page */
+  --bg-raised: #1a1f2b;   /* bars, wells */
+  --surface: #232937;     /* panels, cards */
+  --surface-2: #2e3547;   /* hover / nested */
+  --line: #3b4359;        /* borders */
+  --text: #f5f0e6;        /* warm paper white */
+  --muted: #a9aec0;       /* secondary text, AA on --surface */
+  --accent: #ffc65c;      /* lamp amber: primary actions, focus */
+  --accent-ink: #231800;  /* text on accent */
+  --ok: #6fd694;
+  --danger: #ff6f61;
+  --p0: #ff7a66;          /* seat 0 colour, overwritten at runtime from the player's profile */
+  --p1: #41cdbb;          /* seat 1 colour, overwritten at runtime */
+  --radius-s: 6px; --radius: 12px; --radius-l: 20px;
+  --shadow: 0 10px 30px rgb(0 0 0 / .35);
+  --font-display: 'Bricolage Grotesque Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --ease: cubic-bezier(.2,.8,.2,1);
+}

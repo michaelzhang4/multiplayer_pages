@@ -1,0 +1,489 @@
+// Finds the partner, keeps the two pages together and picks the best path between them.
+//
+// Every page load has a random `epoch`. The host pairs its epoch with one guest epoch and names the pairing `x`;
+// a pairing owns one reliable stream. Packets are JSON strings with this header:
+//   f: sender epoch   o: receiver epoch (handshake only)   x: pairing (everything after the handshake)   t: type
+// Handshake:  guest -> hello      host -> welcome | full      either -> bye
+// Afterwards: d/a (stream.js)     v volatile                  ping/pong (liveness, round trip time)
+import { randomId } from '../rng.js';
+import { BACKUP_RELAYS, MQTT_BROKERS, NOSTR_RELAYS, TIMING } from './config.js';
+import { createEmitter } from './emitter.js';
+import { createBrokers } from './brokers.js';
+import { createStream } from './stream.js';
+import { deriveSecrets, hasCrypto, packetId, seal, unseal } from './crypto.js';
+
+const DETAIL = {
+  connecting: 'Connecting…',
+  offline: 'You seem to be offline. Reconnecting…',
+  waitingHost: 'Waiting for your friend to open the link',
+  waitingGuest: 'Looking for your friend. They need to have the game open',
+  left: 'Your friend left. Waiting for them to come back',
+  p2p: 'Connected directly',
+  relay: 'Connected through a relay',
+  reconnecting: 'Lost contact with your friend. Reconnecting…',
+  busy: 'Two people are already playing here',
+  moved: 'This game is open in another tab',
+  failed: 'Could not reach any connection server. Check your internet connection. Still trying…',
+  insecure: 'This page has to be opened over https to connect two players',
+};
+
+const clock = () => performance.now();
+
+export function createConnection({ room, role, clientId, mode = 'auto' }) {
+  const isHost = role === 'host';
+  const events = createEmitter();
+  const seen = new Map(); // relay packet id -> sender epoch. Each packet arrives once per broker
+  const startedAt = clock();
+
+  let epoch = randomId(10);
+  let bornAt = Date.now(); // two tabs with the same clientId: the newest wins
+  let status = { phase: 'connecting', path: null, rtt: null, detail: DETAIL.connecting };
+  let partner = null;
+  let turnedAway = null; // guest: why the host said no. host: the epoch of a newer tab that took over
+  let partnerLeft = false;
+  let fatal = null;
+  let closed = false;
+  let secrets = null, brokers = null, direct = null;
+  let byePacket = null; // sealed in advance: there is no time for async work while a page unloads
+  let nextHello = 0, nextBackupHello = 0, lastTick = clock(), busyUntil = clock() + 60_000;
+
+  // ---------------------------------------------------------------- sending
+
+  const usesRelay = mode !== 'p2p';
+  const usesDirect = mode !== 'relay';
+
+  /** @param {{ only?: number[], backup?: boolean }=} where  see brokers.js */
+  async function sendRelay(str, topic, where) {
+    if (!usesRelay || !secrets || !brokers.openCount) return;
+    const bytes = await seal(secrets.key, str);
+    if (!closed) brokers.publish(topic, bytes, where);
+  }
+  const partnerTopic = () => (isHost ? secrets.toGuest : secrets.toHost);
+
+  /** Handshake packets go everywhere: we may not know yet which path reaches the other side. */
+  function broadcast(fields, backup = true) {
+    const str = JSON.stringify({ f: epoch, ...fields });
+    sendRelay(str, partnerTopic(), { backup });
+    direct?.broadcast(str);
+    return str;
+  }
+
+  /** Introduces this page: everywhere, or only over `via` when that is where somebody showed up. */
+  function hello(via) {
+    if (!secrets || closed) return;
+    const fields = { t: 'hello', r: role, c: clientId, at: bornAt, x: partner?.x };
+    if (via?.kind === 'direct') return via.send(JSON.stringify({ f: epoch, ...fields }));
+    let where, str;
+    if (via) {
+      where = { only: [via.broker] };
+      str = JSON.stringify({ f: epoch, ...fields });
+      sendRelay(str, partnerTopic(), where);
+    } else {
+      where = { backup: clock() >= nextBackupHello };
+      if (where.backup) nextBackupHello = clock() + TIMING.helloSlow;
+      str = broadcast(fields, where.backup);
+      nextHello = clock() + (isHost || turnedAway ? TIMING.helloSlow : TIMING.helloFast);
+    }
+    if (isHost) sendRelay(str, secrets.toHost, where); // an older tab of mine should step aside
+  }
+
+  const wrap = (p, str) => `{"f":"${epoch}","x":"${p.x}",${str.slice(1)}`;
+
+  /** Where to publish: the `count` fastest brokers the partner was heard on lately, or all of them if in doubt. */
+  function brokersFor(p, count) {
+    const fresh = clock() - (p.path === 'relay' ? 12_000 : 45_000);
+    const good = [...p.brokers].filter(([i, b]) => brokers.sockets[i].open && b.heardAt > fresh)
+      .sort(([, a], [, b]) => a.rtt - b.rtt).map(([i]) => i);
+    const main = good.filter((i) => !brokers.sockets[i].backup);
+    if (main.length >= count) return { only: main.slice(0, count) };
+    if (!main.length && good.length) return { only: good.slice(0, 2) }; // reachable through a backup relay only
+    return { backup: p.lost };
+  }
+  const onBackup = (p) => !brokersFor(p, 1).only?.some((i) => !brokers.sockets[i].backup);
+
+  const copiesOf = (again) => (again ? 9 : 2); // a resend uses every broker
+  function sendTo(p, str, copies) {
+    if (p.path === 'p2p') p.direct.send(wrap(p, str));
+    // A resend on the direct path means it may have just died: do not wait for the ping to find out.
+    if (p.path === 'relay' || (p.path === 'p2p' && copies > 2)) sendRelay(wrap(p, str), partnerTopic(), brokersFor(p, copies));
+  }
+
+  function ping(p, where) {
+    const str = wrap(p, `{"t":"ping","i":${Math.round(clock())},"a":${p.stream.received}${p.stream.gap ? ',"g":1' : ''}}`);
+    const now = clock();
+    p.waitingSince ||= now;
+    if (where !== 'relay' && p.direct?.open) { p.directPingAt = now; p.directWaitingSince ||= now; p.direct.send(str); }
+    if (where !== 'direct' && usesRelay) { p.relayPingAt = now; sendRelay(str, partnerTopic(), { backup: onBackup(p) }); }
+  }
+
+  function sendVolatile(p, msg) {
+    // Latest wins, per kind of message, so a flood of cursor moves cannot starve something else.
+    // The kind is whatever short text labels the message carries, e.g. { t: 'side', y: 'ov.cursor', p: {…} }.
+    const kind = Object.values(msg ?? {}).filter((v) => typeof v === 'string' && v.length < 32).join('|');
+    p.volatile.set(kind, JSON.stringify(msg) ?? 'null');
+    if (p.volatileTimer) return;
+    const flush = () => {
+      p.volatileTimer = null;
+      if (!p.volatile.size || closed || partner !== p) return;
+      const str = `{"t":"v","n":${++p.volatileSent},"m":[${[...p.volatile.values()].join(',')}]}`;
+      p.volatile.clear();
+      p.volatileAt = clock();
+      sendTo(p, str, 1);
+    };
+    const every = p.path !== 'relay' ? 0 : onBackup(p) ? TIMING.volatileBackup : TIMING.volatileRelay;
+    const wait = Math.max(0, p.volatileAt + every - clock());
+    if (wait > 0) p.volatileTimer = setTimeout(flush, wait);
+    else { p.volatileTimer = -1; queueMicrotask(flush); }
+  }
+
+  // ---------------------------------------------------------------- receiving
+
+  async function onRelayBytes(bytes, broker) {
+    if (closed || bytes.length < 29) return;
+    const id = packetId(bytes);
+    if (seen.has(id)) return noteBroker(seen.get(id), broker);
+    seen.set(id, null);
+    if (seen.size > 4000) for (const old of seen.keys()) { seen.delete(old); if (seen.size <= 3000) break; }
+    let packet;
+    try { packet = JSON.parse(await unseal(secrets.key, bytes)); } catch { return; } // not ours
+    if (typeof packet?.f === 'string') seen.set(id, packet.f);
+    onPacket(packet, { kind: 'relay', broker });
+  }
+
+  function onDirectText(str, via) {
+    let packet;
+    try { packet = JSON.parse(str); } catch { return; }
+    onPacket(packet, via);
+  }
+
+  function noteBroker(from, i, rtt) {
+    if (!partner || from !== partner.epoch) return;
+    const b = partner.brokers.get(i) ?? { heardAt: 0, rtt: 9999 };
+    b.heardAt = clock();
+    if (rtt !== undefined) b.rtt = b.rtt === 9999 ? rtt : b.rtt * 0.7 + rtt * 0.3;
+    partner.brokers.set(i, b);
+  }
+
+  function onPacket(p, via) {
+    if (closed || typeof p?.f !== 'string' || p.f === epoch || (p.o && p.o !== epoch)) return;
+    if (p.t === 'hello') return onHello(p, via);
+    if (p.t === 'welcome') { if (!isHost && p.o) onWelcome(p, via); return; }
+    if (p.t === 'full') { if (!isHost && p.o) onFull(p); return; }
+    if (p.t === 'bye') return onBye(p);
+    if (!partner || p.f !== partner.epoch || p.x !== partner.x) return onStranger(p, via);
+    const me = partner;
+    me.confirmedAt ||= clock();
+    heard(via);
+    if (p.t === 'd') me.stream.onData(p);
+    else if (p.t === 'a') me.stream.onAck(p.a, p.g);
+    else if (p.t === 'v') onVolatile(me, p);
+    else if (p.t === 'ping') {
+      me.stream.onAck(p.a, p.g);
+      const str = wrap(me, `{"t":"pong","i":${Number(p.i) || 0},"a":${me.stream.received}${me.stream.gap ? ',"g":1' : ''}}`);
+      if (via.kind === 'direct') via.send(str); else sendRelay(str, partnerTopic(), { only: [via.broker] });
+    } else if (p.t === 'pong') {
+      const rtt = clock() - p.i;
+      if (rtt >= 0 && rtt < 60_000) {
+        const kind = via.kind === 'direct' ? 'p2p' : 'relay';
+        me.rtt[kind] = me.rtt[kind] === null ? rtt : me.rtt[kind] * 0.6 + rtt * 0.4;
+        if (via.kind === 'relay') noteBroker(p.f, via.broker, rtt);
+      }
+      me.stream.onAck(p.a, p.g);
+      refresh();
+    }
+  }
+
+  function onVolatile(p, packet) {
+    if (!(packet.n > p.volatileSeen) || !Array.isArray(packet.m)) return;
+    p.volatileSeen = packet.n;
+    for (const msg of packet.m) events.emit('message', msg);
+  }
+
+  /** Any packet of the current pairing proves the partner is there and that this path works. */
+  function heard(via) {
+    const p = partner;
+    p.heardAt = clock();
+    p.waitingSince = 0;
+    if (via.kind === 'direct') { p.direct = via; p.directWaitingSince = 0; } else noteBroker(p.epoch, via.broker);
+    const wasLost = p.lost;
+    p.lost = false;
+    const before = p.path;
+    refresh();
+    if (wasLost && p.path === before) p.stream.resend();
+  }
+
+  // ---------------------------------------------------------------- pairing
+
+  function onHello(p, via) {
+    if (p.r === role) { // another page with my role: a duplicate tab
+      if (isHost && p.c === clientId && p.at > bornAt && turnedAway !== p.f) { turnedAway = p.f; dropPartner(); refresh(); }
+      return;
+    }
+    if (!isHost) { if (partner?.epoch !== p.f || partner.lost) hello(via); return; } // the host is here: introduce myself
+    if (turnedAway) return;
+    if (partner?.epoch === p.f) {
+      if (p.x === partner.x) { heard(via); return ping(partner); } // it is still with me and wants a sign of life
+      // No x: my welcome has not arrived yet (send it again), or that page gave up on us long ago (start over).
+      if (!partner.confirmedAt || clock() - partner.confirmedAt < 3000) return welcome(partner);
+    }
+    const samePerson = partner?.cid === p.c;
+    if (!partner || (samePerson && p.at >= partner.at) || seatFree()) return pair({ epoch: p.f, cid: p.c, at: p.at, x: randomId(8) }, via);
+    const str = JSON.stringify({ f: epoch, t: 'full', o: p.f, why: samePerson ? 'moved' : 'busy' });
+    if (via.kind === 'direct') via.send(str); else sendRelay(str, secrets.toGuest, { backup: true });
+  }
+
+  /** Is the current partner really still there? Asks, and judges by the answer when the newcomer knocks again. */
+  function seatFree() {
+    const now = clock();
+    if (now - partner.heardAt < 3000) return false;
+    if (partner.challengedAt > partner.heardAt) return now - partner.challengedAt > 3500;
+    partner.challengedAt = now;
+    ping(partner);
+    return false;
+  }
+
+  function welcome(p) { broadcast({ t: 'welcome', o: p.epoch, x: p.x, c: clientId, at: bornAt }); }
+
+  function onWelcome(p, via) {
+    if (partner?.x === p.x) return heard(via); // a repeat
+    if (partner && partner.epoch !== p.f && !partner.lost && partner.at > p.at) return; // an older tab of the host
+    pair({ epoch: p.f, cid: p.c, at: p.at, x: p.x }, via);
+  }
+
+  function onFull(p) {
+    if (partner && partner.epoch !== p.f) return;
+    dropPartner();
+    turnedAway = p.why === 'moved' ? 'moved' : 'busy';
+    refresh();
+  }
+
+  function onBye(p) {
+    if (isHost && turnedAway === p.f) { turnedAway = null; hello(); return refresh(); } // the newer tab closed: I am the host again
+    if (partner?.epoch !== p.f) return;
+    dropPartner();
+    partnerLeft = true;
+    nextHello = 0;
+    refresh();
+  }
+
+  /** A packet from a pairing I do not know. */
+  let strangerAt = 0;
+  let early = [];
+  function onStranger(p, via) {
+    if (!isHost) { // the host's first messages overtook its welcome: keep them until that arrives
+      early.push({ p, via, at: clock() });
+      if (early.length > 50) early.shift();
+      return;
+    }
+    if (turnedAway || clock() - strangerAt < 1000) return;
+    strangerAt = clock();
+    hello(via); // they missed that their seat was taken: make them introduce themselves
+  }
+
+  function dropPartner() {
+    const p = partner;
+    partner = null;
+    if (!p) return;
+    p.stream.close();
+    if (p.volatileTimer > 0) clearTimeout(p.volatileTimer);
+  }
+
+  function pair(peer, via) {
+    dropPartner();
+    turnedAway = null;
+    partnerLeft = false;
+    busyUntil = clock() + 60_000;
+    const p = {
+      ...peer, path: null, lost: false, heardAt: clock(), confirmedAt: 0, waitingSince: 0, challengedAt: 0,
+      direct: via.kind === 'direct' ? via : null, directPingAt: 0, directWaitingSince: 0,
+      brokers: new Map(), relayPingAt: 0, rtt: { p2p: null, relay: null },
+      volatile: new Map(), volatileTimer: null, volatileAt: 0, volatileSent: 0, volatileSeen: 0,
+    };
+    p.stream = createStream({
+      transmit: (str, again) => { if (partner === p) sendTo(p, str, copiesOf(again)); },
+      deliver: (msg) => events.emit('message', msg),
+      rto: () => Math.max(p.path === 'p2p' ? 1200 : 800, 4 * (p.rtt[p.path] ?? 0)),
+    });
+    partner = p;
+    if (via.kind === 'relay') noteBroker(p.epoch, via.broker);
+    if (isHost) welcome(p);
+    refresh();
+    events.emit('peer', { clientId: p.cid });
+    if (partner !== p) return;
+    ping(p);
+    const held = early.filter((e) => e.p.x === p.x && clock() - e.at < 5000);
+    early = [];
+    for (const e of held) onPacket(e.p, e.via);
+  }
+
+  // ---------------------------------------------------------------- status
+
+  function pathTo(p) {
+    const now = clock();
+    const d = p.direct;
+    const stalled = p.directWaitingSince && now - p.directWaitingSince > TIMING.directStall;
+    if (d?.open && !d.shaky && !stalled) return 'p2p';
+    if (usesRelay && brokers.openCount) return 'relay';
+    return d?.open ? 'p2p' : null;
+  }
+
+  /** Recomputes path and status from the facts, and tells listeners only when something changed. */
+  function refresh() {
+    if (closed) return;
+    let next;
+    if (fatal) next = { phase: 'failed', path: null, rtt: null, detail: fatal };
+    else if (turnedAway) next = { phase: 'full', path: null, rtt: null, detail: turnedAway === 'busy' ? DETAIL.busy : DETAIL.moved };
+    else if (partner) {
+      const p = partner;
+      const path = pathTo(p);
+      if (path !== p.path) {
+        const first = p.path === null && !p.stream.pending;
+        if (p.path === 'p2p') busyUntil = clock() + 60_000; // look for a new direct link eagerly for a while
+        p.path = path;
+        if (path && !first) p.stream.resend(); // what was in flight on the old path may be gone
+      }
+      const up = !p.lost && path;
+      next = up
+        ? { phase: 'connected', path, rtt: p.rtt[path] === null ? null : Math.round(p.rtt[path]), detail: DETAIL[path] }
+        : { phase: 'reconnecting', path: null, rtt: null, detail: reachable() ? DETAIL.reconnecting : DETAIL.offline };
+    } else if (reachable()) {
+      next = { phase: 'waiting', path: null, rtt: null, detail: partnerLeft ? DETAIL.left : isHost ? DETAIL.waitingHost : DETAIL.waitingGuest };
+    } else {
+      const tooLong = clock() - startedAt > TIMING.giveUp;
+      next = tooLong ? { phase: 'failed', path: null, rtt: null, detail: DETAIL.failed }
+        : { phase: 'connecting', path: null, rtt: null, detail: navigator.onLine === false ? DETAIL.offline : DETAIL.connecting };
+    }
+    if (Object.keys(next).every((k) => next[k] === status[k])) return;
+    status = next;
+    events.emit('status', { ...status });
+  }
+
+  /** Can we reach any meeting point at all? */
+  const reachable = () => Boolean(brokers?.openCount || direct?.signalling);
+
+  // ---------------------------------------------------------------- upkeep
+
+  function tick() {
+    const now = clock();
+    const slept = now - lastTick > 5000; // hidden tab with throttled timers, or the machine slept
+    lastTick = now;
+    if (slept) return wake();
+    const p = partner;
+    if (p) {
+      if (!p.lost && p.waitingSince && now - p.waitingSince > TIMING.lost) { p.lost = true; p.brokers.clear(); }
+      if (p.direct?.open && (p.directWaitingSince || now - p.directPingAt >= TIMING.pingDirect)) ping(p, 'direct');
+      const every = p.path === 'relay' || p.lost ? TIMING.pingRelay : TIMING.pingSpare;
+      if (now - p.relayPingAt >= every) ping(p, 'relay');
+    }
+    if ((!p || p.lost) && now >= nextHello && !(isHost && turnedAway)) hello();
+    refresh();
+  }
+
+  /** The page or the network just came back. Old deadlines mean nothing now: check everything afresh. */
+  function wake() {
+    if (closed || !brokers) return;
+    brokers.wake();
+    lastTick = clock();
+    busyUntil = clock() + 60_000;
+    if (partner) { partner.waitingSince = 0; partner.directWaitingSince = 0; ping(partner); }
+    if (!partner || partner.lost) hello();
+    refresh();
+  }
+
+  function sayBye() {
+    if (byePacket && usesRelay) brokers.publish(partnerTopic(), byePacket);
+    if (byePacket && usesRelay && isHost) brokers.publish(secrets.toHost, byePacket); // an older tab of mine may take over again
+    direct?.broadcast(JSON.stringify({ f: epoch, t: 'bye' }));
+  }
+
+  async function newEpoch() {
+    epoch = randomId(10);
+    bornAt = Date.now();
+    byePacket = null;
+    const mine = epoch;
+    const bytes = await seal(secrets.key, JSON.stringify({ f: mine, t: 'bye' }));
+    if (mine === epoch) byePacket = bytes;
+  }
+
+  // Back from the back/forward cache: we already said goodbye, so return as a new page.
+  async function onPageShow(e) {
+    if (!e.persisted || closed || !secrets) return;
+    dropPartner();
+    await newEpoch();
+    wake();
+  }
+
+  const listeners = new AbortController();
+  const listen = (target, type, fn) => target?.addEventListener?.(type, fn, { signal: listeners.signal });
+  listen(globalThis, 'online', wake);
+  listen(globalThis, 'offline', refresh);
+  listen(globalThis, 'pagehide', sayBye);
+  listen(globalThis, 'pageshow', onPageShow);
+  listen(globalThis.document, 'visibilitychange', () => { if (!document.hidden) wake(); });
+  const ticker = setInterval(tick, TIMING.tick);
+
+  async function start() {
+    if (!hasCrypto()) { fatal = DETAIL.insecure; return refresh(); }
+    // Sockets open while the keys are being derived.
+    brokers = createBrokers({ mqtt: MQTT_BROKERS, nostr: usesRelay ? BACKUP_RELAYS : [] }, { 
+      onOpen(i) {
+        if (secrets && usesRelay) { if (!partner || partner.lost) hello({ kind: 'relay', broker: i }); if (partner) ping(partner, 'relay'); }
+        refresh();
+      },
+      onClose: refresh,
+    });
+    secrets = await deriveSecrets(room);
+    if (closed) return;
+    await newEpoch();
+    if (closed) return;
+    if (usesRelay) brokers.subscribe(isHost ? secrets.toHost : secrets.toGuest, onRelayBytes);
+    hello();
+    refresh();
+    if (!usesDirect) return;
+    const links = await import('./direct.js').then(({ createDirectLinks }) => createDirectLinks({
+      secrets, brokers, nostrRelays: NOSTR_RELAYS,
+      onText: onDirectText,
+      onJoin(via) { hello(via); if (partner) via.send(wrap(partner, `{"t":"ping","i":${Math.round(clock())},"a":${partner.stream.received}}`)); },
+      onChange: refresh,
+      announceEvery: () => (clock() < busyUntil && partner?.path !== 'p2p' ? 5000 : 60_000),
+    }));
+    if (closed) return links.close();
+    direct = links;
+    refresh();
+  }
+
+  start().catch((err) => { console.error(err); if (!usesRelay || !secrets) { fatal = DETAIL.failed; refresh(); } });
+
+  return {
+    get status() { return { ...status }; },
+    on: events.on,
+    send(msg, { volatile = false } = {}) {
+      if (closed || !partner) return; // no partner, no stream: `peer` always starts from a fresh snapshot
+      if (volatile) { if (!partner.lost) sendVolatile(partner, msg); } else partner.stream.send(msg);
+    },
+    close() {
+      if (closed) return;
+      if (secrets && brokers) sayBye();
+      closed = true;
+      clearInterval(ticker);
+      listeners.abort();
+      dropPartner();
+      direct?.close();
+      brokers?.close();
+      events.clear();
+      status = { phase: 'connecting', path: null, rtt: null, detail: 'Closed' };
+    },
+    /** For tests and troubleshooting only. */
+    debug: {
+      killDirect: () => direct?.debug.kill() ?? 0,
+      blockDirect: (on) => direct?.debug.block(on),
+      dropSockets: () => brokers?.sockets.forEach((s) => s.socket?.close()),
+      openSockets: () => (brokers?.sockets.filter((s) => s.socket && s.socket.readyState < 2).length ?? 0) + (direct?.debug.sockets() ?? 0),
+      info: () => ({
+        epoch, status, brokers: brokers?.sockets.map((s) => `${new URL(s.url).hostname}:${s.open ? 'open' : 'closed'}`),
+        nostr: direct?.signalling ?? 0, directLinks: direct?.debug.count() ?? 0,
+        partner: partner && { epoch: partner.epoch, path: partner.path, pending: partner.stream.pending, rtt: partner.rtt, brokers: [...partner.brokers] },
+      }),
+    },
+  };
+}

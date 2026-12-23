@@ -1,0 +1,21 @@
+{
+  "name": "multiplayer-pages",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Two-player party and puzzle games that run entirely on GitHub Pages.",
+  "scripts": {
+    "dev": "node dev/serve.mjs 5173",
+    "test": "node --test \"tests/unit/**/*.test.mjs\"",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "vendor": "node dev/build-vendor.mjs"
+  },
+  "devDependencies": {
+    "@trystero-p2p/mqtt": "^0.27.0",
+    "@trystero-p2p/torrent": "^0.27.0",
+    "esbuild": "^0.28.2",
+    "mqtt": "^5.18.1",
+    "playwright": "^1.66.1",
+    "trystero": "^0.27.0"
+  }
+}

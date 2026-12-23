@@ -1,0 +1,214 @@
+// One room from connecting to leaving: transport, session, and which screen is on (lobby, game or a message).
+import { APP_NAME, PALETTE } from '../../config.js';
+import { GAMES } from '../../games/registry.js';
+import { el, render } from '../dom.js';
+import { getProfile } from '../profile.js';
+import { createSession } from '../session.js';
+import { modal, rulesList, toast } from '../ui.js';
+import { env, goTo } from './env.js';
+import { flagsReady, flagStyles } from './flags.js';
+import { runMatch } from './game.js';
+import { createRoom } from './home.js';
+import { forgetRoom, identify } from './identity.js';
+import { copyLink } from './invite.js';
+import { loadGame } from './loader.js';
+import { createLobby } from './lobby.js';
+import { floatReaction } from './reactions.js';
+import { play } from './sound.js';
+import { local } from './storage.js';
+import { createTopbar } from './topbar.js';
+
+const AWAY_BANNER_MS = 1500;
+
+const messageScreen = (title, text, actions) => el('main', { class: 'page message', 'data-testid': 'message' },
+  el('div', { class: 'message-card panel' }, el('h1', {}, title), el('p', {}, text),
+    el('div', { class: 'message-actions' }, actions.map((a, i) => el('button', { type: 'button', class: `btn${i === 0 ? ' btn--primary' : ''}`, 'data-testid': a.testid, onclick: a.run }, a.label)))));
+
+export async function openRoom(app, code, { signal, reopen }) {
+  render(app, messageScreen('Opening the room…', 'One moment.', []));
+  const { role, clientId, release } = await identify(code);
+  await flagsReady;
+  if (signal.aborted) return release();
+
+  let transport;
+  try {
+    const { createTransport } = await import(env.net === 'local' ? '../net/local.js' : '../net/index.js');
+    transport = createTransport({ room: code, role, clientId, mode: env.net, lag: env.lag });
+  } catch (err) {
+    console.error(err);
+    release();
+    if (!signal.aborted) render(app, messageScreen('The connection could not start', 'Check your internet connection and try again.', [{ label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]));
+    return undefined;
+  }
+
+  const session = createSession({
+    transport, role, room: code, profile: getProfile(), loadGame, palette: PALETTE.map((c) => c.hex), flags: flagStyles().map((f) => f.id),
+    gameIds: GAMES.map((g) => g.id), storage: local, seed: env.seed,
+  });
+  const debug = { session, api: null, state: null };
+  if (env.debug) window.__mp = debug;
+
+  let screen = null;   // { destroy }
+  let running = null;  // match in progress: { api, destroy, banner, prompt }
+  let closed = false;  // the host ended the room
+  let bannerTimer = 0;
+  const partner = () => session.players[session.other];
+
+  // ---- screens
+
+  function show(build) {
+    screen?.destroy?.();
+    screen = null;
+    screen = build();
+  }
+
+  const showMessage = (title, text, actions) => show(() => { render(app, messageScreen(title, text, actions)); return { kind: 'message' }; });
+
+  const showLobby = () => show(() => {
+    const lobby = createLobby({ session, code, onLeave: leave });
+    render(app, lobby.node);
+    return { kind: 'lobby', destroy: lobby.destroy };
+  });
+
+  const showMatch = (match) => show(() => {
+    const bar = createTopbar({ session, onHelp: help, onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
+    const banner = el('div', { class: 'banner', role: 'status', 'data-testid': 'partner-away', hidden: true });
+    const prompt = el('div', { class: 'prompt panel', role: 'alertdialog', 'aria-label': 'Restart?', 'data-testid': 'ask', hidden: true });
+    const root = el('div', { class: 'game-root', dataset: { game: match.game } });
+    const stage = el('main', { class: 'stage' }, root, prompt);
+    render(app, bar.node, banner, stage);
+    const run = runMatch({ root, session, match, onState: (s) => { debug.state = s; } });
+    running = { ...run, banner, prompt, stage };
+    debug.api = run.api;
+    paintBanner();
+    return { kind: 'match', destroy() { run.destroy(); bar.destroy(); clearTimeout(bannerTimer); running = null; debug.api = null; debug.state = null; } };
+  });
+
+  // ---- actions
+
+  function help() {
+    const { def, game } = session.match ?? {};
+    if (def) modal({ title: `How to play ${GAMES.find((g) => g.id === game).name}`, body: rulesList(def.rules) });
+  }
+
+  async function restart() {
+    if (!session.match) return;
+    if (!session.match.over) {
+      const yes = await modal({
+        title: 'Restart this game?', body: `${partner().name} has to agree before a new one is set up.`,
+        actions: [{ label: 'Keep playing', value: false }, { label: 'Ask to restart', value: true, primary: true, testid: 'confirm-restart' }],
+      });
+      if (!yes) return;
+    }
+    running?.api.rematch();
+  }
+
+  async function leave() {
+    if (partner().connected || session.match) {
+      const yes = await modal({
+        title: 'Leave the room?', body: session.isHost ? 'You made this room, so leaving closes it for both of you.' : 'You can come back with the same link while the room is open.',
+        actions: [{ label: 'Stay', value: false }, { label: 'Leave room', value: true, danger: true, testid: 'confirm-leave' }],
+      });
+      if (!yes) return;
+    }
+    session.leave();
+    forgetRoom(code);
+    release();
+    goTo(null);
+  }
+
+  // ---- notices
+
+  function paintBanner() {
+    clearTimeout(bannerTimer);
+    if (!running) return;
+    if (partner().connected) { running.banner.hidden = true; return; }
+    bannerTimer = setTimeout(() => {
+      if (!running || partner().connected) return;
+      render(running.banner, el('span', {}, `${partner().name} is not connected. The game stays as it is.`),
+        el('button', { type: 'button', class: 'btn btn--small', 'data-testid': 'banner-copy', onclick: () => copyLink(code) }, 'Copy link again'));
+      running.banner.hidden = false;
+    }, AWAY_BANNER_MS);
+  }
+
+  const baseTitle = APP_NAME;
+  const onVisible = () => { if (!document.hidden) document.title = baseTitle; };
+  document.addEventListener('visibilitychange', onVisible);
+
+  session.on('joined', () => {
+    const text = `${partner().name} is here`;
+    if (document.hidden) document.title = `● ${text}`;
+    play('turn');
+    if (screen?.kind !== 'match') toast(text, { tone: 'good' });
+    if (session.isHost && env.auto && !session.match) {
+      session.pick(env.auto);
+      if (env.opts) session.setOptions(env.auto, env.opts);
+      session.start();
+    }
+  });
+  session.on('left', () => {
+    if (!session.isHost) {
+      closed = true;
+      showMessage(`${partner().name} closed the room`, 'Thanks for playing. You can make a new room and send the link back.', [
+        { label: 'Make a room', testid: 'create-room', run: createRoom }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+      return;
+    }
+    toast(`${partner().name} left the room`);
+  });
+  session.on('match', (match) => { if (closed) return; if (match) showMatch(match); else showLobby(); });
+  session.on('ask', (ask) => {
+    if (!running) return;
+    const { prompt } = running;
+    prompt.hidden = !ask;
+    if (!ask) return;
+    const answer = (yes) => { prompt.hidden = true; session.answer(yes); };
+    render(prompt, el('p', {}, `${partner().name} wants to restart.`), el('div', { class: 'prompt-actions' },
+      el('button', { type: 'button', class: 'btn btn--small', 'data-testid': 'ask-no', onclick: () => answer(false) }, 'Keep playing'),
+      el('button', { type: 'button', class: 'btn btn--primary btn--small', 'data-testid': 'ask-yes', onclick: () => answer(true) }, 'Restart')));
+    play('turn');
+  });
+  session.on('answer', ({ yes }) => { if (!yes) toast(`${partner().name} wants to keep playing`); });
+  session.on('notice', ({ kind, retry }) => {
+    if (kind !== 'load-failed') return;
+    toast('The game could not be loaded. Check your connection.', { tone: 'bad', ms: 5000 });
+    if (retry) setTimeout(() => session.resync(), 3000);
+  });
+  session.on('react', ({ seat, index }) => { if (running) { floatReaction(running.stage, session.players[seat], index); play('pop'); } });
+
+  // ---- colours and connection
+
+  function paintColors() {
+    const root = document.documentElement.style;
+    const [a, b] = session.players;
+    root.setProperty('--p0', a.color);
+    root.setProperty('--p1', b.color);
+    root.setProperty('--me', session.players[session.seat].color);
+    root.setProperty('--partner', partner().color);
+  }
+  session.on('players', () => { paintColors(); paintBanner(); });
+
+  session.on('status', (s) => {
+    if (closed) return;
+    if (s.phase === 'full') {
+      showMessage('This room is full', 'Two people are already playing here. If one of them leaves, you can take the seat.', [
+        { label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+    } else if (s.phase === 'failed') {
+      showMessage('Could not connect', s.detail || 'Your browsers could not reach each other.', [
+        { label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+    } else if (screen?.kind === 'message') { if (session.match) showMatch(session.match); else showLobby(); }
+  });
+
+  paintColors();
+  if (!session.match) showLobby();
+
+  return {
+    close() {
+      document.removeEventListener('visibilitychange', onVisible);
+      document.title = baseTitle;
+      screen?.destroy?.();
+      session.close();
+      release();
+      if (window.__mp === debug) delete window.__mp;
+    },
+  };
+}
