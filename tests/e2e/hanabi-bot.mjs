@@ -1,7 +1,11 @@
 // A cheating Hanabi player for tests: it reads the full state, hidden cards included. Never shipped to players.
-import { SUITS, isLastCopy, legal, suitMax, touched } from '../../js/games/hanabi/logic.js';
+import { COPIES, SUITS, legal, suitMax, touched } from '../../js/games/hanabi/logic.js';
 
 const count = (cards, c) => cards.filter((x) => x.suit === c.suit && x.rank === c.rank).length;
+
+/** Still needed, and every other copy is already in the discard pile. */
+const isLastCopy = (state, c) => c.rank > state.fireworks[c.suit] && c.rank <= suitMax(state, c.suit)
+  && count(state.discard, c) === COPIES[c.rank] - 1;
 
 /** The next action for whoever's turn it is. Aims for 25; with no final round there is no hurry. */
 export function botAction(state) {

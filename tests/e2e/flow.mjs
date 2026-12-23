@@ -171,9 +171,8 @@ async function table(g, atLeast = 0, timeout = 20000) {
 async function act(g, state, action) {
   const me = g.both[state.turn];
   if (action.type === 'pass') return me.click('pass');
-  if (action.type === 'clue') { await me.click(`clue-${action.kind}-${action.value}`); return me.click('clue-confirm'); }
-  await me.page.click(`.g-hanabi [data-card-id="${action.card}"]`, { timeout: 8000, position: { x: 14, y: 40 } });
-  return me.click(action.type);
+  if (action.type === 'clue') return me.click(`clue-${action.kind}-${action.value}`);
+  return me.click(`${action.type}-${action.card}`);
 }
 async function playHanabi(g, { until = Infinity, choose = botAction } = {}) {
   let s = await table(g), afterDeck = 0;

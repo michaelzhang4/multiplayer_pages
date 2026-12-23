@@ -10,7 +10,7 @@ export const MAX_CLUES = 8;
 export const FUSES = 3;
 export const PERFECT = 25;
 
-const blankKnowledge = () => ({ suit: null, rank: null, notSuits: [], notRanks: [] });
+const untold = () => ({ suit: null, rank: null }); // what clues have said about a card
 const face = ({ id, suit, rank }) => ({ id, suit, rank });
 
 // ---------------------------------------------------------------- setup
@@ -23,7 +23,7 @@ export function setup({ seed, options, startingSeat } = {}) {
 
   const first = startingSeat === 1 ? 1 : 0;
   const hands = [[], []];
-  for (let i = 0; i < HAND_SIZE * 2; i++) hands[(first + i) % 2].push({ ...deck[i], know: blankKnowledge() });
+  for (let i = 0; i < HAND_SIZE * 2; i++) hands[(first + i) % 2].unshift({ ...deck[i], know: untold() }); // newest first, like every later draw
 
   const last = { n: 0, type: 'deal', seat: first };
   return {
@@ -57,12 +57,6 @@ export function suitMax(state, suit) {
 
 export const maxScore = (state) => SUITS.reduce((sum, s) => sum + suitMax(state, s), 0);
 
-/** Still needed, and every other copy is already in the discard pile. */
-export function isLastCopy(state, { suit, rank }) {
-  return rank > state.fireworks[suit] && rank <= suitMax(state, suit)
-    && goneCount(state, suit, rank) === COPIES[rank] - 1;
-}
-
 /** Kinds of action open to `seat` if it is their turn. Passing exists only for a player who can do nothing else. */
 export function legal(state, seat) {
   const mine = state.hands[seat].length > 0;
@@ -73,14 +67,6 @@ export function legal(state, seat) {
 /** Ids of the cards in `hand` (identities visible) that a clue would touch. */
 export const touched = (hand, kind, value) =>
   hand.filter((c) => (kind === 'colour' ? c.suit === value : c.rank === value)).map((c) => c.id);
-
-/** What clues alone still allow for a card. */
-export function possible(know) {
-  return {
-    suits: know.suit ? [know.suit] : SUITS.filter((s) => !know.notSuits.includes(s)),
-    ranks: know.rank ? [know.rank] : RANKS.filter((r) => !know.notRanks.includes(r)),
-  };
-}
 
 // ---------------------------------------------------------------- actions
 // { type: 'clue', kind: 'colour', value: 'red' }   { type: 'clue', kind: 'rank', value: 3 }
@@ -104,16 +90,9 @@ function clue(state, seat, { kind, value }) {
   const other = 1 - seat;
   const cards = touched(state.hands[other], kind, value);
   if (!cards.length) return state;
-  const hand = state.hands[other].map((c) => ({ ...c, know: learn(c.know, kind, value, cards.includes(c.id)) }));
-  const slots = state.hands[other].flatMap((c, i) => (cards.includes(c.id) ? [i] : []));
-  return commit(state, seat, { hands: withHand(state, other, hand), clues: state.clues - 1 },
-    { type: 'clue', kind, value, cards, slots });
-}
-
-function learn(know, kind, value, hit) {
-  const [yes, no] = kind === 'colour' ? ['suit', 'notSuits'] : ['rank', 'notRanks'];
-  if (hit) return { ...know, [yes]: value };
-  return know[no].includes(value) ? know : { ...know, [no]: [...know[no], value] };
+  const told = kind === 'colour' ? { suit: value } : { rank: value };
+  const hand = state.hands[other].map((c) => (cards.includes(c.id) ? { ...c, know: { ...c.know, ...told } } : c));
+  return commit(state, seat, { hands: withHand(state, other, hand), clues: state.clues - 1 }, { type: 'clue', kind, value, cards });
 }
 
 function play(state, seat, id) {
@@ -122,13 +101,12 @@ function play(state, seat, id) {
   const card = face(state.hands[seat][slot]);
   const ok = card.rank === state.fireworks[card.suit] + 1;
   const complete = ok && card.rank === 5;
-  const token = complete && state.clues < MAX_CLUES;
   return commit(state, seat, {
     ...takeAndDraw(state, seat, slot),
     ...(ok ? { fireworks: { ...state.fireworks, [card.suit]: card.rank } }
       : { discard: [...state.discard, card], strikes: state.strikes + 1 }),
-    clues: state.clues + (token ? 1 : 0),
-  }, { type: 'play', card, slot, ok, complete, token });
+    clues: Math.min(MAX_CLUES, state.clues + (complete ? 1 : 0)),
+  }, { type: 'play', card, ok, complete });
 }
 
 function discard(state, seat, id) {
@@ -137,16 +115,16 @@ function discard(state, seat, id) {
   const card = face(state.hands[seat][slot]);
   return commit(state, seat,
     { ...takeAndDraw(state, seat, slot), discard: [...state.discard, card], clues: state.clues + 1 },
-    { type: 'discard', card, slot });
+    { type: 'discard', card });
 }
 
 const withHand = (state, seat, hand) => state.hands.map((h, s) => (s === seat ? hand : h));
 
-/** Older cards keep their order; the replacement always joins at the end, so the newest card is always last. */
+/** The replacement joins at the front and the others keep their order, so slot 0 is always the newest card. */
 function takeAndDraw(state, seat, slot) {
   const hand = state.hands[seat].filter((_, i) => i !== slot);
   const [next, ...deck] = state.deck;
-  if (next) hand.push({ ...next, know: blankKnowledge() });
+  if (next) hand.unshift({ ...next, know: untold() });
   return { hands: withHand(state, seat, hand), deck };
 }
 
@@ -181,12 +159,9 @@ export function view(state, seat) {
     discard: state.discard,
     score: score(state),
     max: maxScore(state),
-    hands: state.hands.map((hand, s) => hand.map((c) => (s !== seat || open
-      ? { ...face(c), know: c.know, lastCopy: isLastCopy(state, c) }
-      : { id: c.id, know: c.know }))),
+    hands: state.hands.map((hand, s) => (s !== seat || open ? hand : hand.map((c) => ({ id: c.id, know: c.know })))),
     over: state.over,
     last: state.last,
     log: state.log,
-    ...(open ? { undrawn: state.deck.map(face) } : {}),
   };
 }

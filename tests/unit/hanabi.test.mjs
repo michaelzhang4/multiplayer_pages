@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
 import {
-  COPIES, MAX_CLUES, RANKS, SUITS, isLastCopy, isOver, legal, maxScore, possible, reduce, score, setup, suitMax, touched, view,
+  COPIES, RANKS, SUITS, isOver, legal, maxScore, reduce, score, setup, suitMax, touched, view,
 } from '../../js/games/hanabi/logic.js';
 import { botAction } from '../e2e/hanabi-bot.mjs';
 
@@ -12,9 +12,9 @@ const start = (seed = 1, options = { fuses: '3' }, startingSeat = 0) => setup({ 
 const act = (state, action, seat = state.turn) => reduce(state, action, { seat, now: 0 });
 const freeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); Object.values(o).forEach(freeze); } return o; };
 const c = (code, id) => ({ id, suit: SUITS.find((s) => s[0] === code[0]), rank: Number(code[1]) });
-const blank = () => ({ suit: null, rank: null, notSuits: [], notRanks: [] });
+const blank = () => ({ suit: null, rank: null });
 
-/** A position from short codes: place({ hands: ['r1 r2', 'b5'], deck: 'g1', fireworks: { red: 2 }, discard: 'w5' }) */
+/** A position from short codes, newest card first: place({ hands: ['r1 r2', 'b5'], deck: 'g1', fireworks: { red: 2 }, discard: 'w5' }) */
 function place({ hands, deck = '', discard = '', fireworks = {}, ...rest }) {
   let id = 0;
   const cards = (codes) => codes.split(' ').filter(Boolean).map((code) => c(code, id++));
@@ -51,11 +51,8 @@ function invariants(s) {
   assert.equal(isOver(s), n === max || (s.fuseLimit !== null && s.strikes >= s.fuseLimit), 'over exactly when it should be');
   if (s.deck.length) for (const h of s.hands) assert.equal(h.length, 5);
   for (const h of s.hands) {
-    for (let i = 1; i < h.length; i++) assert.ok(h[i].id > h[i - 1].id, 'oldest first, newest last');
-    for (const card of h) { // clue information is never wrong
-      const p = possible(card.know);
-      assert.ok(p.suits.includes(card.suit) && p.ranks.includes(card.rank));
-    }
+    for (let i = 1; i < h.length; i++) assert.ok(h[i].id < h[i - 1].id, 'newest first');
+    for (const { know, suit, rank } of h) assert.ok([null, suit].includes(know.suit) && [null, rank].includes(know.rank), 'told the truth');
   }
 }
 
@@ -90,20 +87,15 @@ test('ids say nothing about identity: the same id is a different card in differe
 
 // ---------------------------------------------------------------- clues
 
-test('clue: marks every match, records what was ruled out, costs a token', () => {
+test('clue: marks every match with what was said, nothing else, and costs a token', () => {
   const s = place({ hands: ['w1', 'r1 r3 b3 g4 y5'], deck: 'w2' });
   const a = act(s, { type: 'clue', kind: 'colour', value: 'red' });
   assert.equal(a.clues, 7);
   assert.equal(a.turn, 1);
-  assert.deepEqual(a.hands[1].map((x) => x.know.suit), ['red', 'red', null, null, null]);
-  assert.deepEqual(a.hands[1].map((x) => x.know.notSuits), [[], [], ['red'], ['red'], ['red']]);
-  assert.deepEqual(a.last, { n: 1, seat: 0, type: 'clue', kind: 'colour', value: 'red', cards: [1, 2], slots: [0, 1] });
+  assert.deepEqual(a.hands[1].map((x) => x.know), [{ suit: 'red', rank: null }, { suit: 'red', rank: null }, blank(), blank(), blank()]);
+  assert.deepEqual(a.last, { n: 1, seat: 0, type: 'clue', kind: 'colour', value: 'red', cards: [1, 2] });
   const b = act({ ...a, turn: 0 }, { type: 'clue', kind: 'rank', value: 3 });
-  assert.deepEqual(b.hands[1][1].know, { suit: 'red', rank: 3, notSuits: [], notRanks: [] });
-  assert.deepEqual(b.hands[1][3].know, { suit: null, rank: null, notSuits: ['red'], notRanks: [3] });
-  assert.deepEqual(possible(b.hands[1][3].know), { suits: ['yellow', 'green', 'blue', 'white'], ranks: [1, 2, 4, 5] });
-  const again = act({ ...b, turn: 0 }, { type: 'clue', kind: 'rank', value: 3 });
-  assert.deepEqual(again.hands[1][3].know.notRanks, [3], 'repeating a clue does not repeat the note');
+  assert.deepEqual(b.hands[1].map((x) => x.know), [{ suit: 'red', rank: null }, { suit: 'red', rank: 3 }, { suit: null, rank: 3 }, blank(), blank()]);
 });
 
 test('clue: must touch a card and needs a token', () => {
@@ -118,21 +110,22 @@ test('clue knowledge stays with its card and a new card starts blank', () => {
   let s = place({ hands: ['r1 r2 b1', 'g1 g2 g3'], deck: 'w1 w2', turn: 1 });
   s = act(s, { type: 'clue', kind: 'colour', value: 'red' });
   s = act(s, { type: 'play', card: 0 });
-  assert.deepEqual(s.hands[0].map((x) => x.id), [1, 2, 6]);
-  assert.equal(s.hands[0][0].know.suit, 'red');
-  assert.deepEqual(s.hands[0][2].know, blank());
+  assert.deepEqual(s.hands[0].map((x) => x.id), [6, 1, 2]);
+  assert.deepEqual(s.hands[0].map((x) => x.know), [blank(), { suit: 'red', rank: null }, blank()]);
 });
 
 // ---------------------------------------------------------------- play and discard
 
-test('discard: returns a token, not allowed at 8, replacement joins at the end', () => {
+test('discard: returns a token, not allowed at 8, the replacement becomes slot 0', () => {
   const full = place({ hands: ['r1 r2', 'b1'], deck: 'w1 w2' });
   assert.equal(act(full, { type: 'discard', card: 0 }), full);
   const s = act(place({ hands: ['r1 r2', 'b1'], deck: 'w1 w2', clues: 3 }), { type: 'discard', card: 0 });
   assert.equal(s.clues, 4);
   assert.deepEqual(s.discard, [{ id: 0, suit: 'red', rank: 1 }]);
-  assert.deepEqual(s.hands[0].map((x) => x.id), [1, 3]);
+  assert.deepEqual(s.hands[0].map((x) => x.id), [3, 1]);
   assert.deepEqual(s.deck.map((x) => x.id), [4]);
+  const middle = act(place({ hands: ['r1 r2 r3 r4 r5', 'b1'], deck: 'w1', clues: 3 }), { type: 'discard', card: 2 });
+  assert.deepEqual(middle.hands[0].map((x) => x.id), [6, 0, 1, 3, 4], 'the ones before the gap move along, the ones after it stay');
 });
 
 test('play: extends the firework; a misplay costs a fuse and the card', () => {
@@ -148,8 +141,7 @@ test('play: extends the firework; a misplay costs a fuse and the card', () => {
 
 test('completing a 5 returns a token, but never above 8', () => {
   const at = (clues) => act(place({ hands: ['r5', 'b1 b1'], deck: 'w1', fireworks: { red: 4 }, clues }), { type: 'play', card: 0 });
-  assert.equal(at(2).clues, 3); assert.equal(at(2).last.token, true);
-  assert.equal(at(8).clues, 8); assert.equal(at(8).last.token, false); assert.equal(at(8).last.complete, true);
+  assert.equal(at(2).clues, 3); assert.equal(at(8).clues, 8); assert.equal(at(8).last.complete, true);
 });
 
 // ---------------------------------------------------------------- maximum and ending
@@ -166,13 +158,6 @@ test('maximum: a lost rank blocks everything above it, a spare copy does not', (
   assert.equal(max('r2 r2', { red: 2 }), 25, 'copies of a rank already played do not matter');
   assert.equal(max('r3 r3 b5 g1 g1 g1'), 16);
   assert.equal(suitMax(place({ hands: ['w1', 'w1'], discard: 'b2 b2', fireworks: { blue: 1 } }), 'blue'), 1);
-});
-
-test('last copy: needed, reachable, and the only one left', () => {
-  const s = place({ hands: ['w1', 'w1'], discard: 'r3 b2 b2 y1 y1', fireworks: { green: 5 } });
-  const is = (code) => isLastCopy(s, c(code));
-  assert.equal(is('r3'), true); assert.equal(is('r5'), true); assert.equal(is('y1'), true);
-  assert.equal(is('r2'), false, 'two left'); assert.equal(is('g5'), false, 'already played'); assert.equal(is('b3'), false, 'unreachable');
 });
 
 test('no final round: play goes on long after the last card is drawn', () => {
@@ -249,35 +234,37 @@ test('turns alternate; the other seat and malformed actions change nothing', () 
 // ---------------------------------------------------------------- hidden information
 
 /** Two players' worlds that differ only in cards `seat` has never learned anything about must look identical to them. */
-test('view: hides my hand, the deck and the seed, and shows everything at the end', () => {
+test('view: hides my hand, the deck and the seed, and opens both hands at the end', () => {
   const random = createRng('leaks');
   let compared = 0;
   for (let game = 0; game < 60; game++) {
     const first = freeze(start(`leak-${game}`, { fuses: game % 2 ? 'none' : '3' }, game % 2));
     let s = first;
     const actions = [];
+    const hinted = new Set(); // cards that were in a hand while it got a clue: touched or not, their owner learned something
     while (!s.over) {
       for (const seat of [0, 1]) {
         const v = view(s, seat), text = JSON.stringify(v);
         assert.deepEqual(JSON.parse(text), v, 'plain JSON');
-        assert.ok(!text.includes('seed') && !text.includes('undrawn'));
+        assert.ok(!text.includes('seed'));
         assert.equal(v.deck, s.deck.length);
         for (const x of v.hands[seat]) assert.deepEqual(Object.keys(x).sort(), ['id', 'know']);
         for (const x of v.hands[1 - seat]) assert.ok(x.suit && x.rank);
         const open = new Set([...s.discard, ...s.hands[1 - seat], ...s.log.map((e) => e.card).filter(Boolean)].map((x) => x.id));
         (function walk(o) {
           if (!o || typeof o !== 'object') return;
-          if ('rank' in o && 'suit' in o && !('notSuits' in o)) assert.ok(open.has(o.id), `leaked ${text}`);
-          Object.values(o).forEach(walk);
+          if ('rank' in o && 'suit' in o) assert.ok(open.has(o.id), `leaked ${text}`);
+          for (const [k, x] of Object.entries(o)) if (k !== 'know') walk(x); // `know` is what I was told, checked in invariants()
         })(v);
       }
       const options = legalActions(s);
       const a = random.pick(options);
       actions.push(a);
+      if (a.type === 'clue') for (const x of s.hands[1 - s.turn]) hinted.add(x.id);
       s = freeze(act(s, a));
       if (s.over || actions.length % 7) continue;
       for (const seat of [0, 1]) {
-        const clueless = s.hands[seat].filter((x) => JSON.stringify(x.know) === JSON.stringify(blank()));
+        const clueless = s.hands[seat].filter((x) => !hinted.has(x.id));
         const hidden = [...clueless, ...s.deck].map((x) => x.id);
         const faces = Object.fromEntries(allCards(first).map((x) => [x.id, x]));
         const mixed = random.shuffle(hidden);
@@ -292,7 +279,7 @@ test('view: hides my hand, the deck and the seed, and shows everything at the en
     for (const seat of [0, 1]) {
       const v = view(s, seat);
       assert.ok(v.hands.flat().every((x) => x.suit && x.rank), 'both hands open');
-      assert.equal(v.undrawn.length, s.deck.length);
+      assert.equal(v.deck, s.deck.length);
     }
   }
   assert.ok(compared > 200, `only ${compared} twins compared`);

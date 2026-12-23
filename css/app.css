@@ -255,7 +255,7 @@ button { touch-action: manipulation; }
 .is-docked .result-lamps { position: relative; top: 0; grid-row: 1 / 3; }
 .is-docked .result h2 { align-self: end; font-size: 1.5rem; }
 .is-docked .result-sub { grid-column: 2; align-self: start; font-size: .9375rem; line-height: 1.35; }
-.is-docked .result-sub[hidden] ~ .result-actions, .is-docked .result-actions { grid-area: 1 / 3 / 3; margin: 0; flex-wrap: nowrap; }
+.is-docked .result-actions { grid-area: 1 / 3 / 3; margin: 0; flex-wrap: nowrap; }
 @media (max-width: 720px) {
   .is-docked .result { grid-template: auto / minmax(0, 1fr); justify-items: center; padding: 10px 12px 12px; text-align: center; }
   .is-docked .result-lamps { display: none; }

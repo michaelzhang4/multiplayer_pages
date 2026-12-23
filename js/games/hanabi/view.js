@@ -1,27 +1,25 @@
-// Hanabi table: partner's hand on top, the five fireworks in the middle, my hand face down, one action panel below.
-// The view only ever knows what view(state, seat) reveals. Nothing here costs a card or a token in a single tap:
-// you pick a clue or a card first, then confirm.
+// Hanabi table: partner's hand with the hint pad on top, the five fireworks in the middle, my hand face down below.
+// The view only ever knows what view(state, seat) reveals. Every control stays where it is and one click is one move.
 import { el, render } from '../../core/dom.js';
-import { COPIES, FUSES, MAX_CLUES, RANKS, SUITS, legal, possible, suitMax, touched } from './logic.js';
+import { COPIES, FUSES, MAX_CLUES, RANKS, SUITS, legal, suitMax, touched } from './logic.js';
 import { burstSVG, fuseSVG, lanternSVG, symbolSVG } from './art.js';
 
-const THESE = ['', 'this one', 'these two', 'these three', 'these four', 'these five'];
+/** My controls wake up this long after the turn becomes mine: a click aimed at the moment before must not cost a card. */
+const WAKE_MS = 300;
+
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 const cardName = (c) => `${c.suit} ${c.rank}`;
-const clueWords = (kind, value, n) => (kind === 'rank'
-  ? (n === 1 ? `this one is a ${value}` : `${THESE[n]} are ${value}s`)
-  : `${THESE[n]} ${n === 1 ? 'is' : 'are'} ${value}`);
-const list = (items, word = 'and') => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${word} ${items.at(-1)}`);
 
 export function mount(root, api) {
   const me = api.seat, other = api.other;
   let state = null;
-  let pick = null;    // { mode: 'mine' | 'theirs', id } or { mode: 'clue', kind, value }
-  let hover = null;   // clue being previewed without a commitment: { kind, value }
-  let busy = false;   // an action of mine is on its way
+  let awake = false;  // my controls take clicks
+  let pressed = false; // they already did when the current press began
+  let sent = false;   // an action of mine is on its way
+  let alarm = 0;
   let shownResult = false, dead = false;
   const timers = new Set();
-  const cards = new Map(); // id -> { node, paint }
+  const cards = new Map(); // id -> { node, front, told, play, discard, key }
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!dead) fn(); }, ms); timers.add(t); return t; };
@@ -30,17 +28,23 @@ export function mount(root, api) {
 
   // ------------------------------------------------------------ skeleton
 
+  const control = (testid, cls, label, onclick, ...content) => el('button', { class: cls, type: 'button', 'data-testid': testid, 'aria-label': label, 'aria-disabled': 'true', onclick }, content);
+  const hintButton = (kind, value, cls, content) => {
+    const node = control(`clue-${kind}-${value}`, `hb-hint ${cls}`, `Hint ${value}`, (ev) => hint(ev, kind, value, node), content);
+    return node;
+  };
+
   const whoPartner = el('span', { class: 'hb-who__name' }), turnPartner = el('span', { class: 'hb-turn' });
   const turnMine = el('span', { class: 'hb-turn' });
   const handPartner = el('div', { class: 'hb-hand', role: 'group' });
   const handMine = el('div', { class: 'hb-hand', role: 'group', 'aria-label': 'Your hand' });
+  const pad = el('div', { class: 'hb-pad', role: 'group', 'aria-label': 'Hints', 'data-testid': 'hint-pad' },
+    SUITS.map((s) => hintButton('colour', s, `suit-${s}`, el('span', { html: symbolSVG(s) }))),
+    RANKS.map((r) => hintButton('rank', r, 'hb-hint--rank', String(r))));
+  const pass = control('pass', 'hb-act hb-act--play hb-pass', 'Pass', (ev) => send(ev, { type: 'pass' }), 'Pass');
   const stats = el('div', { class: 'hb-stats' });
   const sky = el('div', { class: 'hb-sky' });
-  const key = el('p', { class: 'hb-key hb-tally suit-white', 'aria-hidden': 'true', html: '<i class="is-gone">1</i> discarded <i class="is-played">1</i> played <i class="is-left">1</i> still to come' });
-  const note = el('p', { class: 'hb-note', 'data-testid': 'deck-empty', hidden: true });
   const news = el('p', { class: 'hb-news', role: 'status', 'aria-live': 'polite', 'data-testid': 'news' });
-  const panel = el('section', { class: 'hb-panel', 'aria-label': 'Your actions' });
-  const dock = el('div', { class: 'hb-dock', 'data-result-dock': '' }); // the result takes the place of the actions, so both hands stay in view
   const historyList = el('ol', { class: 'hb-log' });
   const history = el('aside', { class: 'hb-history', 'aria-label': 'History', 'data-testid': 'history-panel', hidden: true },
     el('header', {}, el('h2', {}, 'History'),
@@ -55,13 +59,13 @@ export function mount(root, api) {
     el('div', { class: 'hb-layout' },
       el('section', { class: 'hb-zone hb-zone--partner' },
         el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner), turnPartner),
-        handPartner),
-      el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky, key),
-      el('div', {}, news, note),
+        handPartner, pad),
+      el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky),
+      news,
       el('section', { class: 'hb-zone hb-zone--mine' },
         el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--me' }), el('span', { class: 'hb-who__name' }, 'Your hand')), turnMine, historyButton),
-        handMine),
-      panel),
+        handMine, pass),
+      el('div', { class: 'hb-dock', 'data-result-dock': '' })), // at the end the result goes where the buttons were, so both hands stay in view
     history, fx);
   root.append(wrap);
 
@@ -80,129 +84,97 @@ export function mount(root, api) {
 
   // ------------------------------------------------------------ words
 
-  /** One sentence for one event. Plain strings only: names are untrusted and end up in text nodes. */
-  function sentence(e, inHistory = false) {
-    const who = name(e.seat), to = e.seat === me ? partner() : 'you';
+  /** One event in as few words as possible. Names are untrusted, so this only ever ends up in text nodes. */
+  function words(e) {
+    const who = name(e.seat);
     switch (e.type) {
-      case 'deal': return `${who} ${e.seat === me ? 'go' : 'goes'} first.`;
-      case 'clue': {
-        if (!inHistory) return `${who} told ${to}: ${clueWords(e.kind, e.value, e.cards.length)}.`;
-        const where = e.slots.map((s) => s + 1);
-        const what = e.kind === 'rank' ? (where.length > 1 ? `${e.value}s` : `a ${e.value}`) : e.value;
-        return `${who} told ${to}: card${where.length > 1 ? 's' : ''} ${list(where)} ${where.length > 1 ? 'are' : 'is'} ${what}.`;
-      }
-      case 'play':
-        if (!e.ok) return `${who} misplayed the ${cardName(e.card)}.`;
-        return `${who} played the ${cardName(e.card)}.${e.complete ? ` ${capital(e.card.suit)} is complete${e.token ? ' and a clue token comes back' : ''}.` : ''}`;
-      case 'discard': return `${who} discarded the ${cardName(e.card)}${inHistory ? '' : ' and got a clue token back'}.`;
-      case 'pass': return `${who} had no move and passed.`;
+      case 'clue': return `${who} hinted ${e.value}`;
+      case 'play': return `${who} ${e.ok ? 'played' : 'misplayed'} ${cardName(e.card)}`;
+      case 'discard': return `${who} discarded ${cardName(e.card)}`;
+      case 'pass': return `${who} passed`;
       default: return '';
     }
   }
 
-  function newsText() {
-    const e = state.last;
-    let text = sentence(e);
-    if (e.type === 'play' && !e.ok) {
-      const left = state.fuseLimit === null ? null : state.fuseLimit - state.strikes;
-      text += left === null ? ` That makes ${state.strikes} misplay${state.strikes === 1 ? '' : 's'}.`
-        : left > 0 ? ` One fuse burned, ${left} left.` : ' That was the last fuse.';
-    }
-    return text;
-  }
-
   // ------------------------------------------------------------ cards
 
-  const newestId = (hand) => (hand.length ? hand[hand.length - 1].id : -1);
+  const faceHTML = (c) => `<span class="hb-face suit-${c.suit}"><span class="hb-rank">${c.rank}</span>${symbolSVG(c.suit)}${burstSVG(c.suit, c.rank, c.rank)}</span>`;
 
-  const faceHTML = (c, extra = '') => `<span class="hb-face suit-${c.suit}"><span class="hb-rank">${c.rank}</span>${symbolSVG(c.suit)}${burstSVG(c.suit, c.rank, c.rank)}${extra}</span>`;
-
-  const suitPips = (suits, all) => (all ? SUITS : suits).map((s) => `<i class="hb-pip suit-${s}${suits.includes(s) ? '' : ' is-out'}">${symbolSVG(s)}</i>`).join('');
-  const rankPips = (ranks, all) => (all ? RANKS : ranks).map((r) => `<i class="hb-pip${ranks.includes(r) ? '' : ' is-out'}">${r}</i>`).join('');
-
-  /** What a player knows about a card of theirs, in one line: certain things big, leftovers small, empty without clues. */
-  function knowledgeHTML(know) {
-    const { suits, ranks } = possible(know);
-    const part = (left, pips, cls) => (left.length === 5 ? '' : `<span class="${left.length === 1 ? 'is-sure' : 'is-maybe'} ${cls}">${pips(left)}</span>`);
-    return part(suits, suitPips, 'is-suit') + part(ranks, rankPips, 'is-rank');
+  /** My card, face down: exactly what I was told. Colour and number together are the card itself. */
+  function backHTML({ suit, rank }) {
+    if (suit && rank) return faceHTML({ suit, rank });
+    return `<span class="hb-face hb-back${suit ? ` is-suited suit-${suit}` : ''}">${suit ? symbolSVG(suit) : ''}${rank ? `<span class="hb-rank">${rank}</span>` : ''}</span>`;
   }
 
-  const isBlank = (know) => { const { suits, ranks } = possible(know); return suits.length + ranks.length === 10; };
-  function knowledgeWords(know) {
-    if (isBlank(know)) return 'no clue yet';
-    const { suits, ranks } = possible(know);
-    return `${suits.length === 5 ? 'any colour' : list(suits, 'or')}, ${ranks.length === 5 ? 'any number' : list(ranks, 'or')}`;
+  const toldHTML = ({ suit, rank }) => (suit ? `<i class="suit-${suit}">${symbolSVG(suit)}</i>` : '') + (rank ? `<b>${rank}</b>` : '');
+  const toldWords = ({ suit, rank }) => [suit, rank].filter(Boolean).join(' ') || 'nothing';
+
+  function newCard(seat, id) {
+    const entry = { front: el('span', { class: 'hb-front' }), key: '' };
+    if (seat === me) {
+      entry.play = control(`play-${id}`, 'hb-act hb-act--play', '', (ev) => send(ev, { type: 'play', card: id }), 'Play');
+      entry.discard = control(`discard-${id}`, 'hb-act', '', (ev) => send(ev, { type: 'discard', card: id }), 'Discard');
+    } else entry.told = el('span', { class: 'hb-told' });
+    entry.node = el('div', { class: 'hb-card', role: seat === me ? 'group' : 'img', 'data-card-id': id, 'data-seat': seat },
+      entry.front, seat === me ? el('div', { class: 'hb-acts' }, entry.play, entry.discard) : entry.told);
+    cards.set(id, entry);
+    return entry;
   }
 
-  function backHTML(know) {
-    const { suits, ranks } = possible(know);
-    const suit = suits.length === 1 ? suits[0] : null, rank = ranks.length === 1 ? ranks[0] : null;
-    const hints = (suits.length > 1 && suits.length < 5 ? `<span class="hb-hint">${suitPips(suits)}</span>` : '')
-      + (ranks.length > 1 && ranks.length < 5 ? `<span class="hb-hint">${rankPips(ranks)}</span>` : '');
-    return `<span class="hb-face hb-back${suit ? ` is-suited suit-${suit}` : ''}">
-      <span class="hb-shell">${suit ? symbolSVG(suit) : ''}</span>${rank ? `<span class="hb-rank">${rank}</span>` : ''}
-      <span class="hb-hints">${hints}</span>
-      <span class="hb-could"><b>${suitPips(suits, true)}</b><b>${rankPips(ranks, true)}</b></span></span>`;
-  }
-
-  function paintHand(box, seat) {
+  function paintHand(box, seat, animate) {
     const hand = state.hands[seat], open = seat !== me || !!state.over;
     const keep = new Set(hand.map((c) => c.id));
+    const was = animate && !calm.matches ? [...box.children].map((node) => [node, node.getBoundingClientRect().left]) : [];
     for (const node of [...box.children]) {
       if (!keep.has(Number(node.dataset.cardId))) { cards.delete(Number(node.dataset.cardId)); node.remove(); }
     }
     const told = new Set(state.last.type === 'clue' && !state.over ? state.last.cards : []);
-    hand.forEach((c, slot) => {
-      let entry = cards.get(c.id);
-      if (!entry) {
-        const node = el('button', { class: 'hb-card', type: 'button', 'data-card-id': c.id, 'data-seat': seat, onclick: () => choose(seat, c.id) });
-        entry = { node, key: '' };
-        cards.set(c.id, entry);
-        box.append(node); // hands only ever lose a card and gain one at the end
-        if (state.last.n > 0 && !firstPaint) { node.classList.add('is-drawn'); later(() => node.classList.remove('is-drawn'), 700); }
-      }
-      const { node } = entry;
+    let after = null; // from the oldest card on the right to the newest on the left
+    for (let slot = hand.length - 1; slot >= 0; slot--) {
+      const c = hand[slot];
+      const known = cards.has(c.id), entry = cards.get(c.id) ?? newCard(seat, c.id), { node } = entry;
+      if (!known) { box.insertBefore(node, after); node.classList.toggle('is-drawn', animate); }
+      after = node;
       node.dataset.slot = slot;
       node.classList.toggle('is-told', told.has(c.id));
-      node.classList.toggle('is-newest', c.id === newestId(hand) && !state.over);
-      const key = JSON.stringify([open, !!state.over, c]);
+      const key = JSON.stringify([open, c]);
       if (key !== entry.key) {
-        const flip = entry.key && open && seat === me;
+        if (entry.key && open && seat === me) node.classList.add('is-revealed');
         entry.key = key;
-        node.innerHTML = open
-          ? faceHTML(c, c.lastCopy && !state.over ? '<span class="hb-last">last one</span>' : '') + (seat === me ? '' : `<span class="hb-know">${knowledgeHTML(c.know)}</span>`)
-          : backHTML(c.know);
-        if (flip) node.classList.add('is-revealed');
+        entry.front.innerHTML = open ? faceHTML(c) : backHTML(c.know);
+        if (entry.told) entry.told.innerHTML = toldHTML(c.know);
       }
-      const where = `${seat === me ? 'Your' : `${partner()}'s`} card ${slot + 1}${c.id === newestId(hand) ? ', newest' : ''}`;
-      node.setAttribute('aria-label', seat === me
-        ? (open ? `${where}: ${cardName(c)}` : `${where}: ${knowledgeWords(c.know)}`)
-        : `${where}: ${cardName(c)}${c.lastCopy ? ', last copy' : ''}. They know: ${knowledgeWords(c.know)}`);
-    });
+      const where = `card ${slot + 1}`;
+      if (seat === me) {
+        node.setAttribute('aria-label', `Your ${where}: ${open ? cardName(c) : toldWords(c.know)}`);
+        entry.play.setAttribute('aria-label', `Play ${where}`);
+        entry.discard.setAttribute('aria-label', `Discard ${where}`);
+      } else node.setAttribute('aria-label', `${partner()}'s ${where}: ${cardName(c)}. Told: ${toldWords(c.know)}`);
+    }
+    for (const [node, left] of was) {
+      const by = node.isConnected ? left - node.getBoundingClientRect().left : 0;
+      if (Math.abs(by) > 1) node.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
   }
 
   // ------------------------------------------------------------ table
 
   function paintStats() {
     const left = state.fuseLimit === null ? null : Math.max(0, state.fuseLimit - state.strikes);
+    const label = (testid, value, word) => el('span', { class: 'hb-stat__label' }, el('b', { 'data-testid': testid }, String(value)), el('span', { class: 'hb-word' }, ` ${word}${value === 1 ? '' : 's'}`));
     render(stats,
       el('div', { class: 'hb-stat hb-stat--score' },
         el('span', { class: 'hb-score' }, el('b', { 'data-testid': 'score' }, String(state.score)), ' of ', el('b', { 'data-testid': 'max-score' }, String(state.max))),
-        el('span', { class: 'hb-stat__label' }, state.max < 25 ? 'still possible' : 'score')),
-      el('div', { class: 'hb-stat', title: 'Clue tokens' },
+        el('span', { class: 'hb-stat__label' }, el('span', { class: 'hb-word' }, 'score'))),
+      el('div', { class: 'hb-stat' },
         el('span', { class: 'hb-lanterns', html: Array.from({ length: MAX_CLUES }, (_, i) => lanternSVG(i < state.clues)).join('') }),
-        el('span', { class: 'hb-stat__label' }, el('b', { 'data-testid': 'clues' }, String(state.clues)), state.clues === 1 ? ' clue' : ' clues')),
-      el('div', { class: 'hb-stat', title: 'Fuses' },
-        left === null ? el('span', { class: 'hb-fuses', html: fuseSVG(false) })
-          : el('span', { class: 'hb-fuses', html: Array.from({ length: FUSES }, (_, i) => fuseSVG(i < left)).join('') }),
-        left === null
-          ? el('span', { class: 'hb-stat__label', 'data-testid': 'fuses' }, el('b', { 'data-testid': 'misplays' }, String(state.strikes)), state.strikes === 1 ? ' misplay' : ' misplays')
-          : el('span', { class: 'hb-stat__label' }, el('b', { 'data-testid': 'fuses' }, String(left)), left === 1 ? ' fuse' : ' fuses')),
-      el('div', { class: 'hb-stat', title: 'Cards left in the deck' },
+        label('clues', state.clues, 'clue')),
+      el('div', { class: 'hb-stat' },
+        el('span', { class: 'hb-fuses', html: left === null ? fuseSVG(false) : Array.from({ length: FUSES }, (_, i) => fuseSVG(i < left)).join('') }),
+        left === null ? label('misplays', state.strikes, 'misplay') : label('fuses', left, 'fuse')),
+      el('div', { class: 'hb-stat' },
         el('span', { class: `hb-deck${state.deck ? '' : ' is-empty'}` }),
-        el('span', { class: 'hb-stat__label' }, el('b', { 'data-testid': 'deck' }, String(state.deck)), state.deck === 1 ? ' card' : ' cards')));
-    note.hidden = !!state.over || state.deck > 0;
-    note.textContent = `Deck is empty. Keep going until you reach ${state.max}.`;
+        label('deck', state.deck, 'card')));
   }
 
   function paintSky() {
@@ -216,7 +188,7 @@ export function mount(root, api) {
       col.node.classList.toggle('is-complete', height === 5);
       col.node.classList.toggle('is-capped', top < 5);
       col.burst.innerHTML = burstSVG(suit, height, top);
-      col.label.innerHTML = `${symbolSVG(suit)}<b>${height}</b>${top < 5 ? `<small>max ${top}</small>` : ''}`;
+      col.label.innerHTML = `${symbolSVG(suit)}<b>${height}</b>`;
       col.tally.innerHTML = RANKS.map((r, i) => {
         // One cell per copy: filled = discarded, outlined = played, plain = still around.
         const cells = Array.from({ length: COPIES[r] }, (_, k) => (k < gone[i] ? `<i class="is-gone">${r}</i>`
@@ -224,15 +196,13 @@ export function mount(root, api) {
         return `<span class="${gone[i] === COPIES[r] ? 'is-dead' : ''}">${cells}</span>`;
       }).join('');
       const lost = RANKS.flatMap((r, i) => (gone[i] ? [`${gone[i]} of ${COPIES[r]} ${r}s`] : []));
-      col.node.setAttribute('aria-label', `${capital(suit)}: ${height} of ${top}${top < 5 ? ' still possible' : ''}. Discarded: ${lost.length ? lost.join(', ') : 'none'}.`);
-      col.node.title = `${capital(suit)}. Discarded: ${lost.length ? lost.join(', ') : 'none'}`;
+      col.node.setAttribute('aria-label', `${capital(suit)}: ${height} of ${top}. Discarded: ${lost.length ? lost.join(', ') : 'none'}.`);
     }
   }
 
   function paintHistory() {
-    render(historyList, [...state.log].reverse().map((e) => el('li', { value: e.n, class: `is-${e.type}${e.ok === false ? ' is-bad' : ''}` },
-      el('i', { class: `hb-dot hb-dot--${e.seat === me ? 'me' : 'partner'}` }), el('span', {}, sentence(e, true)))),
-    state.over && state.undrawn?.length ? el('li', { class: 'is-rest' }, el('span', {}, `Still in the deck: ${state.undrawn.map(cardName).join(', ')}.`)) : null);
+    render(historyList, state.log.filter((e) => e.type !== 'deal').reverse().map((e) => el('li', { class: e.ok === false ? 'is-bad' : '' },
+      el('i', { class: `hb-dot hb-dot--${e.seat === me ? 'me' : 'partner'}` }), el('span', {}, words(e)))));
   }
 
   function paintTurns() {
@@ -246,163 +216,45 @@ export function mount(root, api) {
     }
     turnMine.textContent = mine ? 'Your turn' : '';
     turnPartner.textContent = state.over || mine ? '' : partner().length > 10 ? 'Their turn' : `${partner()}'s turn`;
-    news.textContent = newsText();
+    news.textContent = words(state.last);
     news.dataset.kind = state.last.type === 'play' && !state.last.ok ? 'bad' : state.last.type === 'play' ? 'good' : state.last.type;
   }
 
-  // ------------------------------------------------------------ choosing and confirming
+  // ------------------------------------------------------------ my moves
 
-  const myTurn = () => !!state && !state.over && state.turn === me && !busy;
-  const same = (a, b) => !!a && !!b && a.kind === b.kind && a.value === b.value;
-
-  function choose(seat, id) {
-    if (!state || state.over) return;
-    const mode = seat === me ? 'mine' : 'theirs';
-    pick = pick?.mode === mode && pick.id === id ? null : { mode, id };
-    hover = null;
-    api.sound('click');
-    paintChoice();
+  /** Controls stop taking clicks: for `ms`, or until the next turn. */
+  function rest(ms) {
+    awake = false;
+    clearTimeout(alarm); timers.delete(alarm);
+    if (ms !== undefined) alarm = later(() => { awake = true; sent = false; paintControls(); }, ms);
   }
 
-  function arm(clue) {
-    pick = pick?.mode === 'clue' && same(pick, clue) ? null : { mode: 'clue', ...clue };
-    hover = null;
-    api.sound('click');
-    paintChoice();
-    if (pick) panel.querySelector('[data-testid="clue-confirm"]')?.focus({ preventScroll: true });
+  /** Nothing appears, moves or goes away between turns: controls only dim. */
+  function paintControls() {
+    const can = legal(state, me), on = awake && !state.over;
+    const dim = (node, off) => node.setAttribute('aria-disabled', String(off));
+    dim(pad, !(on && can.clue));
+    for (const node of pad.children) dim(node, !(on && can.clue));
+    for (const c of state.hands[me]) { const { play, discard } = cards.get(c.id); dim(play, !(on && can.play)); dim(discard, !(on && can.discard)); }
+    pass.hidden = state.turn !== me || !!state.over || !can.pass;
+    dim(pass, !on);
   }
 
-  function cancel() { if (pick || hover) { pick = hover = null; paintChoice(); } }
-
-  function send(action) {
-    if (!myTurn()) return;
-    busy = true; pick = hover = null;
-    paintChoice();
-    later(() => { if (busy) { busy = false; paintChoice(); } }, 4000);
+  const taken = (ev) => awake && (!ev.detail || pressed); // detail is 0 for a key press
+  function send(ev, action) {
+    const can = legal(state, me);
+    if (!taken(ev) || !can[action.type]) return;
+    sent = true;
+    rest(4000); // only matters if no answer ever comes
+    paintControls();
     api.dispatch(action);
   }
 
-  /** Rings and dimming on the cards, for the current pick or hover. */
-  function paintMarks() {
-    const clue = hover ?? (pick?.mode === 'clue' ? pick : null);
-    const hit = clue ? touched(state.hands[other], clue.kind, clue.value) : null;
-    for (const c of state.hands[other]) {
-      const cls = cards.get(c.id)?.node.classList;
-      cls?.toggle('is-target', !!hit?.includes(c.id));
-      cls?.toggle('is-dim', !!hit && !hit.includes(c.id));
-      cls?.toggle('is-picked', pick?.mode === 'theirs' && pick.id === c.id);
-    }
-    for (const c of state.hands[me]) {
-      const node = cards.get(c.id)?.node, on = pick?.mode === 'mine' && pick.id === c.id;
-      node?.classList.toggle('is-picked', on);
-      node?.setAttribute('aria-pressed', String(on));
-    }
-  }
-
-  function paintChoice() {
-    if (!state) return;
-    if (pick?.id !== undefined && !state.hands[pick.mode === 'mine' ? me : other].some((c) => c.id === pick.id)) pick = null;
-    if (pick?.mode === 'clue' && (!myTurn() || !touched(state.hands[other], pick.kind, pick.value).length)) pick = null;
-    if (state.over) { if (!dock.isConnected) render(panel, dock); paintMarks(); return; }
-    const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.testid : null;
-    render(panel, page());
-    if (focused) panel.querySelector(`[data-testid="${focused}"]:not(:disabled)`)?.focus({ preventScroll: true });
-    paintMarks();
-  }
-
-  const button = (testid, cls, onclick, disabled, ...content) => el('button', { class: `btn ${cls}`, type: 'button', 'data-testid': testid, disabled, onclick }, content);
-  const cancelButton = () => button('cancel', 'btn--ghost hb-cancel', cancel, false, 'Cancel');
-  const prompt = (...content) => el('div', { class: 'hb-prompt' }, content);
-
-  function page() {
-    const can = legal(state, me), mine = myTurn();
-    if (mine && can.pass) {
-      return [prompt(el('span', {}, 'You have no cards left and no clue to give.'), el('small', {}, `${partner()} carries on.`)),
-        el('div', { class: 'hb-choice' }, button('pass', 'btn--primary', () => send({ type: 'pass' }), false, 'Pass'))];
-    }
-    if (pick?.mode === 'mine') return myCardPage(can, mine);
-    if (pick?.mode === 'theirs') return theirCardPage(can, mine);
-    return cluePage(can, mine);
-  }
-
-  /** Everything a card of mine can still be: what the clues allow, minus cards I can already see somewhere else. */
-  function candidates(know) {
-    const { suits, ranks } = possible(know), at = (suit, rank) => (c) => c.suit === suit && c.rank === rank;
-    const seen = (suit, rank) => state.discard.filter(at(suit, rank)).length + state.hands[other].filter(at(suit, rank)).length + (rank <= state.fireworks[suit] ? 1 : 0);
-    return suits.flatMap((suit) => ranks.filter((rank) => seen(suit, rank) < COPIES[rank]).map((rank) => ({ suit, rank })));
-  }
-
-  /** What follows from that for certain, or null. */
-  function advice(know) {
-    const all = candidates(know);
-    if (!all.length) return null;
-    if (all.every((c) => c.rank === state.fireworks[c.suit] + 1)) return 'It fits, whichever it is.';
-    if (all.every((c) => c.rank <= state.fireworks[c.suit] || c.rank > suitMax(state, c.suit))) return 'No longer needed, so it is safe to discard.';
-    return null;
-  }
-
-  function myCardPage(can, mine) {
-    const slot = state.hands[me].findIndex((c) => c.id === pick.id), card = state.hands[me][slot];
-    const why = [advice(card.know), !mine ? `Wait for ${partner()} to finish their turn.` : !can.discard && 'Clue tokens are full, so you can\'t discard.'].filter(Boolean).join(' ');
-    return [
-      prompt(el('span', {}, `Your card ${slot + 1}: ${knowledgeWords(card.know)}.`), el('small', { 'data-testid': 'why' }, why)),
-      el('div', { class: 'hb-choice' },
-        button('play', 'btn--primary', () => send({ type: 'play', card: card.id }), !mine || !can.play, 'Play it'),
-        button('discard', '', () => send({ type: 'discard', card: card.id }), !mine || !can.discard, 'Discard it'),
-        cancelButton()),
-    ];
-  }
-
-  function theirCardPage(can, mine) {
-    const card = state.hands[other].find((c) => c.id === pick.id);
-    const why = !mine ? `Wait for ${partner()} to finish their turn.` : !can.clue ? 'No clue tokens left. Discard a card to get one back.' : isBlank(card.know) ? `${partner()} has no clue about it yet.` : `${partner()} knows: ${knowledgeWords(card.know)}.`;
-    const offer = (kind, value, label, testid) => {
-      const n = touched(state.hands[other], kind, value).length;
-      const node = button(testid, `hb-offer suit-${card.suit}`, () => arm({ kind, value }), !mine || !can.clue, label, el('small', {}, n === 1 ? 'only this card' : `${n} cards`));
-      return previewing(node, { kind, value });
-    };
-    return [
-      prompt(el('span', {}, `Clue about the ${cardName(card)}?`), el('small', { 'data-testid': 'why' }, why)),
-      el('div', { class: 'hb-choice' },
-        offer('colour', card.suit, el('span', { class: 'hb-offer__name', html: `${symbolSVG(card.suit)} ${capital(card.suit)}` }), 'offer-colour'),
-        offer('rank', card.rank, el('span', { class: 'hb-offer__name' }, `Number ${card.rank}`), 'offer-rank'),
-        cancelButton()),
-    ];
-  }
-
-  function cluePage(can, mine) {
-    const armed = pick?.mode === 'clue' ? pick : null;
-    const ready = mine && can.clue;
-    const clueButton = (kind, value, content, cls, label) => {
-      const hits = touched(state.hands[other], kind, value).length;
-      const node = el('button', {
-        class: `hb-clue ${cls}`, type: 'button', 'data-testid': `clue-${kind}-${value}`, disabled: !ready || !hits, 'aria-pressed': String(same(armed, { kind, value })),
-        'aria-label': `${label}: ${hits ? `touches ${hits} card${hits === 1 ? '' : 's'}` : 'touches nothing'}`, onclick: () => arm({ kind, value }),
-      }, content);
-      return previewing(node, { kind, value });
-    };
-    let head;
-    if (armed) {
-      const n = touched(state.hands[other], armed.kind, armed.value).length;
-      head = el('div', { class: 'hb-prompt hb-prompt--confirm' }, el('span', { 'data-testid': 'clue-preview' }, `Tell ${partner()}: ${clueWords(armed.kind, armed.value, n)}.`),
-        el('span', { class: 'hb-confirm' }, cancelButton(), button('clue-confirm', 'btn--primary', () => send({ type: 'clue', kind: armed.kind, value: armed.value }), false, 'Give clue')));
-    } else if (mine) {
-      head = prompt(!can.clue && el('small', { 'data-testid': 'why' }, state.clues ? `${partner()} has no cards to clue.` : 'No clue tokens left. Discard a card to get one back.'));
-    } else head = prompt();
-    return [head, el('div', { class: 'hb-clues' },
-      el('div', { class: 'hb-row', role: 'group', 'aria-label': 'Clue a colour' }, SUITS.map((s) => clueButton('colour', s, [el('span', { class: 'hb-clue__sym', html: symbolSVG(s) }), el('span', { class: 'hb-clue__name' }, capital(s))], `suit-${s}`, capital(s)))),
-      el('div', { class: 'hb-row', role: 'group', 'aria-label': 'Clue a number' }, RANKS.map((r) => clueButton('rank', r, String(r), 'hb-clue--rank', `Number ${r}`))))];
-  }
-
-  /** Hovering or focusing a clue shows which cards it would touch, before anything is chosen. */
-  function previewing(node, clue) {
-    const on = () => { if (!node.disabled) { hover = clue; paintMarks(); } };
-    const off = () => { if (same(hover, clue)) { hover = null; paintMarks(); } };
-    node.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') on(); });
-    node.addEventListener('pointerleave', off);
-    node.addEventListener('focus', () => { if (node.matches(':focus-visible')) on(); });
-    node.addEventListener('blur', off);
-    return node;
+  function hint(ev, kind, value, node) {
+    if (!taken(ev) || !legal(state, me).clue) return;
+    if (touched(state.hands[other], kind, value).length) return send(ev, { type: 'clue', kind, value });
+    node.classList.remove('is-no'); void node.offsetWidth; node.classList.add('is-no'); // no such card: a shake of the head
+    later(() => node.classList.remove('is-no'), 420);
   }
 
   // ------------------------------------------------------------ effects
@@ -485,28 +337,25 @@ export function mount(root, api) {
     shownResult = true;
     const { reason, score, max } = state.over;
     if (aloud) api.sound(reason === 'fuses' ? 'lose' : 'win');
-    const capped = [0, 1, 2, 3, 4].map((top) => [SUITS.filter((s) => suitMax(state, s) === top), top])
-      .filter(([suits]) => suits.length).map(([suits, top]) => `${list(suits)} at ${top}`);
-    if (reason === 'perfect') api.result({ tone: 'win', title: 'Perfect show', subtitle: '25 of 25. Every firework went up.' });
-    else if (reason === 'maximum') api.result({ tone: 'neutral', title: `${score}, the most this deal still allowed`, subtitle: `Lost cards capped ${capped.join(', ')}.` });
-    else api.result({ tone: 'lose', title: 'Out of fuses', subtitle: `Three misplays ended the show at ${score}. ${max} was still possible.` });
+    if (reason === 'perfect') api.result({ tone: 'win', title: 'Perfect show', subtitle: '25 of 25' });
+    else if (reason === 'maximum') api.result({ tone: 'neutral', title: `${score} of ${max}`, subtitle: 'The most this deal still allowed' });
+    else api.result({ tone: 'lose', title: 'Out of fuses', subtitle: `${score} of ${max}` });
   }
 
   // ------------------------------------------------------------ lifecycle
 
-  let firstPaint = true;
   function update(next, info = {}) {
     const before = state;
+    const moved = !before || next.last.n !== before.last.n;
     const fresh = !info.initial && !!before && next.last.n > before.last.n;
     const e = next.last;
-    const from = fresh && e.card ? rectOf(cards.get(e.card.id)?.node.querySelector('.hb-face')) : null;
-    if (!before || next.last.n !== before.last.n || !info.pending) busy = false;
+    const from = fresh && e.card ? rectOf(cards.get(e.card.id)?.front) : null;
     state = next;
-    if (fresh) { hover = null; if (e.seat === me) pick = null; }
+    if (moved) { sent = false; rest(state.turn === me && !state.over ? WAKE_MS : undefined); }
+    else if (sent) rest(info.pending ? undefined : 0);
     paintTurns(); paintStats(); paintSky();
-    paintHand(handPartner, other); paintHand(handMine, me);
-    paintHistory(); paintChoice();
-    firstPaint = false;
+    paintHand(handPartner, other, fresh); paintHand(handMine, me, fresh);
+    paintHistory(); paintControls();
     if (fresh) effects(e, from);
     if (state.over) {
       if (fresh) finale();
@@ -514,13 +363,10 @@ export function mount(root, api) {
     }
   }
 
-  const onKey = (ev) => {
-    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
-    if (!history.hidden) toggleHistory(false); else cancel();
-  };
+  const onKey = (ev) => { if (ev.key === 'Escape' && !ev.defaultPrevented && !history.hidden) toggleHistory(false); };
   document.addEventListener('keydown', onKey);
-  sky.addEventListener('click', cancel);
-  const offPlayers = api.onPlayers(() => { if (state) { paintTurns(); for (const c of cards.values()) c.key = ''; paintHand(handPartner, other); paintHand(handMine, me); paintHistory(); paintChoice(); } });
+  wrap.addEventListener('pointerdown', () => { pressed = awake; }, true);
+  const offPlayers = api.onPlayers(() => { if (state) { paintTurns(); paintHand(handPartner, other, false); paintHistory(); } });
 
   return {
     update,

@@ -590,7 +590,7 @@ export function createSession({
       id: match.id, game: match.game, options: match.options, seed: match.seed, startingSeat: match.startingSeat,
       round: match.round, state: match.state, ver: match.ver, at: match.at,
     };
-    try { storage.setItem(storeKey, JSON.stringify({ at: clock(), lobby, nextStart, hostMatches, guest, theirs, match: m })); }
+    try { storage.setItem(storeKey, JSON.stringify({ at: clock(), protocol, lobby, nextStart, hostMatches, guest, theirs, match: m })); }
     catch { /* storage full or blocked: the game still works, it just will not survive a refresh */ }
   }
   function restore() {
@@ -603,7 +603,7 @@ export function createSession({
     hostMatches = isInt(saved.hostMatches) ? saved.hostMatches : 0;
     if (isObj(saved.guest) && isStr(saved.guest.iid) && isInt(saved.guest.n)) guest = saved.guest;
     if (saved.theirs) theirs = cleanProfile(saved.theirs);
-    const m = saved.match;
+    const m = saved.protocol === protocol ? saved.match : null; // the state of an older version may not fit today's rules
     if (!isObj(m) || !gameIds.includes(m.game) || !isObj(m.state)) return;
     withGame(m.game, (def) => {
       const full = { ...m, def, pending: [], shown: null, over: false };

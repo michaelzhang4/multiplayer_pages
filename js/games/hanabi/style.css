@@ -1,6 +1,6 @@
 /* Hanabi: printed paper cards on a night table, five fireworks over the river. Sizes come from the game's own box (cqw/cqh). */
 .g-hanabi.hb {
-  position: absolute; inset: 0; overflow: hidden; container: hanabi / size;
+  position: absolute; inset: 0; overflow: hidden; overflow: clip; container: hanabi / size;
   color: var(--text); font-family: var(--font-body); -webkit-tap-highlight-color: transparent; user-select: none;
   background:
     radial-gradient(90% 46% at 50% 38%, #25304d 0%, transparent 72%),
@@ -12,20 +12,26 @@
 .g-hanabi .suit-blue   { --suit: #2e5fc6; --ink: #eef4ff; --glow: #78a8ff; }
 .g-hanabi .suit-white  { --suit: #f3ead8; --ink: #2a2935; --glow: #fff4dc; }
 
+/* Every size hangs on five numbers: card width and height, hint button, play/discard button, discard-grid cell. */
 .g-hanabi .hb-layout {
-  --gap: 6px; --pad: 8px; --row: clamp(42px, 6cqh, 52px); --cell: clamp(13px, 2.1cqh, 18px);
-  --cw: min(calc((100cqw - 2 * var(--pad) - 4 * var(--gap)) / 5), calc(14.6cqh / 1.4));
-  --ch: calc(var(--cw) * 1.4);
-  height: 100%; max-width: 940px; margin: 0 auto; padding: 4px var(--pad) 8px;
+  --gap: 6px; --pad: 8px; --head: 22px;
+  --cw: min(calc((100cqw - 2 * var(--pad) - 4 * var(--gap)) / 5), 11.6cqh);
+  --ch: min(calc(var(--cw) * 1.4), 14.2cqh);
+  --hint: clamp(44px, 6.6cqh, 56px);
+  --act: clamp(36px, 5.8cqh, 48px); --apart: clamp(9px, 1.7cqh, 16px); --acts: calc(2 * var(--act) + var(--apart));
+  --cell: clamp(13px, 2.1cqh, 18px); --told: clamp(21px, calc(var(--cw) * .2), 30px);
+  height: 100%; margin: 0 auto; padding: 5px var(--pad) 8px;
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 5px;
 }
 .g-hanabi p, .g-hanabi h2, .g-hanabi ol { margin: 0; padding: 0; }
 .g-hanabi svg { display: block; }
+.g-hanabi button { touch-action: manipulation; }
 .g-hanabi button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 /* ---------------------------------------------------------------- hands */
 .g-hanabi .hb-zone { min-width: 0; }
-.g-hanabi .hb-head { display: flex; align-items: flex-start; justify-content: center; gap: 8px; height: 26px; line-height: 18px; width: calc(5 * var(--cw) + 4 * var(--gap)); margin: 0 auto; font-size: 13px; }
+.g-hanabi .hb-head, .g-hanabi .hb-hand { width: calc(5 * var(--cw) + 4 * var(--gap)); margin: 0 auto; }
+.g-hanabi .hb-head { display: flex; align-items: flex-start; gap: 8px; height: var(--head); line-height: 18px; font-size: 13px; }
 .g-hanabi .hb-who { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
 .g-hanabi .hb-who__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-hanabi .hb-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--me, var(--p0)); }
@@ -35,58 +41,60 @@
 .g-hanabi .hb-zone--mine .hb-turn { background: var(--accent); color: var(--accent-ink); animation: hb-lamp 1.6s ease-in-out infinite alternate; }
 .g-hanabi .hb-zone--partner .hb-turn { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--partner, var(--p1)); }
 .g-hanabi .hb-history-btn { position: relative; margin-left: auto; border: 0; background: none; color: var(--muted); font: 600 12.5px/18px var(--font-body); padding: 0 4px; border-radius: 6px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
-.g-hanabi .hb-history-btn::after { content: ''; position: absolute; inset: -13px -10px -6px; } /* a finger-sized target */
+.g-hanabi .hb-history-btn::after { content: ''; position: absolute; inset: -13px -10px -4px; } /* a finger-sized target */
 .g-hanabi .hb-history-btn:hover { color: var(--text); }
 
-.g-hanabi .hb-hand { display: flex; justify-content: center; gap: var(--gap); min-height: var(--ch); }
-.g-hanabi .hb-zone--partner .hb-hand { min-height: calc(var(--ch) + 22px); }
-.g-hanabi .hb-hand:empty::after { content: 'No cards left'; align-self: center; color: var(--muted); font-size: 14px; }
-.g-hanabi .hb-card { position: relative; width: var(--cw); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; transition: transform .18s var(--ease), opacity .18s; border-radius: calc(var(--cw) * .11); }
+.g-hanabi .hb-hand { display: flex; justify-content: center; gap: var(--gap); }
+.g-hanabi .hb-zone--partner .hb-hand { height: calc(var(--ch) + var(--told)); }
+.g-hanabi .hb-zone--mine .hb-hand { height: calc(var(--ch) + 6px + var(--acts)); }
+.g-hanabi .hb-card { flex: none; width: var(--cw); }
+.g-hanabi .hb-front { display: block; }
 .g-hanabi .hb-face { position: relative; display: block; height: var(--ch); overflow: hidden; border-radius: calc(var(--cw) * .11); background: var(--suit); color: var(--ink); box-shadow: 0 1px 0 rgb(255 255 255 / .25) inset, 0 3px 8px rgb(0 0 0 / .4); }
 .g-hanabi .hb-face::after { content: ''; position: absolute; inset: 4%; border: 1px solid currentColor; border-radius: calc(var(--cw) * .07); opacity: .28; pointer-events: none; }
 .g-hanabi .hb-rank { position: absolute; left: 11%; top: 4%; font: 800 calc(var(--cw) * .5)/1 var(--font-display); }
 .g-hanabi .hb-face > .hb-sym { position: absolute; right: 10%; top: 8%; width: 27%; height: auto; }
 .g-hanabi .hb-face > .hb-burst { position: absolute; left: 6%; right: 6%; bottom: 2%; width: 88%; height: auto; opacity: .92; }
-.g-hanabi .hb-last { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 0 2px; background: #17130b; color: var(--accent); font: 700 max(10px, calc(var(--cw) * .13))/1.25 var(--font-body); text-align: center; z-index: 1; }
 
+/* my cards: what I was told, large, and nothing else */
 .g-hanabi .hb-back { background: repeating-radial-gradient(circle at 50% 118%, #2c3656 0 5px, #263050 5px 10px); color: var(--text); }
 .g-hanabi .hb-back.is-suited { background: var(--suit); color: var(--ink); }
-.g-hanabi .hb-shell { position: absolute; inset: 0; }
-.g-hanabi .hb-back .hb-shell .hb-sym { position: absolute; right: 9%; top: 7%; width: 40%; height: auto; }
-.g-hanabi .hb-back .hb-rank { font-size: calc(var(--cw) * .66); top: auto; bottom: 7%; left: 0; right: 0; text-align: center; }
-.g-hanabi .hb-hints { position: absolute; left: 0; right: 0; top: 9%; display: grid; gap: 3px; justify-items: center; }
-.g-hanabi .hb-back.is-suited .hb-hints { top: auto; bottom: 10%; }
-.g-hanabi .hb-hint, .g-hanabi .is-maybe { display: inline-flex; gap: 1px; }
-.g-hanabi .hb-pip { font: 700 12px/1 var(--font-body); font-style: normal; display: inline-grid; place-items: center; color: inherit; }
-.g-hanabi .hb-pip[class*="suit-"] { color: var(--glow); }
-.g-hanabi .hb-pip .hb-sym { width: 1em; height: 1em; }
-.g-hanabi .hb-hint .hb-pip { font-size: calc(var(--cw) * .185); min-width: .95em; }
+.g-hanabi .hb-back > .hb-sym { inset: 0; margin: auto; width: 56%; height: auto; }
+.g-hanabi .hb-back .hb-rank { inset: 0; display: grid; place-items: center; font-size: calc(var(--cw) * .72); }
 
-/* What this card could still be: over the card back on hover, focus or tap. */
-.g-hanabi .hb-could { position: absolute; inset: 0; display: grid; align-content: space-evenly; padding: 7% 5%; background: #131828; color: var(--text); opacity: 0; transition: opacity .12s; z-index: 1; border-radius: inherit; }
-.g-hanabi .hb-could b { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(var(--cw) * .05) calc(var(--cw) * .07); }
-.g-hanabi .hb-could .hb-pip { font-size: calc(var(--cw) * .235); width: 1em; height: 1em; }
-.g-hanabi .hb-could .is-out { opacity: .2; color: var(--muted); }
-.g-hanabi .hb-card:focus-visible .hb-could, .g-hanabi .hb-card.is-picked .hb-could { opacity: 1; }
-@media (hover: hover) { .g-hanabi .hb-card:hover .hb-could { opacity: 1; } }
+/* what my partner was told */
+.g-hanabi .hb-told { display: flex; align-items: center; justify-content: center; gap: 6px; height: var(--told); font: 800 calc(var(--told) * .78)/1 var(--font-display); }
+.g-hanabi .hb-told i { color: var(--glow); } .g-hanabi .hb-told .hb-sym { width: calc(var(--told) * .74); height: calc(var(--told) * .74); }
 
-.g-hanabi .hb-know { display: flex; align-items: center; justify-content: center; gap: 5px; height: 22px; font-size: 13px; font-weight: 700; white-space: nowrap; }
-.g-hanabi .hb-know .is-sure .hb-pip { font-size: 16px; }
-.g-hanabi .hb-know .is-maybe .hb-pip { font-size: clamp(11px, calc(var(--cw) * .155), 14px); opacity: .85; min-width: .75em; }
-
-/* newest card: always the right-most one */
-.g-hanabi .is-newest::before { content: 'new'; position: absolute; z-index: 2; top: -8px; right: 2px; padding: 0 6px 1px; border-radius: 99px; background: var(--text); color: #1b1a20; font: 700 10.5px/1.3 var(--font-body); }
-.g-hanabi .hb-zone--mine .is-newest::before { right: auto; left: 2px; } /* clear of the History button */
-.g-hanabi .is-told .hb-face { box-shadow: 0 0 0 2.5px var(--accent), 0 0 18px 2px rgb(255 198 92 / .55); }
-.g-hanabi .is-told .hb-face { animation: hb-told .9s var(--ease) 2; }
-.g-hanabi .is-target { transform: translateY(5px); }
-.g-hanabi .is-target .hb-face { box-shadow: 0 0 0 3px var(--text), 0 8px 16px rgb(0 0 0 / .5); animation: none; }
-.g-hanabi .is-dim { opacity: .38; }
-.g-hanabi .is-picked .hb-face { box-shadow: 0 0 0 3px var(--text), 0 8px 18px rgb(0 0 0 / .55); }
-.g-hanabi .hb-zone--mine .is-picked { transform: translateY(-3px); }
-.g-hanabi .is-drawn { animation: hb-draw .5s var(--ease) both; }
+.g-hanabi .is-told .hb-face { box-shadow: 0 0 0 2.5px var(--accent), 0 0 18px 2px rgb(255 198 92 / .55); animation: hb-told .9s var(--ease) 2; }
+.g-hanabi .is-drawn { animation: hb-draw .5s .1s var(--ease) backwards; }
 .g-hanabi .is-revealed .hb-face { animation: hb-flip .5s var(--ease) both; }
-.g-hanabi[data-turn="over"] .hb-card { cursor: default; }
+
+/* ---------------------------------------------------------------- controls */
+.g-hanabi .hb-pad { display: grid; grid-template-columns: repeat(5, var(--hint)); justify-content: center; gap: 6px 12px; margin-top: 3px; transition: opacity .2s; }
+.g-hanabi .hb-hint { display: grid; place-items: center; width: var(--hint); height: var(--hint); padding: 0; border: 0; border-radius: 50%; background: var(--suit); color: var(--ink); cursor: pointer; box-shadow: 0 1px 0 rgb(255 255 255 / .3) inset, 0 3px 7px rgb(0 0 0 / .45); transition: scale .12s, filter .12s; }
+.g-hanabi .hb-hint .hb-sym { width: calc(var(--hint) * .54); height: calc(var(--hint) * .54); }
+.g-hanabi .hb-hint--rank { background: var(--surface-2); color: var(--text); font: 800 calc(var(--hint) * .5)/1 var(--font-display); box-shadow: 0 0 0 1.5px rgb(245 240 230 / .55) inset, 0 3px 7px rgb(0 0 0 / .45); }
+.g-hanabi .hb-acts { display: grid; gap: var(--apart); margin-top: 6px; }
+.g-hanabi .hb-act { min-width: 0; height: var(--act); padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: 600 13.5px/1 var(--font-body); cursor: pointer; transition: opacity .2s, scale .12s, background .12s; }
+.g-hanabi .hb-act--play { border-color: color-mix(in srgb, var(--accent) 62%, transparent); background: color-mix(in srgb, var(--accent) 15%, var(--bg)); color: var(--accent); }
+.g-hanabi .hb-pass { display: block; width: min(100%, 220px); margin: calc(-1 * var(--act)) auto 0; }
+@media (hover: hover) {
+  .g-hanabi .hb-hint:hover:not([aria-disabled="true"]) { filter: brightness(1.14); scale: 1.06; }
+  .g-hanabi .hb-act:hover:not([aria-disabled="true"]) { background: var(--surface-2); }
+  .g-hanabi .hb-act--play:hover:not([aria-disabled="true"]) { background: var(--accent); color: var(--accent-ink); }
+}
+.g-hanabi .hb-hint:active:not([aria-disabled="true"]), .g-hanabi .hb-act:active:not([aria-disabled="true"]) { scale: .94; }
+.g-hanabi .hb-pad[aria-disabled="true"] { opacity: .34; }
+.g-hanabi .hb-act[aria-disabled="true"] { opacity: .26; }
+.g-hanabi .hb-pad [aria-disabled="true"], .g-hanabi .hb-act[aria-disabled="true"] { cursor: default; }
+.g-hanabi .hb-hint.is-no { animation: hb-no .4s linear; outline: 2px solid var(--danger); outline-offset: 2px; }
+
+/* the end: no controls, the result sits in their place */
+.g-hanabi .hb-dock { display: none; }
+.g-hanabi[data-turn="over"] .hb-pad, .g-hanabi[data-turn="over"] .hb-acts { display: none; }
+.g-hanabi[data-turn="over"] .hb-zone--mine .hb-hand { height: var(--ch); }
+.g-hanabi[data-turn="over"] .hb-hand:empty { height: 0; }
+.g-hanabi[data-turn="over"] .hb-dock { display: block; min-height: 98px; }
 
 /* ---------------------------------------------------------------- table */
 .g-hanabi .hb-table { position: relative; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 4px; }
@@ -114,7 +122,7 @@
 .g-hanabi .hb-deck { width: 13px; height: 18px; border-radius: 2.5px; background: #3a4770; border: 1px solid #7c8ab8; box-shadow: 2px -1px 0 -1px #3a4770, 2px -1px 0 0 #7c8ab8; margin-right: 2px; }
 .g-hanabi .hb-deck.is-empty { background: none; border-style: dashed; box-shadow: none; }
 
-.g-hanabi .hb-sky { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); min-height: 0; }
+.g-hanabi .hb-sky { width: min(100%, 1000px); margin: 0 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); min-height: 0; }
 .g-hanabi .hb-fw { position: relative; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; justify-items: center; gap: 2px; color: var(--glow); }
 .g-hanabi .hb-fw__burst { width: 100%; height: 100%; min-height: 0; }
 .g-hanabi .hb-fw__burst .hb-burst { width: 100%; height: 100%; overflow: visible; }
@@ -126,7 +134,6 @@
 .g-hanabi .hb-fw__label { display: flex; align-items: center; gap: 4px; height: 18px; font-size: 13px; white-space: nowrap; }
 .g-hanabi .hb-fw__label .hb-sym { width: 13px; height: 13px; }
 .g-hanabi .hb-fw__label b { font: 800 17px/1 var(--font-display); color: var(--text); }
-.g-hanabi .hb-fw__label small { font-size: 11px; color: var(--muted); }
 .g-hanabi .hb-tally { display: flex; gap: 1px; height: calc(3 * var(--cell) + 2px); }
 .g-hanabi .hb-tally span { display: flex; flex-direction: column; gap: 1px; }
 .g-hanabi .hb-tally i { position: relative; width: min(17px, calc((100cqw - 2 * var(--pad) - 4 * var(--gap)) / 5 / 5 - 1.5px)); height: var(--cell); display: grid; place-items: center; border-radius: 3px; background: rgb(255 255 255 / .055); font: 700 10.5px/1 var(--font-body); font-style: normal; }
@@ -134,50 +141,16 @@
 .g-hanabi .hb-tally .is-left { color: #7e86a0; font-weight: 600; }
 .g-hanabi .hb-tally .is-played { color: var(--glow); background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--glow) 50%, transparent); }
 .g-hanabi .hb-tally .is-dead i { box-shadow: 0 0 0 1px var(--danger); }
-.g-hanabi .hb-key { display: none; }
-@container hanabi (min-width: 560px) and (min-height: 700px) {
-  .g-hanabi .hb-table { grid-template-rows: auto minmax(0, 1fr) auto; }
-  .g-hanabi .hb-key { display: flex; height: auto; align-items: center; justify-content: center; gap: 6px; padding-top: 3px; color: var(--muted); font-size: 12.5px; line-height: 18px; }
-  .g-hanabi .hb-key i:not(:first-child) { margin-left: 12px; }
-}
 .g-hanabi .is-pop .hb-fw__burst { animation: hb-pop .7s var(--ease); }
 .g-hanabi .is-fizzle .hb-fw__burst { animation: hb-shake .5s linear; }
-.g-hanabi .hb-note { text-align: center; color: var(--accent); font-size: 13px; line-height: 18px; }
-
-.g-hanabi .hb-news { min-height: 26px; padding: 3px 10px; text-align: center; font-weight: 600; font-size: 15px; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.g-hanabi .hb-news { height: 24px; text-align: center; font-weight: 600; font-size: 16px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-hanabi .hb-news[data-kind="bad"] { color: #ff9c90; }
 .g-hanabi .hb-news[data-kind="clue"] { color: var(--accent); }
 .g-hanabi .hb-news[data-kind="good"] { color: var(--ok); }
 
-/* ---------------------------------------------------------------- action panel */
+/* the turn lamp: light falls from whoever is to move */
 .g-hanabi[data-turn="me"] .hb-layout { background: radial-gradient(70% 34% at 50% 104%, rgb(255 198 92 / .2), transparent 75%); }
 .g-hanabi[data-turn="partner"] .hb-layout { background: radial-gradient(70% 22% at 50% -5%, color-mix(in srgb, var(--partner, var(--p1)) 26%, transparent), transparent 75%); }
-.g-hanabi .hb-panel { width: min(100%, 720px); margin: 3px auto 0; height: calc(40px + 2 * var(--row) + 10px); display: grid; grid-template-rows: 40px minmax(0, 1fr); gap: 5px; }
-.g-hanabi[data-turn="over"] .hb-hand:empty { min-height: 34px; }
-.g-hanabi[data-turn="over"] .hb-panel { display: block; height: auto; min-height: calc(40px + var(--row) + 9px); }
-.g-hanabi .hb-prompt { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 10px; min-width: 0; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 600; }
-.g-hanabi .hb-prompt > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.g-hanabi .hb-prompt small { color: var(--muted); font-weight: 400; font-size: 13px; }
-.g-hanabi .hb-prompt--confirm { flex-wrap: nowrap; }
-.g-hanabi .hb-confirm { flex: none; display: flex; gap: 6px; }
-.g-hanabi .hb-confirm .btn { min-height: 38px; padding: 6px 14px; font-size: 14px; }
-.g-hanabi .hb-clues { display: grid; gap: 5px; grid-template-rows: repeat(2, var(--row)); }
-.g-hanabi .hb-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
-.g-hanabi .hb-clue { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 0 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: 600 14px var(--font-body); cursor: pointer; }
-.g-hanabi .hb-clue__sym { color: var(--glow); } .g-hanabi .hb-clue__sym .hb-sym { width: 20px; height: 20px; }
-.g-hanabi .hb-clue--rank { font: 800 20px var(--font-display); }
-.g-hanabi .hb-clue:hover:not(:disabled, [aria-pressed="true"]) { background: var(--surface-2); border-color: var(--muted); }
-.g-hanabi .hb-clue[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #1b1a20; }
-.g-hanabi .hb-clue[aria-pressed="true"] .hb-clue__sym { color: #1b1a20; }
-.g-hanabi .hb-clue:disabled { opacity: .34; cursor: not-allowed; }
-.g-hanabi[data-turn="partner"] .hb-clue:disabled { opacity: .22; }
-.g-hanabi .hb-choice { display: flex; justify-content: center; align-items: start; gap: 8px; padding-top: 4px; }
-.g-hanabi .hb-choice .btn { min-height: 48px; min-width: 104px; flex: 0 1 190px; }
-.g-hanabi .hb-choice .hb-cancel { flex: 0 1 auto; min-width: 0; }
-.g-hanabi .hb-choice .btn:disabled, .g-hanabi .hb-confirm .btn:disabled { opacity: .4; cursor: not-allowed; }
-.g-hanabi .hb-offer { display: grid; justify-items: center; gap: 1px; padding: 5px 10px; }
-.g-hanabi .hb-offer small { font-weight: 400; color: var(--muted); font-size: 12px; }
-.g-hanabi .hb-offer__name { display: inline-flex; align-items: center; gap: 6px; } .g-hanabi .hb-offer__name .hb-sym { width: 17px; height: 17px; color: var(--glow); }
 
 /* ---------------------------------------------------------------- history */
 .g-hanabi .hb-history { position: absolute; z-index: 12; top: 0; right: 0; bottom: 0; width: min(340px, 100%); display: flex; flex-direction: column; background: var(--bg-raised); border-left: 1px solid var(--line); box-shadow: var(--shadow); animation: hb-slide .22s var(--ease); }
@@ -187,7 +160,6 @@
 .g-hanabi .hb-log { flex: 1; overflow-y: auto; overscroll-behavior: contain; list-style: none; padding: 0 16px 16px; font-size: 14px; line-height: 1.35; user-select: text; }
 .g-hanabi .hb-log li { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid rgb(255 255 255 / .06); }
 .g-hanabi .hb-log .is-bad { color: #ff9c90; }
-.g-hanabi .hb-log .is-rest { color: var(--muted); }
 
 /* ---------------------------------------------------------------- effects */
 .g-hanabi .hb-fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 8; }
@@ -199,35 +171,63 @@
 
 @keyframes hb-lamp { to { box-shadow: 0 0 16px rgb(255 198 92 / .6); } }
 @keyframes hb-told { 40% { transform: translateY(-5px); } }
-@keyframes hb-draw { from { transform: translateX(40px); opacity: 0; } }
+@keyframes hb-draw { from { transform: translateX(-70%) rotate(-5deg); opacity: 0; } }
+@keyframes hb-no { 20%, 60% { translate: -5px; } 40%, 80% { translate: 5px; } }
 @keyframes hb-flip { from { transform: scaleX(0); } }
 @keyframes hb-pop { 0% { transform: scale(.5); } 45% { transform: scale(1.16); } }
 @keyframes hb-shake { 20%, 60% { transform: translateX(-4px); opacity: .5; } 40%, 80% { transform: translateX(4px); } }
 @keyframes hb-slide { from { transform: translateX(30px); opacity: 0; } }
 
-/* ---------------------------------------------------------------- roomier boxes */
+/* ---------------------------------------------------------------- other sizes */
+/* small phones: counts sit beside their pictures */
+@container hanabi (max-height: 660px) and (max-width: 559px) {
+  .g-hanabi .hb-layout { --head: 20px; --told: 20px; gap: 3px; padding: 3px var(--pad) 6px; }
+  .g-hanabi .hb-stats { align-items: center; }
+  .g-hanabi .hb-stat { grid-auto-flow: column; align-items: center; gap: 4px; }
+  .g-hanabi .hb-word { display: none; }
+  .g-hanabi .hb-pad { row-gap: 4px; margin-top: 0; }
+  .g-hanabi .hb-news { height: 21px; line-height: 21px; font-size: 15px; }
+}
+/* tall phones: the fireworks burst at two heights, so each can be wider than its column */
+@container hanabi (min-height: 700px) and (max-width: 559px) {
+  .g-hanabi .hb-layout { --head: 24px; }
+  .g-hanabi .hb-fw__burst { width: 122%; height: 76%; align-self: start; }
+  .g-hanabi .hb-fw:nth-child(even) .hb-fw__burst { align-self: end; }
+}
+/* tablets, and one half of a screen */
 @container hanabi (min-width: 560px) {
-  .g-hanabi .hb-layout { --gap: 10px; --pad: 14px; --row: 46px; --cell: clamp(14px, 2cqh, 20px); --cw: min(calc((100cqw - 2 * var(--pad) - 4 * var(--gap)) / 5), calc(17.2cqh / 1.4), 160px); gap: 7px; }
-  .g-hanabi .hb-panel { height: calc(40px + var(--row) + 9px); }
-  .g-hanabi .hb-clues { grid-template: var(--row) / 1.35fr 1fr; gap: 12px; }
-  .g-hanabi .hb-clue__name { display: none; }
+  .g-hanabi .hb-layout { --gap: 10px; --pad: 14px; --head: 25px; --cell: clamp(14px, 2cqh, 20px); --act: clamp(40px, 5cqh, 48px); --apart: 12px; gap: 7px;
+    --cw: min(calc((100cqw - 2 * var(--pad) - 4 * var(--gap)) / 5), 11cqh); --ch: calc(var(--cw) * 1.4); }
   .g-hanabi .hb-head { font-size: 14px; }
+  .g-hanabi .hb-pad { gap: 7px 16px; }
   .g-hanabi .hb-lantern { width: 17px; height: 24px; } .g-hanabi .hb-fuse { width: 20px; height: 24px; } .g-hanabi .hb-deck { width: 16px; height: 23px; }
   .g-hanabi .hb-score b { font-size: 27px; } .g-hanabi .hb-score { font-size: 18px; }
   .g-hanabi .hb-stat__label { font-size: 12.5px; }
-  .g-hanabi .hb-news { font-size: 17px; }
+  .g-hanabi .hb-news { font-size: 18px; }
   .g-hanabi .hb-fw__label b { font-size: 20px; } .g-hanabi .hb-fw__label .hb-sym { width: 15px; height: 15px; }
   .g-hanabi .hb-tally { gap: 2px; } .g-hanabi .hb-tally i { width: 18px; font-size: 12px; }
-  .g-hanabi .hb-note { font-size: 14px; }
 }
-@container hanabi (min-width: 860px) {
-  .g-hanabi .hb-clue__name { display: inline; }
-  .g-hanabi .hb-panel { width: min(100%, 860px); }
-  .g-hanabi .hb-clues { grid-template-columns: 1.7fr 1fr; }
+/* a mouse needs no thumb room: Play and Discard share a row, and the cards take the height */
+@media (pointer: fine) {
+  @container hanabi (min-width: 560px) {
+    .g-hanabi .hb-layout { --act: clamp(32px, 4.5cqh, 46px); --apart: 4px; --acts: var(--act); --cw: min(calc((100cqw - 2 * var(--pad) - 4 * var(--gap)) / 5), 12.3cqh); }
+    .g-hanabi .hb-acts { grid-template-columns: 2fr 3fr; }
+    .g-hanabi .hb-act { font-size: clamp(12.5px, calc(var(--cw) * .13), 16px); }
+    .g-hanabi .hb-act:first-child { border-radius: 9px 4px 4px 9px; } .g-hanabi .hb-act:last-child { border-radius: 4px 9px 9px 4px; }
+    .g-hanabi .hb-pass { border-radius: 9px !important; }
+  }
 }
-/* phones: colour names do not fit next to the symbol */
-@container hanabi (max-width: 420px) { .g-hanabi .hb-prompt--confirm { justify-content: space-between; text-align: left; } .g-hanabi .hb-confirm .btn { padding: 6px 12px; } .g-hanabi .hb-clue__name { display: none; } }
+/* wide and low, like a laptop: the pad moves beside the hand */
+@container hanabi (min-width: 1080px) and (min-aspect-ratio: 3/2) {
+  .g-hanabi .hb-layout {
+    --gap: 18px; --pad: 20px; --hint: clamp(46px, 6.6cqh, 66px);
+    --cw: min(calc((26.5cqh - 50px) / 1.4), calc((100cqw - 10 * var(--hint) - 276px) / 5), 172px);
+  }
+  .g-hanabi .hb-zone--partner { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .g-hanabi .hb-zone--partner > .hb-head, .g-hanabi .hb-zone--partner > .hb-hand { grid-column: 2; }
+  .g-hanabi .hb-pad { grid-area: 2 / 3; align-self: center; justify-content: start; gap: 10px; margin: 0 0 var(--told) 34px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .g-hanabi *, .g-hanabi *::before, .g-hanabi *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .g-hanabi *, .g-hanabi *::before, .g-hanabi *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

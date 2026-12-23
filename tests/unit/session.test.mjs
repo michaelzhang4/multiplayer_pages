@@ -350,6 +350,22 @@ test('guest refresh: same seat, current state', async () => {
   same(w);
 });
 
+test('host refresh after an update: a game saved by another version is not resumed', async () => {
+  const w = world();
+  await w.start();
+  w.host.session.dispatch({ type: 'claim', i: 1 });
+  await w.run();
+  for (const role of ['host', 'guest']) { w[role].session.close(); w[role] = w.player(role, { protocol: 99 }); }
+  w.connect();
+  await w.run();
+  assert.equal(w.host.session.match, null, 'back in the lobby instead of loading a state it may not understand');
+  assert.equal(w.guest.session.match, null);
+  assert.equal(w.host.session.lobby.game, 'claim', 'the choice of game is kept');
+  w.host.session.start();
+  await w.run();
+  same(w);
+});
+
 test('host refresh: match resumes and an unprocessed guest action is delivered exactly once', async () => {
   const w = world();
   await w.start();
@@ -447,7 +463,7 @@ test('different versions: both sides are told, nothing starts, and a refresh fix
   const w = world();
   const told = { host: 0, guest: 0 };
   w.guest.session.close();
-  w.guest = w.player('guest', { protocol: 2 });
+  w.guest = w.player('guest', { protocol: 999 });
   for (const role of ['host', 'guest']) w[role].session.on('version', () => { told[role]++; });
   w.connect(); await w.run(10_000);
   assert.deepEqual(told, { host: 1, guest: 1 });
