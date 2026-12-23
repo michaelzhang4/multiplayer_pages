@@ -91,7 +91,7 @@ function world({ lag = () => 50, skew = 0, storage = memoryStorage(), seed = nul
   }
 
   const w = {
-    wire, storage,
+    wire, storage, player,
     get time() { return time; },
     host: player('host'), guest: player('guest'),
     connect() {
@@ -423,4 +423,84 @@ test('state hash ignores key order but not content', () => {
   assert.equal(hashState({ a: 1, b: [1, 2] }), hashState({ b: [1, 2], a: 1 }));
   assert.notEqual(hashState({ a: [1, 2] }), hashState({ a: [12] }));
   assert.notEqual(hashState({ a: '1' }), hashState({ a: 1 }));
+});
+
+// ------------------------------------------------------------------ found by playing over the real network
+
+test('after a host refresh the guest still follows the lobby', async () => {
+  const w = world();
+  w.connect(); await w.run();
+  w.guest.session.pick('secret');
+  w.guest.session.setOptions('claim', { size: 8 });
+  await w.run();
+  assert.equal(w.host.session.lobby.game, 'secret');
+  await w.reload('host');
+  w.host.session.pick('claim');
+  await w.run();
+  assert.equal(w.guest.session.lobby.game, 'claim');
+  w.guest.session.pick('secret');
+  await w.run();
+  assert.deepEqual([w.host.session.lobby.game, w.guest.session.lobby.game], ['secret', 'secret']);
+});
+
+test('different versions: both sides are told, nothing starts, and a refresh fixes it', async () => {
+  const w = world();
+  const told = { host: 0, guest: 0 };
+  w.guest.session.close();
+  w.guest = w.player('guest', { protocol: 2 });
+  for (const role of ['host', 'guest']) w[role].session.on('version', () => { told[role]++; });
+  w.connect(); await w.run(10_000);
+  assert.deepEqual(told, { host: 1, guest: 1 });
+  assert.equal(w.host.session.partnerOnline, false);
+  assert.equal(w.guest.session.partnerOnline, false);
+  w.host.session.start(); await w.run();
+  assert.equal(w.host.session.match, null);
+  await w.reload('guest'); // now with the same version
+  assert.ok(w.host.session.partnerOnline && w.guest.session.partnerOnline);
+});
+
+test('both ask for a restart at the same moment: one new match', async () => {
+  const w = world();
+  await w.start();
+  const { round } = w.host.session.match;
+  w.host.session.rematch();
+  w.guest.session.rematch();
+  await w.run();
+  assert.equal(w.host.session.match.round, round + 1);
+  assert.equal(w.guest.session.match.id, w.host.session.match.id);
+  same(w);
+});
+
+test('a restart prompt disappears when the player who asked is gone', async () => {
+  const w = world();
+  await w.start();
+  w.guest.session.rematch();
+  await w.run();
+  assert.equal(w.host.ask.mine, false);
+  await w.reload('guest');
+  assert.equal(w.host.ask, null);
+});
+
+test('one bad message does not hold up the ones that waited behind it', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const w = world();
+  w.connect(); await w.run();
+  let seen = 0;
+  w.guest.session.on('side', () => { seen++; });
+  // All three wait while the game module is being fetched.
+  w.guest.end.fire('message', { t: 'match', id: 'm1', game: 'claim', options: {}, round: 1, v: 0, state: claim.logic.setup({ seed: 'x', options: { size: 16 }, startingSeat: 0 }) });
+  w.guest.end.fire('message', { t: 'room', get players() { throw new Error('boom'); } });
+  w.guest.end.fire('message', { t: 'side', y: 'x', p: 1 });
+  await w.run();
+  assert.equal(w.guest.session.match.id, 'm1');
+  assert.equal(seen, 1);
+});
+
+test('repaint shows the current state to a view that was just built', async () => {
+  const w = world();
+  await w.start();
+  const n = w.host.updates.length;
+  w.host.session.repaint();
+  assert.equal(w.host.updates.length, n + 1);
+  assert.deepEqual([w.host.updates.at(-1).state, w.host.updates.at(-1).info.initial], [w.host.state, true]);
 });

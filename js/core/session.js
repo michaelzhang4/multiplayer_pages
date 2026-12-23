@@ -4,6 +4,7 @@
 //   predict: true   the host broadcasts ordered actions; the guest replays them and keeps its own unconfirmed
 //                   actions on top, so its clicks show instantly.
 //   predict: false  the host sends the guest view(state, 1) and nothing else: no seed, no full state, no actions.
+import { PROTOCOL } from '../config.js';
 import { randomId } from './rng.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -89,10 +90,11 @@ export function purgeSnapshots(storage, now = Date.now()) {
  * @param {Storage} [o.storage]   host snapshots go here
  * @param {string} [o.seed]       fixed seed for tests (first match; later rounds derive from it)
  * @param {() => number} [o.clock]
+ * @param {number} [o.protocol]   version of the messages, see js/config.js
  */
 export function createSession({
   transport, role, room, profile, gameIds, loadGame,
-  palette = ['#ff7a66', '#41cdbb'], flags = [], storage = null, seed = null, clock = Date.now,
+  palette = ['#ff7a66', '#41cdbb'], flags = [], storage = null, seed = null, clock = Date.now, protocol = PROTOCOL,
 }) {
   const isHost = role === 'host';
   const seat = isHost ? 0 : 1;
@@ -411,7 +413,11 @@ export function createSession({
   const inbox = [];
   let loading = false; // messages wait while a game module is being fetched
 
-  function drain() { while (!loading && inbox.length && !closed) receive(inbox.shift()); }
+  function drain() {
+    while (!loading && inbox.length && !closed) {
+      try { receive(inbox.shift()); } catch (err) { console.error('[session] bad message', err); } // the next ones still count
+    }
+  }
 
   /** Fetch a game module, hold the inbox meanwhile, then continue inside a job. */
   function withGame(id, done, failed) {
@@ -431,13 +437,25 @@ export function createSession({
     run(drain);
   }));
 
+  /** The first message on a stream carries the sender's version. Nothing else is understood until both are the same. */
+  function sameVersion(msg) {
+    if (greeted) return true;
+    if (msg.t !== 'hello' && msg.t !== 'version' && msg.t !== 'hi') return !mismatch;
+    if (msg.v === protocol) { mismatch = false; return true; }
+    if (msg.t !== 'version') send({ t: 'version', v: protocol });
+    if (!mismatch) { mismatch = true; emit('version', { mine: protocol, theirs: isInt(msg.v) ? msg.v : 0 }); }
+    return false;
+  }
+
   function receive(msg) {
+    if (!sameVersion(msg)) return;
     switch (msg.t) {
       case 'side': if (isStr(msg.y, 40)) emit('side', msg.y, msg.p); return;
       case 'react': if (isInt(msg.e)) emit('react', { seat: other, index: msg.e }); return;
       case 'bye': greeted = false; ask = null; refreshPlayers(); emit('left', { seat: other }); return;
       case 'ask':
         if (!match || msg.m !== match.id || !isStr(msg.id) || msg.what !== 'rematch') return;
+        if (ask?.mine) { if (isHost) hostRematch(match.id, true); return; } // both asked at the same moment: that is a yes
         ask = { id: msg.id, what: msg.what, mine: false };
         emit('ask', { ...ask });
         return;
@@ -525,17 +543,21 @@ export function createSession({
 
   // -------------------------------------------------------------- connection
 
-  const sayHello = () => send({ t: 'hello', iid: instance, profile: mine });
+  const sayHello = () => send({ t: 'hello', v: protocol, iid: instance, profile: mine });
   let hiTimer = null;
+  let mismatch = false; // the partner runs another version of the site
 
   offs.push(transport.on('peer', () => run(() => {
     greeted = false;
     inbox.length = 0;
     awaitingSync = false;
+    mismatch = false;
+    wantN = wantAck = 0; // edits are numbered per stream
+    if (ask) { ask = null; emit('ask', null); } // the page that asked, or was asked, is gone
     if (isHost) {
       // The guest introduces itself; nudge it if the first hello got lost.
       clearInterval(hiTimer);
-      hiTimer = setInterval(() => { if (greeted || closed) clearInterval(hiTimer); else send({ t: 'hi' }); }, 1500);
+      hiTimer = setInterval(() => { if (greeted || closed || mismatch) clearInterval(hiTimer); else send({ t: 'hi', v: protocol }); }, 1500);
       hiTimer.unref?.();
     } else {
       sayHello();
@@ -672,6 +694,8 @@ export function createSession({
     toLobby() {
       run(() => { if (!match) return; if (isHost) hostLobby(match.id); else want('lobby', { m: match.id }); });
     },
+    /** Emit the current state again, for a view that was just built. */
+    repaint() { run(() => show(true)); },
     resync() { run(() => { if (!isHost) { awaitingSync = false; requestSync(); } }); },
 
     // side channel

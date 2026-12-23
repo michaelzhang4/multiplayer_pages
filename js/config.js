@@ -1,6 +1,13 @@
 // The one place for the product's name and the player colours.
 export const APP_NAME = 'Tandem';
 
+/**
+ * Raise this by one whenever two versions of the site could no longer play together: a changed message, a changed rule,
+ * a changed state. Browsers keep files from GitHub Pages for about ten minutes, so after a deploy one player can still
+ * have the old version. Both pages compare this number when they meet and ask for a refresh if it differs.
+ */
+export const PROTOCOL = 1;
+
 /** Player colours. All are readable on the dark surfaces and distinct from each other. */
 export const PALETTE = [
   { id: 'coral', name: 'Coral', hex: '#ff7a66' },

@@ -12,7 +12,7 @@ index.html                 entry point (all URLs relative: the site lives under 
 css/tokens.css             design tokens (names are contract)
 css/app.css                shell styles + shared component classes
 js/main.js                 boot
-js/config.js               APP_NAME, player colour palette
+js/config.js               APP_NAME, player colour palette, PROTOCOL (see "Versions")
 js/core/rng.js             seeded RNG (deterministic)            createRng(seed), randomId()
 js/core/dom.js             el(), render(), clamp()
 js/core/ui.js              toast(), modal(), result panel
@@ -34,7 +34,7 @@ js/games/<id>/style.css    styles, every selector scoped under .g-<id>
 dev/serve.mjs              static dev server        node dev/serve.mjs 5173 [--prefix=/multiplayer_pages]
 dev/harness.html           both players side by side in one page (two iframes, local transport)
 tests/unit/*.test.mjs      node --test
-tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }
+tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site
 ```
 
 ## Adding a game
@@ -114,6 +114,10 @@ api.lobby()                     // back to game selection for both (confirms if 
 - `update(state, info)` follows immediately, then after every change. `info = { initial, pending }`: `initial` is true on first paint and
   after a resync (render, but play no effects); `pending` is the number of my actions the host has not confirmed yet.
 - `state` is the full state if `predict`, otherwise `view(state, api.seat)`.
+- Optional: show a player's situation in the top bar by dispatching, from inside `root`,
+  `new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: 'alive' | 'ghost' | 'turn' | null, label } })`.
+- Optional: give one element the attribute `data-result-dock` and the result panel appears there, beside the final position, instead of
+  over it.
 - A rematch calls `destroy()` and mounts a fresh instance. `destroy()` must remove every global listener, timer and observer.
 
 ## Sync
@@ -126,6 +130,14 @@ The room creator's browser is the **host** (seat 0) and holds the authoritative 
 
 The host snapshots the match to `localStorage` so a refresh on either side resumes the game. Snapshots are deleted when the room ends
 or after 24 hours. No results, history or analytics are stored.
+
+### Versions
+
+Browsers keep files from GitHub Pages for about ten minutes, so after a deploy two friends can run different versions. **Raise `PROTOCOL` in
+`js/config.js` whenever two versions could no longer play together**: a changed message, rule or state. The first message each way carries it
+(`hello` and `hi` as `v`; the answer to a different number is `{ t: 'version', v }`, a shape that must never change). If the numbers differ, no
+game data is exchanged, both players are asked to refresh, and the session emits `version`. The Refresh button fetches every file again past the
+browser cache. A running match is kept.
 
 Trust model: friends. The host's machine necessarily knows hidden information; the UI never shows it.
 
@@ -148,7 +160,10 @@ path:  'p2p' | 'relay' | 'local' | null       rtt: ms | null       detail: short
 - Non-volatile messages arrive exactly once and in order, across path switches (relay ↔ p2p) and short dropouts, while both pages stay loaded.
 - `peer` starts a new stream: anything unacknowledged from before it is discarded, and the session layer re-syncs from a snapshot.
 - One partner at a time. A second guest gets `phase: 'full'` while the first is connected; if the first is gone, the newcomer takes the seat.
-  The same `clientId` always gets its seat back.
+  The same `clientId` always gets its seat back: somebody who was already told `full` waits a few seconds after a player vanishes, because that is
+  usually a reload.
+- A relay can fail in one direction only. Whoever notices (messages stay unconfirmed, or the partner says it lost us) sends on every relay,
+  backups included, until the main ones get through again.
 - The room code lives in the URL fragment (never sent to any server). Topic names and encryption keys are derived from it by hashing.
   Relays only ever see opaque hashes and ciphertext: no player names, no project name.
 
@@ -157,7 +172,7 @@ path:  'p2p' | 'relay' | 'local' | null       rtt: ms | null       detail: short
 - `./` home. `./#r=<code>` a room.
 - Dev query params: `?net=local|auto|p2p|relay`, `&role=host|guest`, `&cid=<clientId>`, `&name=<name>`, `&lag=<ms>` (local transport),
   `&auto=<gameId>` (host starts it once both are in), `&opts=<json>`, `&seed=<seed>`, `&debug=1` (exposes `window.__mp`).
-- `window.__mp = { session, api, state }` in debug: `state` is always the latest state passed to `update`.
+- `window.__mp = { session, transport, api, state }` in debug: `state` is always the latest state passed to `update`.
 - `dev/harness.html?game=<id>&lag=80&seed=1&opts={...}` embeds host (left, `?role=host&cid=A`) and guest (right, `?role=guest&cid=B`).
 
 ## Overlay (`js/core/overlay.js`)

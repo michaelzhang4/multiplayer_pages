@@ -57,6 +57,10 @@ export const TIMING = {
   pingSpare: 15000, // on the relay while the direct path is in use
   directStall: 3000, // unanswered ping on the direct path: use the relay
   lost: 7000, // unanswered ping on every path: "reconnecting"
+  stuck: 2500, // a message still not confirmed over the relays: use all of them, the backups too
+  shout: 30000, // and keep doing that for this long
+  directRetry: 15000, // the same on the direct path: use the relay for this long, then try the direct path again
+  holdSeat: 6000, // after a player vanished (usually a reload) somebody who was already told "full" keeps waiting this long
   volatileRelay: 100, // at most one cursor packet per 100 ms on public brokers
   volatileBackup: 400, // and far fewer on the backup relays
   giveUp: 20000, // nothing reachable at all: tell the player (we keep trying)

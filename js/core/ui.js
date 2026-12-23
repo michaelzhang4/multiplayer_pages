@@ -46,7 +46,8 @@ export function modal({ title, body = null, actions = [{ label: 'Close', value: 
 export const rulesList = (rules = []) => el('ul', { class: 'rules' }, rules.map((r) => el('li', {}, r)));
 
 /**
- * End-of-game panel. It can be folded away to look at the board and brought back.
+ * End-of-game panel. A game that has an element with `data-result-dock` gets the panel in there, next to its final board,
+ * so nothing is covered. Everywhere else it floats, and can be folded away to look at the board and brought back.
  * @returns {{ set(result): void, remove(): void }}
  */
 export function resultPanel(host, { onAgain, onChange }) {
@@ -58,8 +59,10 @@ export function resultPanel(host, { onAgain, onChange }) {
       el('button', { type: 'button', class: 'btn', 'data-testid': 'change-game', onclick: onChange }, 'Change game'),
       el('button', { type: 'button', class: 'btn btn--ghost', 'data-testid': 'view-board', onclick: () => fold(true) }, 'View board')));
   const pill = el('button', { type: 'button', class: 'btn result-pill', 'data-testid': 'show-result', hidden: true, onclick: () => fold(false) });
-  const wrap = el('div', { class: 'result-wrap' }, panel, pill);
-  host.append(wrap);
+  const dock = host.querySelector('[data-result-dock]');
+  const wrap = el('div', { class: `result-wrap${dock ? ' is-docked' : ''}` }, panel, pill);
+  if (dock) { panel.querySelector('[data-testid="view-board"]').hidden = true; dock.hidden = false; }
+  (dock ?? host).append(wrap);
 
   function fold(folded) {
     panel.hidden = folded;

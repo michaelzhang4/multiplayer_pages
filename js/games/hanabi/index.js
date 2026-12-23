@@ -21,7 +21,7 @@ export default {
     'A card that doesn\'t fit is lost and burns a fuse. The third one ends the show.',
     'Each colour has three 1s, two each of 2, 3 and 4, and a single 5.',
     'There is no final round. When the deck is empty you keep playing until you reach the best score still possible.',
-    'Losing every copy of a card lowers that best score, so watch the discards under each firework.',
+    'Losing every copy of a card lowers that best score. Under each firework, filled numbers are discarded and outlined ones are played.',
   ],
   logic: { setup, reduce, view, isOver },
   mount,

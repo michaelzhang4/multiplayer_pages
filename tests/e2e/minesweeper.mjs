@@ -162,6 +162,7 @@ const scenarios = {
     const g = await open({ lag, seed: 'loss' });
     const { host, guest } = g;
     await guest.open(20);
+    await g.page.waitForTimeout(600); // for 500 ms after the partner opened the board a click cannot kill (both may have clicked first)
     let s = await agree(g);
     const [a, b] = minesOf(s), wrong = hiddenSafe(s)[0];
     await guest.flag(wrong);

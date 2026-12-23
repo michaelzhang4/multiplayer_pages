@@ -5,7 +5,7 @@ import { el, render } from '../dom.js';
 import { getProfile } from '../profile.js';
 import { createSession } from '../session.js';
 import { modal, rulesList, toast } from '../ui.js';
-import { env, goTo } from './env.js';
+import { env, goTo, reloadFresh } from './env.js';
 import { flagsReady, flagStyles } from './flags.js';
 import { runMatch } from './game.js';
 import { createRoom } from './home.js';
@@ -33,6 +33,7 @@ export async function openRoom(app, code, { signal, reopen }) {
   let transport;
   try {
     const { createTransport } = await import(env.net === 'local' ? '../net/local.js' : '../net/index.js');
+    if (signal.aborted) return release(); // the player went elsewhere meanwhile
     transport = createTransport({ room: code, role, clientId, mode: env.net, lag: env.lag });
   } catch (err) {
     console.error(err);
@@ -45,12 +46,13 @@ export async function openRoom(app, code, { signal, reopen }) {
     transport, role, room: code, profile: getProfile(), loadGame, palette: PALETTE.map((c) => c.hex), flags: flagStyles().map((f) => f.id),
     gameIds: GAMES.map((g) => g.id), storage: local, seed: env.seed,
   });
-  const debug = { session, api: null, state: null };
+  const debug = { session, transport, api: null, state: null };
   if (env.debug) window.__mp = debug;
 
   let screen = null;   // { destroy }
   let running = null;  // match in progress: { api, destroy, banner, prompt }
   let closed = false;  // the host ended the room
+  let outdated = false; // the two pages run different versions of the site
   let bannerTimer = 0;
   const partner = () => session.players[session.other];
 
@@ -83,6 +85,13 @@ export async function openRoom(app, code, { signal, reopen }) {
     paintBanner();
     return { kind: 'match', destroy() { run.destroy(); bar.destroy(); clearTimeout(bannerTimer); running = null; debug.api = null; debug.state = null; } };
   });
+
+  /** Back to the lobby or the game after a message took the screen. */
+  function showCurrent() {
+    if (!session.match) return showLobby();
+    showMatch(session.match);
+    return session.repaint(); // the view was just built and has not seen the state yet
+  }
 
   // ---- actions
 
@@ -135,7 +144,13 @@ export async function openRoom(app, code, { signal, reopen }) {
   const onVisible = () => { if (!document.hidden) document.title = baseTitle; };
   document.addEventListener('visibilitychange', onVisible);
 
+  session.on('version', () => {
+    outdated = true;
+    showMessage('Refresh to play together', 'You and your partner have different versions of this page. Both of you, press Refresh. A game in progress is kept.', [
+      { label: 'Refresh', testid: 'refresh', run: (e) => { e.currentTarget.disabled = true; reloadFresh(); } }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+  });
   session.on('joined', () => {
+    if (outdated) { outdated = false; showCurrent(); } // the partner has refreshed and we match again
     const text = `${partner().name} is here`;
     if (document.hidden) document.title = `● ${text}`;
     play('turn');
@@ -155,7 +170,7 @@ export async function openRoom(app, code, { signal, reopen }) {
     }
     toast(`${partner().name} left the room`);
   });
-  session.on('match', (match) => { if (closed) return; if (match) showMatch(match); else showLobby(); });
+  session.on('match', (match) => { if (closed || outdated) return; if (match) showMatch(match); else showLobby(); });
   session.on('ask', (ask) => {
     if (!running) return;
     const { prompt } = running;
@@ -192,10 +207,12 @@ export async function openRoom(app, code, { signal, reopen }) {
     if (s.phase === 'full') {
       showMessage('This room is full', 'Two people are already playing here. If one of them leaves, you can take the seat.', [
         { label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
-    } else if (s.phase === 'failed') {
+    } else if (outdated) {
+      // Keep that message until the partner is back with the same version.
+    } else if (s.phase === 'failed' && !session.match) { // a running game stays on screen, with a note that the partner is away
       showMessage('Could not connect', s.detail || 'Your browsers could not reach each other.', [
         { label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
-    } else if (screen?.kind === 'message') { if (session.match) showMatch(session.match); else showLobby(); }
+    } else if (screen?.kind === 'message') showCurrent();
   });
 
   paintColors();

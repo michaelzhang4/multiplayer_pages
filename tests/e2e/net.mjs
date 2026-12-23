@@ -18,11 +18,16 @@ function check(name, ok, info = '') {
 const server = await startServer(port).catch(() => null); // already running is fine too
 const browser = await chromium.launch({ channel: 'chrome' });
 
-async function open(room, role, cid, mode, { context, blockPorts } = {}) {
+async function open(room, role, cid, mode, { context, blockPorts, deaf } = {}) {
   const ctx = context ?? await browser.newContext();
   const page = await ctx.newPage();
   // A firewall that only lets https ports through. (One broker does listen on 443, so it is blocked by name.)
   if (blockPorts) await page.routeWebSocket(/:8\d\d\d\/|eclipseprojects/, (ws) => ws.close());
+  // The MQTT brokers still accept what this page sends, but once `deaf.on` is set nothing arrives from them any more.
+  if (deaf) await page.routeWebSocket(/emqx|hivemq|mosquitto|eclipseprojects/, (ws) => {
+    const broker = ws.connectToServer();
+    broker.onMessage((m) => { if (!(deaf.on && typeof m !== 'string' && m[0] >> 4 === 3)) ws.send(m); });
+  });
   page.on('pageerror', (e) => { console.log(`  [${role}] page error: ${e.message}`); failed++; });
   page.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|ERR_|404/.test(m.text())) console.log(`  [${role}] ${m.text()}`); });
   await page.goto(`${base}?room=${room}&role=${role}&cid=${cid}&mode=${mode}`);
@@ -176,6 +181,47 @@ const tests = {
         const got = await page.evaluate(() => T.got);
         check(`firewall: ${who} received all 40 messages once and in order`, inOrder(got, 40), `${got.length} received, rtt ${(await status(page)).rtt} ms`);
       }
+      await s.close();
+    }
+  },
+
+  /** One direction fails on the brokers in use. The side that still hears everything must notice and find another way. */
+  async deaf() {
+    for (const who of ['host', 'guest']) {
+      const deaf = { on: false };
+      const s = await pair('relay', who === 'host' ? { deaf } : {}, who === 'guest' ? { deaf } : {});
+      await connected(s.host); await connected(s.guest);
+      await sleep(2000);
+      deaf.on = true;
+      const page = s[who], other = who === 'host' ? s.guest : s.host;
+      await other.evaluate(() => T.pump(40, 500)); // 20 s of play
+      const got = await until(page, () => T.got.length >= 40, null, 20000);
+      check(`deaf: a ${who} that stopped receiving on the main brokers still gets every message`, got && inOrder(await page.evaluate(() => T.got), 40), `${await page.evaluate(() => T.got.length)} of 40`);
+      await sleep(8000);
+      const [a, b] = await Promise.all([status(s.host), status(s.guest)]);
+      check(`deaf: both sides are connected again (${who})`, a.phase === 'connected' && b.phase === 'connected', `host ${a.phase}/${a.path}, guest ${b.phase}/${b.path}`);
+      if (a.phase !== b.phase) { await dump('host', s.host); await dump('guest', s.guest); }
+      await s.close();
+    }
+  },
+
+  /** The direct link loses everything one side sends, while that side still hears the other. */
+  async halfdirect() {
+    for (const who of ['host', 'guest']) {
+      const s = await pair('auto');
+      await onPath(s.host, 'p2p'); await onPath(s.guest, 'p2p');
+      const page = s[who], other = who === 'host' ? s.guest : s.host;
+      await page.evaluate(() => T.t.debug.blockDirect('out'));
+      const t0 = Date.now();
+      await page.evaluate(() => T.t.send({ n: ++T.sent }));
+      const first = await until(other, () => T.got.length >= 1, null, 15000);
+      const ms = Date.now() - t0;
+      const relay = await onPath(page, 'relay', 8000);
+      await page.evaluate(() => T.pump(20, 200));
+      const all = await until(other, () => T.got.length >= 21, null, 15000);
+      check(`halfdirect: a ${who} whose direct link stopped sending moves to the relay`, first && relay && all && inOrder(await other.evaluate(() => T.got), 21), `first message after ${ms} ms`);
+      await page.evaluate(() => T.t.debug.blockDirect(false));
+      check('halfdirect: and returns to the direct link later', await onPath(page, 'p2p', 40000));
       await s.close();
     }
   },

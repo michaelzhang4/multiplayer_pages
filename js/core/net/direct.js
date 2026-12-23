@@ -4,6 +4,7 @@ import { APP_ID, ICE_SERVERS, TURN_SERVERS } from './config.js';
 
 const utf8 = new TextEncoder();
 const text = new TextDecoder();
+let current = null; // the links this page has open. Trystero refuses to join the same room twice
 
 /**
  * A `via` is one open link to one remote page: { kind: 'direct', open, shaky, send(text) }.
@@ -15,8 +16,9 @@ const text = new TextDecoder();
  */
 export async function createDirectLinks({ secrets, brokers, nostrRelays, onText, onJoin, onChange, announceEvery }) {
   const { joinNostrRoom, getNostrSockets, createTopicStrategy } = await import('../../vendor/trystero.js');
+  current?.close(); // a room we just left may still be saying goodbye
   const vias = new Set();
-  let blocked = false; // debug: silently lose everything, like a NAT mapping that expired
+  let blocked = false; // debug: silently lose everything ('out': only what we send), like a NAT mapping that expired
 
   const joinBrokerRoom = createTopicStrategy({
     init: () => [brokers.ready.then(() => brokers)],
@@ -57,7 +59,7 @@ export async function createDirectLinks({ secrets, brokers, nostrRelays, onText,
       vias.add(via);
       return via;
     };
-    wire.onMessage((str, { peerId }) => { if (!blocked && typeof str === 'string') onText(str, viaFor(peerId)); });
+    wire.onMessage((str, { peerId }) => { if ((!blocked || blocked === 'out') && typeof str === 'string') onText(str, viaFor(peerId)); });
     room.onPeerJoin(({ peerId }) => onJoin(viaFor(peerId)));
     room.onPeerLeave(({ peerId }) => {
       const via = byPeer.get(peerId);
@@ -71,11 +73,11 @@ export async function createDirectLinks({ secrets, brokers, nostrRelays, onText,
   }
 
   const rooms = [open(joinBrokerRoom, {}), open(joinNostrRoom, { urls: nostrRelays })];
-  return {
+  return current = {
     get signalling() { return Object.values(getNostrSockets()).filter((s) => s.readyState === 1).length; },
     /** Reaches every page in the room, including ones we have not been introduced to. */
     broadcast(str) { for (const via of vias) via.send(str); },
-    close() { for (const room of rooms) room.leave().catch(() => {}); vias.clear(); },
+    close() { for (const room of rooms.splice(0)) room.leave().catch(() => {}); vias.clear(); if (current === this) current = null; },
     debug: {
       sockets: () => Object.values(getNostrSockets()).filter((s) => s.readyState < 2).length,
       kill() { for (const via of vias) via.pc?.close(); return vias.size; },

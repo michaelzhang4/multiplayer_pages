@@ -11,4 +11,6 @@ export const HEART_SVG = svg('<path d="M12 20.6S3.8 15.7 3.8 9.5A4.7 4.7 0 0 1 1
 
 export const TAP_SVG = svg('<circle cx="12" cy="12" r="3.6" fill="currentColor"/><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2"/>');
 
+export const CLOCK_SVG = svg('<circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7.4V12l3.200 2" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>');
+
 export const CROSS_SVG = svg('<path d="M4 4l16 16M20 4 4 20" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>');

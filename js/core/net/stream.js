@@ -11,7 +11,8 @@ const MAX_RTO = 6000;
 
 /**
  * @param {object} io
- * @param {(packet: string, again: boolean) => void} io.transmit   send one packet on the best path; `again` if it may have got lost before
+ * @param {(packet: string, again: boolean, late: boolean) => void} io.transmit   send one packet on the best path; `again` if it may have
+ *   got lost before, `late` if that is because nobody confirmed it in time
  * @param {(msg: any) => void} io.deliver          called once per message, in order
  * @param {() => number} io.rto                    current resend timeout in ms
  */
@@ -36,13 +37,13 @@ export function createStream({
   let closed = false;
   const timeout = () => Math.min(MAX_RTO, rto() * backoff);
 
-  function sendRange(seqs, again = false) {
+  function sendRange(seqs, again = false, late = false) {
     const at = now();
     let batch = [], chars = 0, first = 0;
     const flush = () => {
       if (!batch.length) return;
       ackDue = false; // the ack rides along
-      transmit(`{"t":"d","s":${first},"m":[${batch.join(',')}],"a":${received}}`, again);
+      transmit(`{"t":"d","s":${first},"m":[${batch.join(',')}],"a":${received}}`, again, late);
       batch = [];
       chars = 0;
     };
@@ -82,7 +83,7 @@ export function createStream({
     const [oldest] = unacked.values();
     if (now() - oldest.at < timeout()) return arm();
     backoff = Math.min(8, backoff * 1.6);
-    sendRange([...unacked.keys()], true);
+    sendRange([...unacked.keys()], true, true);
   }
 
   function onAck(ack, gap) {
@@ -143,6 +144,8 @@ export function createStream({
     get received() { return received; },
     get gap() { return ahead.size > 0; },
     get pending() { return unacked.size; },
+    /** Sequence number of the oldest unconfirmed message, 0 if there is none. */
+    get oldest() { return unacked.size ? unacked.keys().next().value : 0; },
     close() { closed = true; clearTimer(timer); unacked.clear(); ahead.clear(); },
   };
 }

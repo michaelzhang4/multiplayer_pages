@@ -632,14 +632,15 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     ...extra,
   });
   const tools = toolbar && {
-    pen: button('pen', '', 'Draw', hint ? `Draw (${hint}: tap to switch on, hold to draw only while held)` : 'Draw', () => setMode(mode === 'pen' ? 'off' : 'pen'), hint ? { 'aria-keyshortcuts': hint } : {}),
-    erase: button('erase', '', 'Erase', 'Erase lines (or right-drag while drawing)', () => setMode(mode === 'erase' ? 'off' : 'erase')),
+    pen: button('pen', 'btn mpo-pen', 'Draw', hint ? `Draw (${hint}: tap to switch on, hold to draw only while held)` : 'Draw', () => setMode(mode === 'pen' ? 'off' : 'pen'),
+      { html: `${ICONS.pen}<span class="mpo-label">Draw</span>${hint ? `<kbd class="kbd mpo-key">${hint}</kbd>` : ''}`, ...(hint ? { 'aria-keyshortcuts': hint } : {}) }),
+    erase: button('erase', 'icon-btn', 'Erase', 'Erase lines (or right-drag while drawing)', () => setMode(mode === 'erase' ? 'off' : 'erase')),
     keep: button('keep', 'icon-btn', 'Keep my lines', '', () => { keepNext = !keepNext; showTools(); }),
     undo: button('undo', 'icon-btn', 'Undo my last line', 'Undo my last line', undo),
     clear: button('clear', 'icon-btn', 'Clear all lines', 'Clear all lines for both of you', clear),
   };
   const bar = tools && el('div', { class: 'mpo-tools', role: 'group', 'aria-label': 'Drawing tools' },
-    el('div', { class: 'segmented' }, tools.pen, tools.erase), tools.keep, tools.undo, tools.clear);
+    tools.pen, el('div', { class: 'mpo-extra' }, tools.erase, tools.keep, tools.undo, tools.clear));
   if (bar) {
     toolbar.append(bar);
     if (surface.contains(toolbar) && !board.contains(toolbar)) { // stay reachable above the layer
@@ -657,6 +658,7 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     for (const s of strokes.values()) if (s.seat === me) { mine = true; break; }
     tools.undo.disabled = !mine;
     tools.clear.disabled = !strokes.size;
+    bar.toggleAttribute('data-idle', mode === 'off' && !ghosts[me] && !strokes.size); // nothing to erase, undo or clear: a game may tuck those away
   }
 
   // ---- Start and stop ----------------------------------------------------------------------------------------------
@@ -671,7 +673,7 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
       if (dead || (seat !== 0 && seat !== 1) || ghosts[seat] === !!on) return;
       ghosts[seat] = !!on;
       if (seat === other) cursor.dataset.kind = on ? 'ghost' : 'arrow';
-      else { if (!hot() && drag) { endStroke(); drag.over = true; } showMode(); }
+      else { if (!hot() && drag) { endStroke(); drag.over = true; } showMode(); showTools(); }
     },
     ping,
     clear,

@@ -26,6 +26,11 @@ export function mount(root, api) {
     status.textContent = state.winner === 'draw' ? 'Nobody wins this one'
       : state.winner !== null ? `${api.players[state.winner].name} wins`
         : state.turn === api.seat ? 'Your turn' : `Waiting for ${api.players[api.other].name}`;
+    // Lights the lamp next to whoever moves in the top bar. Other marks: 'alive', 'ghost', or null for none.
+    for (const seat of [0, 1]) {
+      const mark = state.winner === null && state.turn === seat ? 'turn' : null;
+      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark, label: mark ? 'to move' : '' } }));
+    }
   }
 
   // Names can change while playing, so redraw then too.

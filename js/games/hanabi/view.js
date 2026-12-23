@@ -37,9 +37,11 @@ export function mount(root, api) {
   const legend = el('span', { class: 'hb-legend' });
   const stats = el('div', { class: 'hb-stats' });
   const sky = el('div', { class: 'hb-sky' });
+  const key = el('p', { class: 'hb-key hb-tally suit-white', 'aria-hidden': 'true', html: '<i class="is-gone">1</i> discarded <i class="is-played">1</i> played <i class="is-left">1</i> still to come' });
   const note = el('p', { class: 'hb-note', 'data-testid': 'deck-empty', hidden: true });
   const news = el('p', { class: 'hb-news', role: 'status', 'aria-live': 'polite', 'data-testid': 'news' });
   const panel = el('section', { class: 'hb-panel', 'aria-label': 'Your actions' });
+  const dock = el('div', { class: 'hb-dock', 'data-result-dock': '' }); // the result takes the place of the actions, so both hands stay in view
   const historyList = el('ol', { class: 'hb-log' });
   const history = el('aside', { class: 'hb-history', 'aria-label': 'History', 'data-testid': 'history-panel', hidden: true },
     el('header', {}, el('h2', {}, 'History'),
@@ -55,7 +57,7 @@ export function mount(root, api) {
       el('section', { class: 'hb-zone hb-zone--partner' },
         el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner), turnPartner, legend),
         handPartner),
-      el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky),
+      el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky, key),
       el('div', {}, news, note),
       el('section', { class: 'hb-zone hb-zone--mine' },
         el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--me' }), el('span', { class: 'hb-who__name' }, 'Your hand')), turnMine, historyButton),
@@ -163,7 +165,7 @@ export function mount(root, api) {
       const { node } = entry;
       node.dataset.slot = slot;
       node.classList.toggle('is-told', told.has(c.id));
-      node.classList.toggle('is-newest', c.id === newestId(hand));
+      node.classList.toggle('is-newest', c.id === newestId(hand) && !state.over);
       const key = JSON.stringify([open, !!state.over, c]);
       if (key !== entry.key) {
         const flip = entry.key && open && seat === me;
@@ -239,7 +241,11 @@ export function mount(root, api) {
     wrap.dataset.turn = state.over ? 'over' : mine ? 'me' : 'partner';
     whoPartner.textContent = `${partner()}'s hand`;
     handPartner.setAttribute('aria-label', `${partner()}'s hand`);
-    legend.textContent = 'Below: what they know';
+    legend.textContent = state.over ? '' : 'Below: what they know';
+    for (const seat of [0, 1]) {
+      const on = !state.over && state.turn === seat;
+      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: on ? 'turn' : null, label: on ? (seat === me ? 'your turn' : 'their turn') : '' } }));
+    }
     turnMine.textContent = mine ? 'Your turn' : '';
     turnPartner.textContent = state.over || mine ? '' : partner().length > 10 ? 'Their turn' : `${partner()}'s turn`;
     news.textContent = newsText();
@@ -299,6 +305,7 @@ export function mount(root, api) {
     if (!state) return;
     if (pick?.id !== undefined && !state.hands[pick.mode === 'mine' ? me : other].some((c) => c.id === pick.id)) pick = null;
     if (pick?.mode === 'clue' && (!myTurn() || !touched(state.hands[other], pick.kind, pick.value).length)) pick = null;
+    if (state.over) { if (!dock.isConnected) render(panel, dock); paintMarks(); return; }
     const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.testid : null;
     render(panel, page());
     if (focused) panel.querySelector(`[data-testid="${focused}"]:not(:disabled)`)?.focus({ preventScroll: true });
@@ -311,10 +318,6 @@ export function mount(root, api) {
 
   function page() {
     const can = legal(state, me), mine = myTurn();
-    if (state.over) {
-      return [prompt(el('span', {}, state.over.reason === 'fuses' ? 'The show stopped early.' : 'The show is over.'),
-        el('small', {}, `Final score ${state.over.score} of ${state.over.max}. Both hands are open now.`))];
-    }
     if (mine && can.pass) {
       return [prompt(el('span', {}, 'You have no cards left and no clue to give.'), el('small', {}, `${partner()} carries on.`)),
         el('div', { class: 'hb-choice' }, button('pass', 'btn--primary', () => send({ type: 'pass' }), false, 'Pass'))];
@@ -324,9 +327,25 @@ export function mount(root, api) {
     return cluePage(can, mine);
   }
 
+  /** Everything a card of mine can still be: what the clues allow, minus cards I can already see somewhere else. */
+  function candidates(know) {
+    const { suits, ranks } = possible(know), at = (suit, rank) => (c) => c.suit === suit && c.rank === rank;
+    const seen = (suit, rank) => state.discard.filter(at(suit, rank)).length + state.hands[other].filter(at(suit, rank)).length + (rank <= state.fireworks[suit] ? 1 : 0);
+    return suits.flatMap((suit) => ranks.filter((rank) => seen(suit, rank) < COPIES[rank]).map((rank) => ({ suit, rank })));
+  }
+
+  /** What follows from that for certain, or null. */
+  function advice(know) {
+    const all = candidates(know);
+    if (!all.length) return null;
+    if (all.every((c) => c.rank === state.fireworks[c.suit] + 1)) return 'It fits, whichever it is.';
+    if (all.every((c) => c.rank <= state.fireworks[c.suit] || c.rank > suitMax(state, c.suit))) return 'No longer needed, so it is safe to discard.';
+    return null;
+  }
+
   function myCardPage(can, mine) {
     const slot = state.hands[me].findIndex((c) => c.id === pick.id), card = state.hands[me][slot];
-    const why = !mine ? `Wait for ${partner()} to finish their turn.` : !can.discard ? 'Clue tokens are full, so you can\'t discard.' : 'A discard gives you one clue token back.';
+    const why = [advice(card.know), !mine ? `Wait for ${partner()} to finish their turn.` : !can.discard ? 'Clue tokens are full, so you can\'t discard.' : 'A discard gives you one clue token back.'].filter(Boolean).slice(0, 1 + !can.discard).join(' ');
     return [
       prompt(el('span', {}, `Your card ${slot + 1}: ${knowledgeWords(card.know)}.`), el('small', { 'data-testid': 'why' }, why)),
       el('div', { class: 'hb-choice' },

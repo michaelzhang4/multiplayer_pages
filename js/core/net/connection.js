@@ -46,6 +46,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   let secrets = null, brokers = null, direct = null;
   let byePacket = null; // sealed in advance: there is no time for async work while a page unloads
   let nextHello = 0, nextBackupHello = 0, lastTick = clock(), busyUntil = clock() + 60_000;
+  let heldUntil = startedAt + TIMING.holdSeat; // host: the free seat is probably about to be taken again by the same player
 
   // ---------------------------------------------------------------- sending
 
@@ -71,7 +72,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   /** Introduces this page: everywhere, or only over `via` when that is where somebody showed up. */
   function hello(via) {
     if (!secrets || closed) return;
-    const fields = { t: 'hello', r: role, c: clientId, at: bornAt, x: partner?.x };
+    const fields = { t: 'hello', r: role, c: clientId, at: bornAt, x: partner?.x, w: turnedAway ? 1 : undefined };
     if (via?.kind === 'direct') return via.send(JSON.stringify({ f: epoch, ...fields }));
     let where, str;
     if (via) {
@@ -89,8 +90,16 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
 
   const wrap = (p, str) => `{"f":"${epoch}","x":"${p.x}",${str.slice(1)}`;
 
+  /**
+   * Hearing the partner on a broker does not mean the partner hears me there: one direction can fail alone. When there
+   * is a sign of that (it says it lost me, or my messages stay unconfirmed), send everything everywhere for a while.
+   */
+  const shout = (p) => { p.shoutUntil = clock() + TIMING.shout; };
+  const shouting = (p) => p.lost || clock() < p.shoutUntil;
+
   /** Where to publish: the `count` fastest brokers the partner was heard on lately, or all of them if in doubt. */
   function brokersFor(p, count) {
+    if (shouting(p)) return { backup: true };
     const fresh = clock() - (p.path === 'relay' ? 12_000 : 45_000);
     const good = [...p.brokers].filter(([i, b]) => brokers.sockets[i].open && b.heardAt > fresh)
       .sort(([, a], [, b]) => a.rtt - b.rtt).map(([i]) => i);
@@ -179,8 +188,9 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     else if (p.t === 'v') onVolatile(me, p);
     else if (p.t === 'ping') {
       me.stream.onAck(p.a, p.g);
-      const str = wrap(me, `{"t":"pong","i":${Number(p.i) || 0},"a":${me.stream.received}${me.stream.gap ? ',"g":1' : ''}}`);
-      if (via.kind === 'direct') via.send(str); else sendRelay(str, partnerTopic(), { only: [via.broker] });
+      const at = via.kind === 'direct' ? '' : `,"b":${via.broker}`; // where I heard it
+      const str = wrap(me, `{"t":"pong","i":${Number(p.i) || 0}${at},"a":${me.stream.received}${me.stream.gap ? ',"g":1' : ''}}`);
+      if (via.kind === 'direct') via.send(str); else sendRelay(str, partnerTopic(), shouting(me) ? { backup: true } : { only: [via.broker] });
     } else if (p.t === 'pong') {
       const rtt = clock() - p.i;
       if (rtt >= 0 && rtt < 60_000) {
@@ -188,6 +198,8 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
         me.rtt[kind] = me.rtt[kind] === null ? rtt : me.rtt[kind] * 0.6 + rtt * 0.4;
         if (via.kind === 'relay') noteBroker(p.f, via.broker, rtt);
       }
+      // The backups are slower. If one of them was first, the main brokers still do not reach the partner.
+      if (shouting(me) && brokers.sockets[p.b]?.backup) shout(me);
       me.stream.onAck(p.a, p.g);
       refresh();
     }
@@ -219,15 +231,17 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       if (isHost && p.c === clientId && p.at > bornAt && turnedAway !== p.f) { turnedAway = p.f; dropPartner(); refresh(); }
       return;
     }
-    if (!isHost) { if (partner?.epoch !== p.f || partner.lost) hello(via); return; } // the host is here: introduce myself
+    // A hello that names our pairing means: I lost you. Answer on every path, the usual one does not get through.
+    if (partner?.epoch === p.f && p.x && p.x === partner.x) { heard(via); shout(partner); return ping(partner); }
+    if (!isHost) { if (partner?.epoch !== p.f || partner.lost || p.x) hello(via); return; } // the host is here: introduce myself
     if (turnedAway) return;
     if (partner?.epoch === p.f) {
-      if (p.x === partner.x) { heard(via); return ping(partner); } // it is still with me and wants a sign of life
       // No x: my welcome has not arrived yet (send it again), or that page gave up on us long ago (start over).
       if (!partner.confirmedAt || clock() - partner.confirmedAt < 3000) return welcome(partner);
     }
     const samePerson = partner?.cid === p.c;
-    if (!partner || (samePerson && p.at >= partner.at) || seatFree()) return pair({ epoch: p.f, cid: p.c, at: p.at, x: randomId(8) }, via);
+    const held = !partner && p.w && clock() < heldUntil; // w: we told this page that the room is full. The player comes first
+    if ((!partner && !held) || (samePerson && p.at >= partner.at) || (partner && seatFree())) return pair({ epoch: p.f, cid: p.c, at: p.at, x: randomId(8) }, via);
     const str = JSON.stringify({ f: epoch, t: 'full', o: p.f, why: samePerson ? 'moved' : 'busy' });
     if (via.kind === 'direct') via.send(str); else sendRelay(str, secrets.toGuest, { backup: true });
   }
@@ -262,6 +276,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     if (partner?.epoch !== p.f) return;
     dropPartner();
     partnerLeft = true;
+    heldUntil = clock() + TIMING.holdSeat;
     nextHello = 0;
     refresh();
   }
@@ -298,11 +313,18 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       direct: via.kind === 'direct' ? via : null, directPingAt: 0, directWaitingSince: 0,
       brokers: new Map(), relayPingAt: 0, rtt: { p2p: null, relay: null },
       volatile: new Map(), volatileTimer: null, volatileAt: 0, volatileSent: 0, volatileSeen: 0,
+      shoutUntil: 0, directBadUntil: 0, oldest: 0, oldestAt: 0, // see shout() and tick()
     };
     p.stream = createStream({
-      transmit: (str, again) => { if (partner === p) sendTo(p, str, copiesOf(again)); },
+      transmit(str, again, late) {
+        if (partner !== p) return;
+        sendTo(p, str, copiesOf(again));
+        // We may still hear the partner on the direct path, but it does not seem to hear us: use the relay for a while.
+        if (late && p.path === 'p2p') { p.directBadUntil = clock() + TIMING.directRetry; queueMicrotask(refresh); }
+      },
       deliver: (msg) => events.emit('message', msg),
-      rto: () => Math.max(p.path === 'p2p' ? 1200 : 800, 4 * (p.rtt[p.path] ?? 0)),
+      // On the direct path a resend also takes the relay, so do not wait long even if the link has become slow.
+      rto: () => (p.path === 'p2p' ? Math.min(2500, Math.max(1200, 4 * (p.rtt.p2p ?? 0))) : Math.max(800, 4 * (p.rtt.relay ?? 0))),
     });
     partner = p;
     if (via.kind === 'relay') noteBroker(p.epoch, via.broker);
@@ -321,7 +343,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   function pathTo(p) {
     const now = clock();
     const d = p.direct;
-    const stalled = p.directWaitingSince && now - p.directWaitingSince > TIMING.directStall;
+    const stalled = (p.directWaitingSince && now - p.directWaitingSince > TIMING.directStall) || now < p.directBadUntil;
     if (d?.open && !d.shaky && !stalled) return 'p2p';
     if (usesRelay && brokers.openCount) return 'relay';
     return d?.open ? 'p2p' : null;
@@ -371,6 +393,9 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     const p = partner;
     if (p) {
       if (!p.lost && p.waitingSince && now - p.waitingSince > TIMING.lost) { p.lost = true; p.brokers.clear(); }
+      const { oldest } = p.stream;
+      if (oldest !== p.oldest) { p.oldest = oldest; p.oldestAt = now; }
+      else if (oldest && now - p.oldestAt > TIMING.stuck && p.path === 'relay') shout(p);
       if (p.direct?.open && (p.directWaitingSince || now - p.directPingAt >= TIMING.pingDirect)) ping(p, 'direct');
       const every = p.path === 'relay' || p.lost ? TIMING.pingRelay : TIMING.pingSpare;
       if (now - p.relayPingAt >= every) ping(p, 'relay');

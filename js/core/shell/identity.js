@@ -5,7 +5,7 @@ import { randomId } from '../rng.js';
 import { env } from './env.js';
 import { local, tab } from './storage.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000; // two friends can keep using one link; every visit renews it
 const hostKey = (room) => `mp:host:${room}`;
 const guestKey = (room) => `mp:guest:${room}`;
 
@@ -52,8 +52,8 @@ export async function identify(room) {
   return { role: 'guest', clientId: env.cid ?? (release ? saved : randomId(12)), release: release ?? (() => {}) };
 }
 
+/** Leaving on purpose. The creator stays the creator: reopening the old link gives them a fresh room, not a wait for a host who is them. */
 export function forgetRoom(room) {
-  drop(local, hostKey(room));
   drop(local, guestKey(room));
   drop(tab, 'mp:tab-host');
   drop(tab, 'mp:tab-guest');
@@ -62,7 +62,7 @@ export function forgetRoom(room) {
 export function purgeIdentities(now = Date.now()) {
   try {
     for (const key of Object.keys(local)) {
-      if (/^mp:(host|guest):/.test(key) && !(now - (read(local, key)?.at ?? 0) < DAY_MS)) local.removeItem(key);
+      if (/^mp:(host|guest):/.test(key) && !(now - (read(local, key)?.at ?? 0) < KEEP_MS)) local.removeItem(key);
     }
   } catch { /* storage blocked */ }
 }

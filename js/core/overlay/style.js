@@ -45,9 +45,10 @@ const CSS = `
 .mpo-tools { display: inline-flex; align-items: center; gap: 6px; }
 .mpo-tools .mpo-icon { display: block; width: 20px; height: 20px; pointer-events: none; }
 .mpo-tools button { flex: none; touch-action: manipulation; }
-.mpo-tools .segmented { display: inline-flex; flex: none; }
-.mpo-tools .segmented button { display: inline-grid; place-items: center; min-width: 38px; }
-.mpo-tools .segmented button[aria-pressed="true"] { background: var(--accent, #ffc65c); color: var(--accent-ink, #231800); --mpo-me: currentColor; }
+.mpo-extra { display: inline-flex; align-items: center; gap: 2px; }
+.mpo-tools .mpo-pen { gap: 7px; min-height: 38px; padding: 5px 12px; font-size: .9375rem; }
+.mpo-tools .mpo-pen[aria-pressed="true"] { background: var(--accent, #ffc65c); border-color: var(--accent, #ffc65c); color: var(--accent-ink, #231800); --mpo-me: currentColor; }
+.mpo-tools .mpo-pen[aria-pressed="true"] .mpo-key { background: none; border-color: currentColor; }
 .mpo-tools .icon-btn[aria-pressed="true"] { color: var(--accent, #ffc65c); box-shadow: inset 0 0 0 2px var(--accent, #ffc65c); }
 .mpo-tools .icon-btn:disabled { opacity: .4; cursor: default; }
 

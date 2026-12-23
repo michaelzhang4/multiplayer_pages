@@ -2,11 +2,11 @@
 import { clamp, el } from '../../core/dom.js';
 import { flagSVG } from '../../core/flags.js';
 import { createOverlay } from '../../core/overlay.js';
-import { CROSS_SVG, GHOST_SVG, HEART_SVG, MINE_SVG, TAP_SVG } from './art.js';
+import { CLOCK_SVG, CROSS_SVG, GHOST_SVG, HEART_SVG, MINE_SVG, TAP_SVG } from './art.js';
 import { bindInput } from './input.js';
 import { HIDDEN, MINE, chordTargets, isBoom, isFlag, isOpen, isOver, minesLeft, neighbours, seatOf } from './logic.js';
 
-const MAX_CELL = 48, MIN_CELL = 15, MIN_TAP_CELL = 36;
+const MAX_CELL = 60, MIN_CELL = 15, MIN_TAP_CELL = 36;
 const STATES = { hidden: 'hidden', open: 'open', flag: 'flag', auto: 'flag', wrong: 'flag', mine: 'mine', boom: 'boom' };
 const EASE = 'cubic-bezier(.2,.8,.2,1)';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -43,6 +43,8 @@ export function mount(root, api) {
   let dead = [false, false];
   let resultTimer = null;
   const flagArt = ['', ''];
+  let newBoardAt = -1e6;           // when my partner's first click laid out the mines
+  const partnerFlagged = new Map(); // cell -> when their flag appeared here
 
   const listen = (target, type, fn, opts) => {
     target.addEventListener(type, fn, opts);
@@ -54,20 +56,17 @@ export function mount(root, api) {
 
   // ---------------------------------------------------------------- elements
 
-  const chips = [0, 1].map((seat) => {
-    const art = el('span', { class: 'ms-art' }), name = el('span', { class: 'ms-name' }), life = el('span', { class: 'ms-life' });
-    const node = el('div', { class: `ms-player${seat === me ? ' is-me' : ''}`, dataset: { testid: `ms-player-${seat}` }, style: { '--c': `var(--p${seat})` } },
-      art, name, seat === me && el('span', { class: 'ms-you' }, 'you'), life);
-    return { node, art, name, life };
-  });
+  // The top bar shows who is alive. This is the same list for screen readers.
+  const lives = [0, 1].map((seat) => el('li', { dataset: { testid: `ms-player-${seat}` } }));
   const mineCount = el('span', { class: 'ms-num', dataset: { testid: 'mines-left' } }, '0');
   const time = el('span', { class: 'ms-num', dataset: { testid: 'ms-time' } }, '0:00');
+  const zoom = el('button', { type: 'button', class: 'btn ms-zoom', hidden: true, dataset: { testid: 'ms-zoom' }, onclick: () => showWhole(!zoomedOut) });
   const hud = el('div', { class: 'ms-hud' },
-    chips[0].node,
+    el('ul', { class: 'ms-lives' }, lives),
     el('div', { class: 'ms-counters' },
       el('span', { class: 'ms-counter', title: 'Mines not flagged yet' }, el('span', { class: 'ms-icon', html: MINE_SVG }), mineCount),
-      el('span', { class: 'ms-counter', title: 'Time' }, time)),
-    chips[1].node);
+      el('span', { class: 'ms-counter', title: 'Time' }, el('span', { class: 'ms-icon', html: CLOCK_SVG }), time)),
+    zoom);
 
   const statusIcon = el('span', { class: 'ms-icon', 'aria-hidden': 'true' }), statusText = el('span');
   const status = el('p', { class: 'ms-status', role: 'status', dataset: { testid: 'ms-status' } }, statusIcon, statusText);
@@ -83,12 +82,12 @@ export function mount(root, api) {
     type: 'button', class: 'ms-mode', dataset: { testid: `mode-${mode}` }, 'aria-pressed': String(mode === tapMode), onclick: () => setTapMode(mode),
   }, el('span', { class: 'ms-icon', html: mode === 'flag' ? '' : TAP_SVG }), mode === 'open' ? 'Open' : 'Flag'));
   const modeSwitch = el('div', { class: 'segmented ms-modes', role: 'group', 'aria-label': 'What a tap does' }, modeButtons);
-  const zoom = el('button', { type: 'button', class: 'btn ms-zoom', hidden: true, dataset: { testid: 'ms-zoom' }, onclick: () => showWhole(!zoomedOut) });
+  const dock = el('div', { class: 'ms-dock', dataset: { resultDock: '' }, hidden: true }); // the result panel goes here
   const toolbar = el('div', { class: 'ms-draw-tools' });
   const tools = el('div', { class: 'ms-tools' }, modeSwitch, toolbar);
 
   const frame = el('div', { class: 'g-minesweeper', dataset: { testid: 'minesweeper', phase: 'ready' } },
-    el('div', { class: 'ms-layout' }, hud, status, el('div', { class: 'ms-play' }, scroller, zoom), tools));
+    el('div', { class: 'ms-layout' }, hud, status, el('div', { class: 'ms-play' }, scroller), tools, dock));
   root.append(frame);
 
   const overlay = createOverlay({ api, board: grid, surface, toolbar, hotkey: 'd' });
@@ -180,14 +179,23 @@ export function mount(root, api) {
     if (!canAct() || i < 0) return;
     const c = state.cells[i];
     if (c !== HIDDEN && !isFlag(c)) return;
+    // Both going for the same mine: the click that comes a moment later meant "flag it", not "take their flag away".
+    if (isFlag(c) && seatOf(c) === them && performance.now() - (partnerFlagged.get(i) ?? -1e6) < 600) return wiggle(i);
     if (how === 'hold') { navigator.vibrate?.(18); bubble(i, c === HIDDEN); }
     api.dispatch({ type: 'flag', i, on: c === HIDDEN });
   }
+  /**
+   * The board my click was aimed at (see `o` in logic.js). When both of us make the first click at almost the same moment,
+   * theirs can appear just before mine lands. I was still aiming at an empty board, so mine must stay safe too.
+   */
+  const aimedAt = () => (performance.now() - newBoardAt < 500 ? -1 : state.origin);
+
+  const wiggle = (i) => { animate(cells[i], [{ transform: 'rotate(-9deg)' }, { transform: 'rotate(8deg)' }, { transform: 'none' }], { duration: 220 }); };
   function open(i) {
     if (!canAct() || i < 0) return;
     if (tapMode === 'flag') return flag(i, 'hold');
-    if (isFlag(state.cells[i])) return animate(cells[i], [{ transform: 'rotate(-9deg)' }, { transform: 'rotate(8deg)' }, { transform: 'none' }], { duration: 220 });
-    if (state.cells[i] === HIDDEN) api.dispatch({ type: 'reveal', i, o: state.origin });
+    if (isFlag(state.cells[i])) return wiggle(i);
+    if (state.cells[i] === HIDDEN) api.dispatch({ type: 'reveal', i, o: aimedAt() });
   }
   function chord(i) {
     if (canAct() && i >= 0 && chordTargets(state, i).length) api.dispatch({ type: 'chord', i, o: state.origin });
@@ -342,7 +350,6 @@ export function mount(root, api) {
       if (!prev.alive[seat] || state.alive[seat] || isOver(state)) continue;
       later(() => sound('ghost'), 420);
       animate(status, [{ transform: 'scaleY(.2)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300 });
-      animate(chips[seat].life.firstElementChild, [{ transform: 'scale(2.2) rotate(-20deg)' }, { transform: 'none' }], { duration: 560 });
     }
 
     if (diff.end.length) {
@@ -358,23 +365,16 @@ export function mount(root, api) {
 
   function showPlayers() {
     for (const seat of [0, 1]) {
-      const p = api.players[seat], alive = !state || state.alive[seat], { node, art, name, life } = chips[seat];
+      const p = api.players[seat], alive = !state || state.alive[seat], mark = alive ? 'alive' : 'ghost';
       const drawing = flagSVG(p?.flag, p?.color);
       if (flagArt[seat] !== drawing) {
         flagArt[seat] = drawing;
-        art.innerHTML = drawing;
         if (seat === me) modeButtons[1].firstElementChild.innerHTML = drawing;
         looks.forEach((look, i) => { if (STATES[kindOf(look)] === 'flag' && look.endsWith(String(seat))) paint(i, look); });
       }
-      name.textContent = nameOf(seat);
-      node.title = nameOf(seat);
-      node.dataset.alive = String(alive);
-      node.classList.toggle('is-away', p?.connected === false);
-      if (life.dataset.alive !== String(alive)) {
-        life.dataset.alive = String(alive);
-        life.innerHTML = alive ? HEART_SVG : GHOST_SVG;
-        life.append(el('span', { class: 'ms-life-text' }, alive ? 'Alive' : 'Ghost'));
-      }
+      lives[seat].dataset.alive = String(alive);
+      lives[seat].textContent = `${nameOf(seat)}: ${mark}`;
+      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark, label: mark } }));
     }
   }
 
@@ -384,9 +384,9 @@ export function mount(root, api) {
     let tone = 'info', icon = '', text;
     if (state.phase === 'won') { tone = 'good'; text = 'Cleared. Every safe tile is open.'; }
     else if (state.phase === 'lost') { tone = 'bad'; icon = MINE_SVG; text = 'Both of you are out.'; }
-    else if (!mineAlive) { tone = 'ghost'; icon = GHOST_SVG; text = `You're a ghost. Drag on the board to draw for ${nameOf(them)}.`; }
-    else if (overlay.mode !== 'off') { tone = 'draw'; text = `${overlay.mode === 'erase' ? 'Erasing' : 'Drawing'}. Turn it off to open tiles again.`; }
-    else if (!theirsAlive) { tone = 'last'; icon = HEART_SVG; text = `${nameOf(them)} is out. You're the last one alive.`; }
+    else if (!mineAlive) { tone = 'ghost'; icon = GHOST_SVG; text = `You're a ghost. Drag on the board to draw${nameOf(them).length > 8 ? '' : ` for ${nameOf(them)}`}.`; }
+    else if (overlay.mode !== 'off') { tone = 'draw'; text = `${overlay.mode === 'erase' ? 'Erasing' : 'Drawing'}. ${coarse.matches ? 'Tap Draw' : 'Press D'} again to go back to playing.`; }
+    else if (!theirsAlive) { tone = 'last'; icon = HEART_SVG; text = `${nameOf(them).length > 8 ? '' : `${nameOf(them)} is out. `}You're the last one alive.`; }
     else if (state.phase === 'ready') text = 'Open any tile. The first one is always safe.';
     else text = coarse.matches ? 'Tap to open, hold to flag. Tap a number to open around it.' : 'Right-click to flag. Click a number to open around it.';
     status.dataset.tone = tone;
@@ -424,7 +424,7 @@ export function mount(root, api) {
     const won = state.phase === 'won';
     if (!quiet) later(() => { if (isOver(state)) sound(won ? 'win' : 'lose'); }, won ? 250 : 750);
     later(() => { if (isOver(state)) showWhole(true); }, quiet ? 0 : 500);
-    resultTimer = later(() => api.result(outcome()), quiet ? 50 : won ? 2000 : 2600);
+    resultTimer = later(() => api.result(outcome()), quiet ? 50 : won ? 1700 : 1900);
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -441,6 +441,8 @@ export function mount(root, api) {
     update(next, info = {}) {
       const prev = state, quiet = !prev || info.initial === true;
       state = next;
+      if (quiet) newBoardAt = -1e6;
+      else if (next.origin >= 0 && next.origin !== prev.origin && !(next.last.seat === me && next.last.i === next.origin)) newBoardAt = performance.now();
       if (!cells.length) build();
 
       // Compare what is on screen with what should be. This also catches a partner's action that was merged under mine.
@@ -453,7 +455,7 @@ export function mount(root, api) {
         const kind = kindOf(look), seat = Number(look.slice(kind.length));
         if (kind === 'open') { if (!old.startsWith('open')) diff.open[seatOf(next.cells[i])].push(i); }
         else if (kind === 'boom') diff.boom[seat].push(i);
-        else if (kind === 'flag') diff.flag.push([i, seat]);
+        else if (kind === 'flag') { diff.flag.push([i, seat]); if (seat === them) partnerFlagged.set(i, performance.now()); }
         else if (kind === 'hidden') { if (old.startsWith('flag')) diff.unflag.push(i); }
         else diff.end.push(i);
       }

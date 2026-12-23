@@ -61,7 +61,7 @@ export function createLobby({ session, code, onLeave }) {
 
     const slow = Date.now() - opened > SLOW_MS;
     if (here) {
-      render(seats[other], el('h2', {}, me === 0 ? 'Your partner' : 'Your host'),
+      render(seats[other], el('h2', {}, 'Your partner'),
         el('div', { class: 'who' }, flagIcon(partner.flag, partner.color, 'flag flag--big'),
           el('div', {}, el('p', { class: 'who-name', 'data-testid': 'partner-name' }, partner.name), el('p', { class: 'hint' }, 'At the table'))));
       return;
@@ -75,7 +75,7 @@ export function createLobby({ session, code, onLeave }) {
       render(invite.lastChild, text);
       return;
     }
-    render(seats[other], el('h2', {}, 'Your host'), el('p', { class: 'waiting', role: 'status', 'data-testid': 'waiting' }, session.status.phase === 'reconnecting' ? `${partner.name} dropped out. Waiting for them to come back.` : 'Knocking on the door…'),
+    render(seats[other], el('h2', {}, 'Your partner'), el('p', { class: 'waiting', role: 'status', 'data-testid': 'waiting' }, session.status.phase === 'reconnecting' ? `${partner.name} dropped out. Waiting for them to come back.` : 'Knocking on the door…'),
       slow && el('p', { class: 'hint' }, 'This is taking a while. Ask your partner to open the room and keep the tab open.'));
   }
 
