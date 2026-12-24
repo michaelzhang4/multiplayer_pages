@@ -143,7 +143,7 @@ export async function openRoom(app, code, { signal, reopen }) {
 
   session.on('version', () => {
     outdated = true;
-    showMessage('Refresh to play together', 'You and your partner have different versions of this page. Both of you, press Refresh. A game in progress is kept.', [
+    showMessage('Refresh to play together', 'You and your partner have different versions of this page. Both of you, press Refresh.', [
       { label: 'Refresh', testid: 'refresh', run: (e) => { e.currentTarget.disabled = true; reloadFresh(); } }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
   });
   session.on('joined', () => {
