@@ -113,11 +113,11 @@ const ALLOWED = [
   /^2\+$/, /^Past trades$/, /^No trades yet$/, /^\+\d+$/, new RegExp(`^${NAME} swapped ${LIST} for ${LIST}$`), new RegExp(`^${NAME} wins? the round(?:, \\d+ (?:bonuses|chips) to \\d+)?$`),
 ];
 
-/** One row of the list of past trades: mine or not, the pieces in order, the credits and the bonus. */
-function trade(e, seat) {
+/** One row of the list of past trades: who did it, in their colour, the pieces in order, the credits and the bonus. */
+function trade(e, seat, names) {
   const kinds = (cards) => [...METALS, JELLY].filter((c) => cards.includes(c)).map((c) => (c === JELLY ? 'bell' : c));
   const pieces = e.type === 'swap' ? [...kinds(e.gave), ...kinds(e.took)] : [e.type === 'gather' ? 'bell' : e.metal];
-  return [e.seat === seat, pieces, e.type === 'sell' ? `+${e.coins.reduce((a, b) => a + b, 0)}` : null, e.bonus ? String(e.bonus.value ?? 'sealed') : null];
+  return [e.seat === seat, names[e.seat], pieces, e.type === 'sell' ? `+${e.coins.reduce((a, b) => a + b, 0)}` : null, e.bonus ? String(e.bonus.value ?? 'sealed') : null];
 }
 /** What the note of a bonus should say: what it can bring and how many are left. What I got before changes nothing. */
 function offer(v, size) {
@@ -139,10 +139,10 @@ async function checkScreen(g, both) {
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n; (n = walk.nextNode());) if (n.data.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !n.parentElement.closest('.mm-dock, .mm-fx')) words.push(n.data.trim());
       return {
-        numbers: ['credits', 'deck'].map((id) => Number(text(id))), turn: root.dataset.turn, words,
+        names: window.__mp.api.players.map((p) => p.name), numbers: ['credits', 'deck'].map((id) => Number(text(id))), turn: root.dataset.turn, words,
         hand: $('.mm-card').map((n) => n.dataset.card), pets: $('.mm-pet').length, market: $('.mm-slot').map((n) => n.dataset.card), closed: $('.mm-back').length, haze: $('.mm-haze .mm-jelly').length,
         prices: $('.mm-tube').map((n) => [...n.querySelectorAll('.mm-cell:not(.is-gone)')].map((c) => Number(c.textContent))), next: $('.mm-tube').map((n) => n.querySelectorAll('.mm-cell.is-next').length),
-        least: $('.mm-least').map((n) => [n.closest('.mm-tube').dataset.testid, n.textContent, n.getBoundingClientRect().height > 12]), past: root.querySelector('.mm-past').hidden ? null : $('.mm-entry').map((n) => [n.classList.contains('is-me'), [...n.querySelectorAll('.mm-mini use:last-of-type')].map((u) => u.getAttribute('href').slice(4)).filter((id) => id !== 'arms'), n.querySelector('.mm-gain')?.textContent ?? null, n.querySelector('.mm-bubble') && (n.querySelector('.mm-bubble text')?.textContent ?? 'sealed')]),
+        least: $('.mm-least').map((n) => [n.closest('.mm-tube').dataset.testid, n.textContent, n.getBoundingClientRect().height > 12]), past: root.querySelector('.mm-past').hidden ? null : $('.mm-entry').map((n) => [n.classList.contains('is-me'), n.querySelector('.mm-whose').textContent, [...n.querySelectorAll('.mm-mini use:last-of-type')].map((u) => u.getAttribute('href').slice(4)).filter((id) => id !== 'arms'), n.querySelector('.mm-gain')?.textContent ?? null, n.querySelector('.mm-bubble') && (n.querySelector('.mm-bubble text')?.textContent ?? 'sealed')]),
         bonuses: $('.mm-bonuses .mm-bonus').map((n) => !n.classList.contains('is-gone')), raised: $('.is-up').length, wins: ['wins-me', 'wins-partner'].map((id) => root.querySelectorAll(`[data-testid="${id}"] .is-lit`).length),
         scrolls: [document.scrollingElement, root].some((n) => { n.scrollTo(40, 40); return n.scrollTop || n.scrollLeft; }),
       };
@@ -157,7 +157,7 @@ async function checkScreen(g, both) {
     assert.deepEqual(seen.wins, v.best === 3 ? [v.wins[seat], v.wins[1 - seat]] : [0, 0], label);
     assert.equal(seen.haze, 5, 'the partner\'s swarm never says how many there are');
     assert.deepEqual(seen.least, PRECIOUS.map((m) => [`sell-${m}`, '2+', true]), 'what sells two or more at a time says so');
-    if (seen.past) assert.deepEqual(seen.past, v.log.map((e) => trade(e, seat)).reverse(), `${label}: past trades, newest first`);
+    if (seen.past) assert.deepEqual(seen.past, v.log.map((e) => trade(e, seat, seen.names)).reverse(), `${label}: past trades, newest first`);
     assert.equal(seen.raised, 0, `${label}: nothing stays raised`);
     assert.equal(seen.scrolls, false, `${label}: the page scrolls`);
     for (const w of seen.words) assert.ok(ALLOWED.some((r) => r.test(w)), `unexpected text on the table: "${w}"`);
@@ -316,7 +316,7 @@ async function movement() {
     assert.equal(await me.$eval(`[data-testid="${ids.at(-1)}"]`, (n) => n.classList.contains('is-no')), true, `${label}: it shakes`);
     await pause(500);
     assert.equal(JSON.stringify((await me.evaluate(() => window.__mp.state))), before, `${label}: nothing happened`);
-    assert.deepEqual(await heard(me), [...ids.slice(1).map(() => 'click'), 'error'], `${label}: raising clicks, a refusal sounds like one`);
+    assert.deepEqual(await heard(me), ids.slice(1).map(() => 'click'), `${label}: raising clicks, a refusal makes no sound`);
     assert.equal(await me.$eval(`[data-testid="${ids.at(-1)}"]`, (n) => n.classList.contains('is-no')), false);
     await me.press('.g-metals', 'Escape');
     assert.equal(await me.locator('.g-metals .is-up').count(), 0, 'Escape lowers everything');
@@ -343,7 +343,7 @@ async function movement() {
   await press(desk, 1 - me, 'sell-copper');
   assert.equal(await waiting.$eval('[data-testid="sell-copper"]', (n) => n.classList.contains('is-no')), true, 'out of turn it shakes');
   await pause(500);
-  assert.deepEqual(await heard(waiting), ['error']);
+  assert.deepEqual(await heard(waiting), []);
   await waiting.evaluate(() => document.querySelectorAll('.g-metals .mm-slot, .g-metals .mm-tube').forEach((b) => b.click()));
   await pause(500);
   assert.equal((await views(desk))[0].last.n, v.last.n, 'clicks out of turn do nothing');

@@ -24,10 +24,9 @@ import { EFFECTS, kindOf } from './effects.js';
 import { IDS, ROSTER, effectsOf, isMonster, priceOf } from './roster.js';
 
 export const HEALTH = { short: 80, normal: 120, long: 170 };
-export const HEAD_START = 8;     // extra health for whoever moves second
+export const HEAD_START = 12;    // extra health for whoever moves second
 export const SWAPS = 2;
 export const EVOLVE_COST = 4;    // berries
-export const BERRY_ROOM = 8;
 export const MEAL = 4;           // charge an evolved monster gets out of four berries
 const OFFER = 6, MIN_COLOURS = 4;
 const BERRY_SHARE = 1 / 6;       // of all new gems
@@ -63,7 +62,7 @@ export function setup({ seed, options, startingSeat = 0 }) {
   const rng = createRng(seed), hp = Object.hasOwn(HEALTH, options?.health) ? HEALTH[options.health] : HEALTH.normal;
   const player = () => ({
     hp, max: hp, shield: 0, berries: 0, team: [],
-    next: 0, rage: 0,          // extra damage: for the next attack, for all of them
+    next: 0, rage: 0,          // extra damage of every hit: of the next attack, of all attacks
     burning: 0, burn: 0,       // turns left on fire, and the damage of each
     slow: 0, haste: 0, held: 0, again: 0, double: 0, // fewer swaps next turn; turns with one more; turns without moves; another turn; double gems
     hurt: 0, past: [],         // health lost since the enemy's last turn began, and health at the start of my last turns
@@ -74,8 +73,8 @@ export function setup({ seed, options, startingSeat = 0 }) {
     first: startingSeat === 1 ? 1 : 0, turn: startingSeat === 1 ? 1 : 0,
     offer: offer(rng),
     players: [player(), player()],
-    board: '', swaps: 0, extra: false, // `extra`: the bonus swap of this turn is used up
-    iceFor: null, lastMove: null,
+    board: '', swaps: 0,
+    iceFor: null, lastMove: null, // whose turn melts the ice; the last attack, for Encore
     turns: 0, winner: null, log: [],
     last: { n: 0, type: 'setup', seat: startingSeat === 1 ? 1 : 0, steps: [] },
   };
@@ -83,7 +82,7 @@ export function setup({ seed, options, startingSeat = 0 }) {
 
 function pick(s, id) {
   if (!s.offer.includes(id) || !isMonster(id) || s.players.some((p) => p.team.some((m) => m.id === id))) return false;
-  s.players[s.turn].team.push({ id, evolved: false, used: 0, spent: 0, charge: Object.fromEntries(ROSTER[id].gems.map((g) => [g, 0])) });
+  s.players[s.turn].team.push({ id, evolved: false, used: 0, charge: Object.fromEntries(ROSTER[id].gems.map((g) => [g, 0])) });
   s.last.id = id;
   const made = picksMade(s);
   if (made < 4) { s.turn = pickOrder(s.first)[made]; return true; }
@@ -116,7 +115,6 @@ function begin(s, seat, again = false) {
   const me = s.players[seat], foe = s.players[1 - seat];
   s.turn = seat;
   s.turns++;
-  s.extra = false;
   s.swaps = Math.max(1, SWAPS - me.slow + (me.haste ? 1 : 0));
   me.slow = 0;
   if (me.haste) me.haste--;
@@ -129,7 +127,6 @@ function begin(s, seat, again = false) {
 function pass(s) {
   const me = s.players[s.turn], again = me.again > 0;
   me.double = 0;
-  for (const mon of me.team) mon.spent = 0;
   if (me.held) me.held--;
   if (again) me.again--;
   if (s.iceFor === s.turn) thaw(s);
@@ -139,7 +136,7 @@ function pass(s) {
 /** The turn in progress, as effects.js sees it. `cells` is the board as numbers until `done()` writes it back. */
 function turn(s) {
   const me = s.players[s.turn], foe = s.players[1 - s.turn];
-  let bonus = true, chain = 0;
+  let bonus = null, chain = 0; // `bonus`: what every hit of this attack gets on top
 
   const c = {
     s, me, foe, mon: null, cells: decode(s.board),
@@ -155,10 +152,8 @@ function turn(s) {
 
     // ---- players
     strike(n, how) {
-      const extra = bonus ? me.next + me.rage : 0;
-      bonus = false;
-      if (me.next && extra) c.status(me, 'next', 0);
-      hurt(s, foe, (n + extra) * (s.turns >= RED_MOON ? 2 : 1), how);
+      if (bonus === null) { bonus = me.next + me.rage; if (me.next) c.status(me, 'next', 0); }
+      hurt(s, foe, (n + bonus) * (s.turns >= RED_MOON ? 2 : 1), how);
     },
     hurt: (player, n) => { if (!c.over) hurt(s, player, n, { why: 'self' }); },
     mend(n) {
@@ -174,23 +169,24 @@ function turn(s) {
     steal(want) {
       const n = Math.min(want, foe.berries);
       foe.berries -= n;
-      me.berries = Math.min(BERRY_ROOM, me.berries + n);
+      me.berries += n;
       note(s, 'steal', { n, berries: [me.berries, foe.berries] });
     },
-    /** Takes charge from the enemy, always from where there is most of it. */
+    /** Takes charge from the enemy: all of it, or so much, always from where there is most of it. */
     drain(want) {
-      const lost = [];
-      for (let left = want === 'all' ? Infinity : want; left > 0; left--) {
-        let top = null;
-        foe.team.forEach((mon, m) => { for (const g of Object.keys(mon.charge)) if (mon.charge[g] > (top ? foe.team[top.m].charge[top.g] : 0)) top = { m, g }; });
-        if (!top) break;
-        foe.team[top.m].charge[top.g]--;
-        const same = lost.find(([m, g]) => m === top.m && g === top.g);
-        if (same) same[2]++; else lost.push([top.m, top.g, 1]);
-      }
+      const lost = [], stock = foe.team.flatMap((mon, m) => Object.keys(mon.charge).map((g) => [m, g]));
+      const take = ([m, g], n) => { foe.team[m].charge[g] -= n; const same = lost.find((l) => l[0] === m && l[1] === g); if (same) same[2] += n; else lost.push([m, g, n]); };
+      const has = ([m, g]) => foe.team[m].charge[g];
+      if (want === 'all') for (const at of stock) { if (has(at) > 0) take(at, has(at)); }
+      else for (let i = 0; i < want; i++) { const top = stock.reduce((a, b) => (has(b) > has(a) ? b : a)); if (has(top) > 0) take(top, 1); }
       note(s, 'drain', { lost });
     },
-    fill() { c.mon.charge = { ...ROSTER[c.mon.id].room }; note(s, 'fill', { m: me.team.indexOf(c.mon), charge: c.mon.charge }); },
+    /** Enough for either move. Whatever it has beyond that stays. */
+    fill() {
+      const { charge, id } = c.mon;
+      for (const [g, n] of Object.entries(ROSTER[id].full)) charge[g] = Math.max(charge[g], n);
+      note(s, 'fill', { m: me.team.indexOf(c.mon), charge: { ...charge } });
+    },
 
     // ---- moves
     run(effects) { for (const e of effects) { if (c.over) break; EFFECTS[kindOf(e)].run(c, e); } },
@@ -200,17 +196,13 @@ function turn(s) {
     board(t, values) { note(s, t, { ...values, board: encode(c.cells) }); },
     /** Gems leave the board and count for whoever's turn it is, whatever took them. */
     collect(groups, by) {
-      const gain = [], add = (mon, g, n) => {
-        const got = Math.min(n, ROSTER[mon.id].room[g] - mon.charge[g]);
-        if (got > 0) { mon.charge[g] += got; gain.push([me.team.indexOf(mon), g, got]); }
-      };
+      const gain = [];
       let berries = 0;
       for (const { gem, cells } of groups) {
         const n = cells.length * (me.double ? 2 : 1);
-        for (const mon of me.team) for (const g of gem === '*' ? Object.keys(mon.charge) : [gem]) if (g in mon.charge) add(mon, g, n);
+        me.team.forEach(({ charge }, m) => { for (const g of gem === '*' ? Object.keys(charge) : [gem]) if (g in charge) { charge[g] += n; gain.push([m, g, n]); } });
         if (gem === BERRY || gem === '*') berries += n;
       }
-      berries = Math.min(berries, BERRY_ROOM - me.berries);
       me.berries += berries;
       c.cells = collapse(c.cells, groups.flatMap((g) => g.cells), () => freshGem(s));
       c.board('clear', { by, groups: groups.map((g) => [g.gem, g.cells]), gain, berries, chain: chain++ });
@@ -228,7 +220,7 @@ function turn(s) {
         if (!groups.length) return;
         c.collect(groups, 'match');
         const size = Math.max(...groups.map((g) => g.cells.length));
-        if (size >= 4 && !s.extra) { s.extra = true; c.swaps(1); }
+        if (size >= 4) c.swaps(1);
         if (size >= 5) c.mend(5);
         if (size >= 6) hurt(s, foe, 5, { why: 'match' });
       }
@@ -252,20 +244,16 @@ function turn(s) {
 
 // ---------------------------------------------------------------- what whoever's turn it is may do
 
-/** Moves that work once per turn and have been used in this one. `mon.spent` has a bit for each of the two. */
-export const isSpent = (mon, k) => ((mon.spent >> k) & 1) === 1;
-
 export function canFire(s, m, k) {
   const me = s.players[s.turn], mon = me.team[m];
-  if (s.phase !== 'battle' || !mon || (k !== 0 && k !== 1) || me.held || isSpent(mon, k) || !priceOf(mon, k)) return false;
+  if (s.phase !== 'battle' || !mon || (k !== 0 && k !== 1) || me.held || !priceOf(mon, k)) return false;
   return effectsOf(mon, k).some((e) => !EFFECTS[kindOf(e)].idle?.({ s, me })); // not if nothing at all would happen
 }
 /** 'evolve', 'eat' or null. */
 export function canGrow(s, m) {
   const me = s.players[s.turn], mon = me.team[m];
   if (s.phase !== 'battle' || !mon || s.swaps < 1 || me.berries < EVOLVE_COST) return null;
-  if (!mon.evolved) return 'evolve';
-  return mon.id && Object.entries(ROSTER[mon.id].room).some(([g, n]) => mon.charge[g] < n) ? 'eat' : null;
+  return mon.evolved ? 'eat' : 'evolve';
 }
 
 /** Adds what just happened to the history. */
@@ -327,8 +315,7 @@ function fire(s, m, k) {
   const effects = effectsOf(mon, k);
   c.run(effects);
   if (effects.some((e) => e.grow)) mon.used++;
-  if (ROSTER[id].moves[k].once) mon.spent |= 1 << k;
-  if (!effects.some((e) => e.echo)) s.lastMove = { id, k, evolved, used };
+  if (effects.some((e) => e.hit)) s.lastMove = { id, k, evolved, used }; // attacks only: Encore could repeat Overtime or Gulp for ever, but an attack ends the match some time
   return c.done();
 }
 
@@ -344,11 +331,8 @@ function evolve(s, m) {
     note(s, 'evolve', { m, id: mon.id });
     c.run(ROSTER[mon.id].evolve);
   } else {
-    const { room } = ROSTER[mon.id];
-    for (let n = 0; n < MEAL; n++) { // one by one into whatever is emptiest
-      const [g] = Object.keys(room).filter((x) => mon.charge[x] < room[x]).sort((x, y) => mon.charge[x] / room[x] - mon.charge[y] / room[y]);
-      if (g) mon.charge[g]++;
-    }
+    const { full } = ROSTER[mon.id];
+    for (let n = 0; n < MEAL; n++) mon.charge[Object.keys(full).sort((x, y) => mon.charge[x] / full[x] - mon.charge[y] / full[y])[0]]++; // one by one to whatever is missing most
     note(s, 'eat', { m, charge: { ...mon.charge } });
   }
   return c.done();

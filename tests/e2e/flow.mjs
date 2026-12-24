@@ -807,7 +807,7 @@ const scenarios = {
     const guest = await ben.tab(withDebug(link));
     const g = { host, guest, both: [host, guest] };
     await Promise.all(g.both.map((p) => bothHere(p)));
-    const live = (p) => p.page.evaluate(() => JSON.stringify([...window.__live].filter(([, n]) => n).sort()));
+    const live = (p) => p.page.evaluate(() => Object.fromEntries(window.__live));
     for (const game of ['minesweeper', 'hanabi']) {
       await startGame(g, game, host, game === 'minesweeper' ? { size: 'small' } : {});
       const start = await Promise.all(g.both.map(live));
@@ -816,7 +816,8 @@ const scenarios = {
         await guest.click('ask-yes');
         await Promise.all(g.both.map((p) => p.until((n) => window.__mp.api?.round === n, round)));
       }
-      assert.deepEqual(await Promise.all(g.both.map(live)), start, game);
+      // Fewer are fine: the first touch uses up the one that wakes the sound.
+      for (const [i, now] of (await Promise.all(g.both.map(live))).entries()) assert.deepEqual(Object.entries(now).filter(([type, n]) => n > (start[i][type] ?? 0)), [], game);
       await guest.click('to-lobby'); await guest.click('confirm-lobby');
       await Promise.all(g.both.map((p) => p.lobby()));
     }

@@ -11,8 +11,8 @@ let kept = false; // open in the last match of this visit, so it opens again in 
 
 const VERB = { take: 'took', gather: 'took', swap: 'swapped', sell: 'sold' };
 
-/** `name(seat)` may be text a stranger chose: it only ever becomes a text node. */
-export function createHistory({ me, name, onToggle }) {
+/** `nameOf(seat)` may be text a stranger chose: it only ever becomes a text node. */
+export function createHistory({ me, nameOf, onToggle }) {
   let log = [];
   const list = el('ol', { class: 'mm-log', tabindex: '0', 'data-testid': 'history-list' });
   const close = el('button', { class: 'mm-close', type: 'button', 'aria-label': 'Close', 'data-testid': 'history-close', html: CROSS, onclick: () => toggle(false) });
@@ -22,8 +22,8 @@ export function createHistory({ me, name, onToggle }) {
   function row(move, fresh) {
     const cards = move.type === 'swap' ? move.gave : Array(move.type === 'take' ? 1 : move.count).fill(move.type === 'gather' ? JELLY : move.metal);
     return el('li', { class: `mm-entry ${move.seat === me ? 'is-me' : 'is-partner'}${fresh ? ' is-fresh' : ''}` },
-      el('span', { class: 'mm-spoken' }, `${name(move.seat)} ${words(move)}`), el('i', { class: 'mm-dot' }),
-      el('span', { class: 'mm-deed', 'aria-hidden': 'true' }, el('span', {}, el('span', {}, VERB[move.type]), minis(cards)), move.type === 'swap' && el('span', {}, el('span', {}, 'for'), minis(move.took))),
+      el('span', { class: 'mm-spoken' }, `${nameOf(move.seat)} ${words(move)}`),
+      el('span', { class: 'mm-deed', 'aria-hidden': 'true' }, el('b', { class: 'mm-whose' }, nameOf(move.seat)), el('span', {}, el('span', {}, VERB[move.type]), minis(cards)), move.type === 'swap' && el('span', {}, el('span', {}, 'for'), minis(move.took))),
       move.type === 'sell' && el('b', { class: 'mm-gain', 'aria-hidden': 'true' }, `+${sum(move.coins)}`),
       move.type === 'sell' && move.bonus && el('span', { class: 'mm-bonus', 'aria-hidden': 'true', html: bubbleSVG(move.bonus.size, move.bonus.value) }));
   }

@@ -16,18 +16,14 @@ const plate = (x, y, w, h, r = 14) => `<rect x="${x}" y="${y}" width="${w}" heig
 /** Another plane, with its middle at x, y. */
 const plane = (x, y, size, color = PAPER) => `<g color="${color}">${put(planeTopSVG, x - size / 2, y - size / 2, size / 24)}</g>`;
 
-/** A die as it lies in the tray, `s` wide: the number, and the front edge below it. 0 is a die that shows nothing. */
-function die(x, y, s, value, role = 'pilot') {
-  const front = value === 2 ? 1 : value === 5 ? 6 : 5;
-  return `<g class="lp-cut is-${role}" transform="translate(${r1(x)} ${r1(y)}) scale(${s / 100})"><rect class="edge" y="30" width="100" height="90" rx="14"/>${value ? `<g transform="translate(0 97) scale(1 .22)">${pipsSVG(front)}</g>` : ''}
-    <rect class="top" x="1.500" y="1.500" width="97" height="97" rx="19"/>${value ? pipsSVG(value) : ''}</g>`;
-}
+/** A die as it lies in the tray, `s` wide. 0 is a die that shows nothing. */
+const die = (x, y, s, value, role = 'pilot') => `<g class="lp-cut is-${role}" transform="translate(${r1(x)} ${r1(y)}) scale(${s / 100})"><rect class="top" x="1.500" y="1.500" width="97" height="97" rx="20"/>${value ? pipsSVG(value) : ''}</g>`;
 
 /** A slot, `s` wide: with the numbers it takes, or its switch once that is on, or the die that lies in it. `sign`: a drawing on 100 x 100. */
 function slot(x, y, s, { role = 'pilot', takes = '', on = false, value = 0, sign = '' } = {}) {
   return `<g class="lp-cell is-${role} ${on ? 'is-on' : ''}" transform="translate(${x} ${y}) scale(${s / 100})">${takes ? '<rect class="led" x="27" y="-17" width="46" height="9" rx="4.500"/>' : ''}
     <rect class="well" x="2" y="2" width="96" height="96" rx="${role === 'copilot' ? 33 : 20}"/>${sign}${on ? put(leverSVG, 8, 8, 2.1) : takes ? `<text class="print" x="50" y="65">${takes}</text>` : ''}</g>
-    ${value ? die(x + s * .15, y + s * .1, s * .7, value, role === 'copilot' ? role : 'pilot') : ''}`;
+    ${value ? die(x + s * .13, y + s * .13, s * .74, value, role === 'copilot' ? role : 'pilot') : ''}`;
 }
 
 const swing = (to, from) => `lp-g-was" ${css({ transform: to, '--was': from })}`;
@@ -79,8 +75,8 @@ export default [
     art: () => picture(`${plate(10, 8, 300, 128)}${plate(320, 8, 150, 128)}${label(26, 30, 'Pilot', { anchor: 'start' })}${label(336, 30, 'Co-pilot', { anchor: 'start' })}
       ${each(['1 2', '3 4', '5 6'], (takes, i) => slot(24 + i * 72, 52, 60, { takes }))}${slot(240, 52, 60)}${label(270, 90, 'any', { color: '#aab3d2' })}${slot(334, 52, 56, { role: 'copilot', takes: '2 3' })}${slot(402, 52, 56, { role: 'copilot', takes: '4 5' })}
       <rect x="10" y="150" width="300" height="112" rx="18" fill="#1c1a1d" stroke="${AMBER}" stroke-width="3" stroke-opacity=".8"/><rect x="320" y="150" width="150" height="112" rx="18" fill="#10151f" stroke="#35405f" stroke-width="3"/>
-      ${each([6, 1, 4], (v, i) => die(100 + i * 69, 174, 54, v))}${each([0, 1, 2, 3], (i) => die(342 + (i % 2) * 64, 164 + Math.floor(i / 2) * 47, 36, 0, 'copilot'))}
-      <rect x="20" y="160" width="72" height="88" rx="17" fill="none" stroke="${AMBER}" stroke-width="4"/>${arrow(66, 158, 118, 116, { bend: -.2 })}<g class="lp-g-go" style="--to:translate(85.500px,-61.300px) scale(.724)">${die(27, 165, 58, 3)}</g>${pointer(150, 98)}`, PANEL),
+      ${each([6, 1, 4], (v, i) => die(100 + i * 69, 179, 54, v))}${each([0, 1, 2, 3], (i) => die(345 + (i % 2) * 64, 164.5 + Math.floor(i / 2) * 47, 36, 0, 'copilot'))}
+      <rect x="20" y="170" width="72" height="72" rx="19" fill="none" stroke="${AMBER}" stroke-width="4"/>${arrow(64, 164, 116, 116, { bend: -.2 })}<g class="lp-g-go" style="--to:translate(83.100px,-75.700px) scale(.7655)">${die(27, 177, 58, 3)}</g>${pointer(150, 98)}`, PANEL),
   },
   {
     title: 'Axis',
@@ -115,15 +111,15 @@ export default [
     text: 'Any die makes a coffee you both can use: each changes a die by one as it is placed. A reroll lets you both roll dice you still hold again.',
     art: () => picture(`${plate(8, 10, 226, 250, 18)}${plate(246, 10, 226, 250, 18)}
       ${slot(28, 22, 66, { role: 'both', value: 2 })}${arrow(108, 56, 146, 56)}${put(cupSVG, 158, 22, 2.5, 'is-full')}
-      ${die(28, 112, 62, 4)}${each(['−', '+'], (sign, i) => `<rect x="${23 + i * 37}" y="194" width="35" height="34" rx="9" fill="#3d4a72"/><text x="${40.5 + i * 37}" y="219" text-anchor="middle" font-size="26" font-weight="700" fill="${PAPER}">${sign}</text>`)}${arrow(106, 148, 142, 148)}${put(cupSVG, 104, 92, 1.7, 'is-full')}${die(154, 112, 62, 5)}${pointer(86, 219)}
+      ${die(28, 117, 62, 4)}${each(['−', '+'], (sign, i) => `<rect x="${23 + i * 37}" y="194" width="35" height="34" rx="9" fill="#3d4a72"/><text x="${40.5 + i * 37}" y="219" text-anchor="middle" font-size="26" font-weight="700" fill="${PAPER}">${sign}</text>`)}${arrow(106, 148, 142, 148)}${put(cupSVG, 104, 92, 1.7, 'is-full')}${die(154, 117, 62, 5)}${pointer(86, 219)}
       <g transform="translate(359 62)"><circle r="40" fill="#3a4670" stroke="#5667a0" stroke-width="6"/><g color="${PAPER}">${put(rerollSVG, -25, -25, 2.1)}</g><circle cx="31" cy="-28" r="16" fill="${AMBER}"/><text x="31" y="-21" text-anchor="middle" font-size="20" font-weight="800" fill="${INK}">1</text></g>${pointer(368, 72)}
-      ${die(268, 146, 62, 1)}${arrow(346, 182, 380, 182)}${die(390, 146, 62, 6)}`, PANEL),
+      ${die(268, 151, 62, 1)}${arrow(346, 182, 380, 182)}${die(390, 151, 62, 6)}`, PANEL),
   },
   {
     title: 'Brakes',
     text: 'In the last round the plane stays put, and your speed has to be lower than the red marker. Each brake moves it up, from left to right.',
     art: () => picture(`${plate(8, 10, 212, 118)}${label(114, 36, 'Brakes')}${each(['2', '4', '6'], (takes, i) => slot(20 + i * 65, 58, 58, { takes, on: i < 2 }))}
-      ${plate(8, 142, 212, 118)}${die(28, 166, 58, 1)}${label(104, 205, '+', { size: 30 })}${die(122, 166, 58, 2, 'copilot')}${dial(352, 137, 1.48, { brakes: 2, speed: 3, final: true }, { brakes: 1 })}`, PANEL),
+      ${plate(8, 142, 212, 118)}${die(28, 172, 58, 1)}${label(104, 211, '+', { size: 30 })}${die(122, 172, 58, 2, 'copilot')}${dial(352, 137, 1.48, { brakes: 2, speed: 3, final: true }, { brakes: 1 })}`, PANEL),
   },
   {
     title: 'Safe landing',

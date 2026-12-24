@@ -197,8 +197,8 @@
 .g-metals .mm-log { list-style: none; margin: 0; padding: 0 15px 10px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(170 230 250 / .3) transparent; border-radius: 0 0 18px 18px; }
 .g-metals .mm-log:focus-visible { outline: 2px solid var(--pale); outline-offset: -3px; }
 .g-metals .mm-entry { position: relative; display: flex; align-items: center; gap: 9px; min-height: 37px; padding: 4px 0; border-top: 1px solid rgb(170 230 250 / .13); font-size: 14px; }
-.g-metals .is-partner > .mm-dot { border-radius: 3px; background: var(--partner, var(--p1)); }
-.g-metals .mm-deed { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 1px 6px; color: var(--soft); }
+.g-metals .mm-deed { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 1px 6px; color: var(--soft); }
+.g-metals .mm-whose { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--me, var(--p0)) 72%, white); } .g-metals .is-partner .mm-whose { color: color-mix(in srgb, var(--partner, var(--p1)) 72%, white); }
 .g-metals .mm-deed > span { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 4px; }
 .g-metals .mm-entry .mm-mini { width: 23px; height: 23px; }
 .g-metals .mm-gain { font: 750 17px/1 var(--font-display); font-variant-numeric: tabular-nums; }

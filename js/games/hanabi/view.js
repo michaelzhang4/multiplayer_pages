@@ -267,7 +267,7 @@ export function mount(root, api) {
   function hint(ev, kind, value, node) {
     if (!taken(ev) || !legal(state, me).clue) return;
     if (touched(state.hands[other], kind, value).length) return send(ev, { type: 'clue', kind, value });
-    api.sound('error');
+    api.sound();
     node.classList.remove('is-no'); void node.offsetWidth; node.classList.add('is-no'); // no such card: a shake of the head
     later(() => node.classList.remove('is-no'), 420);
   }

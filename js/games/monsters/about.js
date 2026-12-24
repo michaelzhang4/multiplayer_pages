@@ -1,7 +1,7 @@
 // The full text about a monster: for each move and for evolving a title, the price, and everything it does, with the numbers of this moment.
 // It is written from the same effects as the rules use (effects.js), so it cannot promise something else than what happens.
 import { sentencesFor } from './effects.js';
-import { EVOLVE_COST, MEAL, RED_MOON, isSpent } from './logic.js';
+import { EVOLVE_COST, MEAL, RED_MOON } from './logic.js';
 import { ROSTER, effectsOf } from './roster.js';
 
 /**
@@ -20,13 +20,11 @@ function standing(s, { seat, mine, name }) {
 
 /** @param {{ id: string, evolved?: boolean, used?: number }} mon */
 export function moveCard(mon, k, s, who) {
-  const { name, cost, once } = ROSTER[mon.id].moves[k], at = standing(s, who), { held = 0 } = at.owner ?? {};
+  const { name, cost } = ROSTER[mon.id].moves[k], at = standing(s, who), { held = 0 } = at.owner ?? {};
   return {
     title: name, cost,
     lines: [
       ...sentencesFor(effectsOf(mon, k), { ...at, quick: ROSTER[mon.id].moves[0].name }),
-      cost.any && `Costs 1 charge each of ${cost.any} different colours.`,
-      once && (isSpent(mon, k) ? 'It works once per turn, and has been used in this one.' : 'It works once per turn.'),
       held > 0 && `Frozen for ${held === 1 ? 'one more turn' : `${held} more turns`}: it cannot be used.`,
     ].filter(Boolean),
   };

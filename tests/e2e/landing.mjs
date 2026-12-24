@@ -130,7 +130,7 @@ async function play(desk, { crew = createCrew(), until = () => false, hands = ()
 }
 
 // Everything that may be written in the cockpit. Anything else would be advice, a caption or a note.
-const NAME = '(?:You|Ana|Ben|Maximilia…)', KIND = '(?:Axis|Engines|Gear|Brakes|Flaps|Radio|Coffee)';
+const NAME = '(?:You|Ana|Ben|Maximiliana-Bern)', KIND = '(?:Axis|Engines|Gear|Brakes|Flaps|Radio|Coffee)';
 const ALLOWED = [/^\d+$/, /^[−+]$/, /^Roll$/, new RegExp(`^${KIND}$`), /^(?:Pilot|Co-pilot)$/, new RegExp(`^(?:Ana|Ben|${LONG.slice(0, 16)})$`), /^Your turn$/, new RegExp(`^(?:Ana's|Ben's|${LONG.slice(0, 16)}'s|Their) (?:turn|roll)$`),
   /^(?:LANTERN BAY|JUNIPER PASS|CAPE THIMBLE)$/, /^Speed \d+$/, /^(?:Gear|Brakes|Flaps) \d of \d$/, new RegExp(`^${NAME} (?:rolled|rolled a die again|made coffee|radioed [1-6]|put [1-6] on the (?:axis|engines))$`)];
 
@@ -139,7 +139,8 @@ async function checkScreen(state, seats) {
     const seen = await frame.evaluate(() => {
       const root = document.querySelector('.g-landing'), $ = (q) => root.querySelector(q), $$ = (q) => [...root.querySelectorAll(q)], words = [];
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let n; (n = walk.nextNode());) if (n.data.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !n.parentElement.closest('.lp-dock')) words.push(n.data.trim());
+      for (let n; (n = walk.nextNode());) if (n.data.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !n.parentElement.closest('.lp-dock, .lp-news')) words.push(n.data.trim());
+      if ($('.lp-news').checkVisibility({ visibilityProperty: true })) words.push($('.lp-news').textContent); // one line, whatever it is made of
       return {
         turn: root.dataset.turn, words, role: root.dataset.role, legend: $('[data-testid="turn"]').checkVisibility({ visibilityProperty: true }) ? $('[data-testid="turn"]').textContent : '', bright: ['pilot', 'copilot'].filter((role) => $(`.lp-bank--${role}`).classList.contains('is-turn')),
         mine: $$('.lp-die--mine').map((n) => [Number(n.dataset.id), Number(n.dataset.value)]).sort((a, b) => a[0] - b[0]),
@@ -274,15 +275,15 @@ try {
   assert.equal(await me.$eval('.g-landing', (n) => new Set([...n.querySelectorAll('.lp-slot[data-role="pilot"]')].map((x) => { const c = getComputedStyle(x); return [c.opacity, c.cursor, x.disabled, x.getAttribute('aria-disabled')].join(); })).size), 1, 'no slot gives away whether the die fits');
   const hears = async (seat, act) => (await heardBy(desk.seats, act))[seat];
   await listen(desk.seats);
-  assert.equal(await hears(s.turn, () => click(me, 'more')), 'error', 'there is no coffee yet');
+  assert.equal(await hears(s.turn, () => click(me, 'more')), '', 'there is no coffee yet');
   assert.equal(await me.getAttribute(id(`die-${raised.id}`), 'data-value'), String(raised.value));
-  assert.equal(await hears(s.turn, () => drag(desk.page.mouse, me, raised.id, 'slot-axis-c')), 'error');
+  assert.equal(await hears(s.turn, () => drag(desk.page.mouse, me, raised.id, 'slot-axis-c')), '');
   assert.equal(await hears(s.turn, () => drag(desk.page.mouse, me, raised.id, 'altitude')), '', 'dropped outside, it just goes back');
   assert.equal(await me.$eval(id(`die-${raised.id}`), (n) => n.style.translate + n.classList.contains('is-dragged')), 'false', 'the die is back in the tray');
   assert.equal(await hears(1 - s.turn, async () => {
     await desk.page.mouse.click(...await centre(partner, 'slot-coffee-1'));
     assert.equal(await partner.$eval(id('slot-coffee-1'), (n) => n.classList.contains('is-no')), true, 'not their turn');
-  }), 'error');
+  }), '');
   await same('nothing of that counts');
   const early = partner.evaluate(() => new Promise((ok) => {
     const root = document.querySelector('.g-landing'), slot = root.querySelector('[data-slot="coffee-2"]'), n = () => window.__mp.state.last.n;

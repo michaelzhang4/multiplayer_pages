@@ -243,7 +243,7 @@ async function rules() {
     await click(me, `clue-${kind}-${value}`);
     assert.equal(await me.$eval(`[data-testid="clue-${kind}-${value}"]`, (n) => n.classList.contains('is-no')), true, 'it shakes');
     await pause(450);
-    assert.deepEqual(await heard(me), ['error']);
+    assert.deepEqual(await heard(me), [], 'seeing it is enough');
     assert.equal(JSON.stringify(await stateOf(me)), before, 'and costs nothing');
     assert.equal(await me.$eval(`[data-testid="clue-${kind}-${value}"]`, (n) => n.classList.contains('is-no')), false);
   }

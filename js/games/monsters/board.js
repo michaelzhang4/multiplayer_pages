@@ -5,6 +5,7 @@ export const W = 7, H = 6, CELLS = W * H;
 export const COLOURS = ['F', 'W', 'L', 'E', 'C'];
 export const BERRY = 'B';
 export const GEMS = [...COLOURS, BERRY];
+export const GEM_NAMES = { F: 'fire', W: 'water', L: 'leaf', E: 'electric', C: 'cosmic', B: 'berry', '*': 'rainbow' };
 export const RAINBOW = GEMS.length;   // counts as any gem
 export const ICE = 8;                 // added to a gem that cannot be swapped. It still falls and matches.
 

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
-import { CELLS, COLOURS, H, PAIRS, W, canSwap, collapse, decode, encode, isDead, matches, matching, newBoard, swapped, swaps } from '../../js/games/monsters/board.js';
+import { CELLS, H, PAIRS, W, canSwap, collapse, decode, encode, isDead, matches, matching, newBoard, swapped, swaps } from '../../js/games/monsters/board.js';
 import { growCard, moveCard } from '../../js/games/monsters/about.js';
 import { EFFECTS, kindOf, people, wordsFor } from '../../js/games/monsters/effects.js';
-import { BERRY_ROOM, EVOLVE_COST, HEAD_START, HEALTH, MEAL, RED_MOON, SWAPS, canFire, canGrow, isOver, legal, pickOrder, reduce, setup } from '../../js/games/monsters/logic.js';
+import { EVOLVE_COST, HEAD_START, HEALTH, MEAL, RED_MOON, SWAPS, canFire, canGrow, isOver, legal, pickOrder, reduce, setup } from '../../js/games/monsters/logic.js';
+import { heap } from '../../js/games/monsters/piles.js';
 import { IDS, ROSTER, effectsOf } from '../../js/games/monsters/roster.js';
 import { pastCard } from '../../js/games/monsters/signs.js';
 import { vetted } from '../../js/games/monsters/vet.js';
@@ -36,7 +37,8 @@ function arena(mine, theirs, change = {}) {
   if (change.turns) s.turns = change.turns;
   return s;
 }
-const fill = (s, seat, m) => { const mon = s.players[seat].team[m]; mon.charge = { ...ROSTER[mon.id].room }; return s; };
+/** Enough for either move, or so many times that. */
+const fill = (s, seat, m, times = 1) => { const mon = s.players[seat].team[m]; mon.charge = Object.fromEntries(Object.entries(ROSTER[mon.id].full).map(([g, n]) => [g, n * times])); return s; };
 const other = (id, n = 1) => IDS.filter((x) => x !== id).slice(0, n);
 /** Any swap, but mostly one that matches something, as people do it. */
 const someSwap = (s, rng) => { const cells = decode(s.board), good = rng.next() < 0.75 ? matching(cells) : []; return rng.pick(good.length ? good : swaps(cells)); };
@@ -186,35 +188,53 @@ test('matched gems charge my monsters and nobody else', () => {
   assert.equal(matches(decode(next.board)).length, 0);
 });
 
-test('charge stops at what the dearer move costs, berries at their limit', () => {
-  const s = arena(['kilnling', 'nebkit'], ['finlet', 'coilbit']);
-  s.players[0].team[0].charge.F = ROSTER.kilnling.room.F - 1;
-  const next = act(s, { type: 'swap', a: 0, b: 7 });
-  assert.equal(steps(next, 'clear')[0].gain[0][2], 1);
-  assert.equal(next.players[0].team[0].charge.F, ROSTER.kilnling.room.F);
-  const b = arena(['nebkit', 'coilbit'], ['finlet', 'cinderpaw'], { board: QUIET.replaceAll('F', '?').replaceAll('B', 'F').replaceAll('?', 'B'), me: { berries: BERRY_ROOM - 1 } });
-  assert.equal(act(b, { type: 'swap', a: 0, b: 7 }).players[0].berries, BERRY_ROOM);
+test('nothing is lost: gems and berries pile up, however many there are', () => {
+  for (const had of [0, 4, 9, 40, 200]) {
+    const s = arena(['kilnling', 'cinderpaw'], ['finlet', 'coilbit']);
+    for (const mon of s.players[0].team) mon.charge.F = had;
+    const next = act(s, { type: 'swap', a: 0, b: 7 }), came = (m) => steps(next, 'clear').flatMap((e) => e.gain).reduce((n, [of, g, k]) => n + (of === m && g === 'F' ? k : 0), 0);
+    assert.deepEqual(steps(next, 'clear')[0].gain, [[0, 'F', 3], [1, 'F', 3]], 'two that share a colour both get all of it');
+    assert.deepEqual(next.players[0].team.map((mon) => mon.charge.F), [had + came(0), had + came(1)]);
+    const b = arena(['nebkit', 'coilbit'], ['finlet', 'cinderpaw'], { board: QUIET.replaceAll('F', '?').replaceAll('B', 'F').replaceAll('?', 'B'), me: { berries: had } }), more = act(b, { type: 'swap', a: 0, b: 7 });
+    assert.equal(steps(more, 'clear')[0].berries, 3);
+    assert.equal(more.players[0].berries, had + steps(more, 'clear').reduce((n, e) => n + e.berries, 0));
+  }
+});
+
+test('a pile pays for the same move again and again, and every time only the price is gone', () => {
+  const { cost, does: [{ hit }] } = ROSTER.finlet.moves[0];
+  let s = arena(['finlet', 'cinderpaw'], ['coilbit', 'nebkit']);
+  s.players[0].team[0].charge.W = 3 * cost.W + 1;
+  for (const left of [2, 1, 0]) {
+    const { hp } = s.players[1];
+    s = act(s, { type: 'fire', m: 0, k: 0 });
+    assert.deepEqual([s.players[0].team[0].charge.W, hp - s.players[1].hp, s.turn, s.swaps], [left * cost.W + 1, hit, 0, SWAPS]);
+  }
+  assert.equal(act(s, { type: 'fire', m: 0, k: 0 }), s, 'one gem is not enough');
 });
 
 /** Plays the same swap on many boards until one gives what is wanted. */
 function hunt(board, a, b, wanted, change = {}) {
   for (let i = 0; i < 400; i++) {
-    const s = arena(['cinderpaw', 'finlet'], ['coilbit', 'nebkit'], { ...change, board, seed: `hunt ${i}` }), next = act(s, { type: 'swap', a, b });
+    const s = arena(change.mine ?? ['cinderpaw', 'finlet'], change.theirs ?? ['coilbit', 'nebkit'], { ...change, board, seed: `hunt ${i}` }), next = act(s, { type: 'swap', a, b });
     if (next !== s && wanted(next)) return [s, next];
   }
   throw new Error('no such board');
 }
 const calm = (n) => (s) => steps(s, 'clear').length === n;
 
-test('four in a line give one more swap, but only once a turn', () => {
+test('every match of four or more gives one more swap, again and again', () => {
   const four = ['WFFFECB', 'FLECWLE', ...QUIET.match(/.{7}/g).slice(2)].join('');
-  const [, s] = hunt(four, 0, 7, calm(1));
+  let [, s] = hunt(four, 0, 7, calm(1));
   assert.equal(steps(s, 'clear')[0].groups[0][1].length, 4);
-  assert.equal(s.swaps, SWAPS);
-  assert.equal(s.extra, true);
-  const again = act({ ...clone(s), board: four }, { type: 'swap', a: 0, b: 7 });
-  assert.equal(steps(again, 'swaps').length, 0);
-  assert.equal(again.swaps, SWAPS - 1);
+  assert.equal(s.swaps, SWAPS, 'it cost one and brought one');
+  for (let i = 0; i < 12; i++) {
+    const next = act({ ...clone(s), board: four }, { type: 'swap', a: 0, b: 7 }), large = steps(next, 'clear').filter((e) => e.groups.some(([, at]) => at.length > 3)).length;
+    assert.ok(large >= 1 && next.turn === 0);
+    assert.equal(steps(next, 'swaps').length, large);
+    assert.equal(next.swaps, s.swaps - 1 + large);
+    s = next;
+  }
   const [, plain] = hunt(QUIET, 0, 7, calm(1));
   assert.equal(plain.swaps, SWAPS - 1);
 });
@@ -242,8 +262,7 @@ test('a board is only replaced when not even two swaps could match anything, for
   let plan = null; // no swap matches anything here, but two do
   while (!plan) { const cells = newBoard(() => rng.int(6), 0); if (!matching(cells).length && !isDead(cells)) plan = encode(cells); }
   for (const board of [plan, DEAD]) {
-    const s = arena(['tockling', 'cinderpaw'], ['finlet', 'coilbit'], { board, swaps: 1 });
-    s.players[0].team[0].charge.C = 9; // Overtime does not touch the board
+    const s = fill(arena(['tockling', 'cinderpaw'], ['finlet', 'coilbit'], { board, swaps: 1 }), 0, 0); // Overtime does not touch the board
     const next = act(s, { type: 'fire', m: 0, k: 1 });
     assert.equal(steps(next, 'renew').length, board === DEAD ? 1 : 0);
     if (board === DEAD) assert.ok(matching(decode(next.board)).length >= 4); else assert.equal(next.board, plan);
@@ -253,12 +272,10 @@ test('a board is only replaced when not even two swaps could match anything, for
 // ---------------------------------------------------------------- turns
 
 test('the turn passes by itself when nothing is left to do, and stays while a move is ready', () => {
-  const [, s] = hunt(QUIET, 0, 7, (x) => calm(1)(x), { swaps: 1 });
-  assert.equal(s.turn, 1, 'three fire gems do not pay for anything');
+  const [, s] = hunt(QUIET, 0, 7, calm(1), { swaps: 1, mine: ['finlet', 'coilbit'], theirs: ['cinderpaw', 'nebkit'] });
+  assert.equal(s.turn, 1, 'three gems that nobody can use pay for nothing');
   assert.equal(s.swaps, SWAPS);
-  const ready = arena(['cinderpaw', 'finlet'], ['coilbit', 'nebkit'], { swaps: 1 });
-  ready.players[0].team[0].charge.F = 3;
-  const mine = act(ready, { type: 'swap', a: 0, b: 7 });
+  const ready = fill(arena(['cinderpaw', 'finlet'], ['coilbit', 'nebkit'], { swaps: 1 }), 0, 0), mine = act(ready, { type: 'swap', a: 0, b: 7 });
   assert.equal(mine.turn, 0);
   assert.equal(mine.swaps, 0);
   assert.equal(act(mine, { type: 'end' }).turn, 1);
@@ -297,16 +314,16 @@ const PROOF = {
   max: ({ e, me, me2 }) => assert.deepEqual([me2.max, me2.hp], [me.max + e.max, me.hp + e.max]),
   shield: ({ e, me, me2 }) => assert.equal(me2.shield, me.shield + e.shield),
   payback: ({ e, me, me2, hits }) => { assert.equal(me2.hp, me.hp + Math.min(e.payback, me.hurt)); assert.equal(hits[0].n, Math.min(e.payback, me.hurt)); },
-  rewind: ({ e, me, me2 }) => assert.equal(me2.hp, me.past.at(-1 - e.rewind)),
+  rewind: ({ e, me, me2 }) => assert.equal(me2.hp, me.past.at(-1 - e.rewind) ?? me.past[0]),
   clear({ e, b, a }) {
-    const [step] = steps(a, 'clear'), cells = step.groups.flatMap(([, at]) => at).sort((x, y) => x - y), n = { column: H, bottom: W, rows: 2 * W, random: e.n, area: 9, colour: [...b.board].filter((c) => c === e.gem).length }[e.clear];
+    const [step] = steps(a, 'clear'), cells = step.groups.flatMap(([, at]) => at).sort((x, y) => x - y), n = { column: H, bottom: W, rows: e.n * W, random: e.n, area: e.n ** 2, colour: [...b.board].filter((c) => c === e.gem).length }[e.clear];
     assert.equal(step.by, e.clear);
     assert.equal(cells.length, n);
     assert.equal(new Set(cells).size, n);
     if (e.clear === 'column') assert.equal(new Set(cells.map((i) => i % W)).size, 1);
     if (e.clear === 'bottom') assert.ok(cells.every((i) => i >= CELLS - W));
-    if (e.clear === 'rows') assert.deepEqual([...new Set(cells.map((i) => Math.floor(i / W)))].length, 2);
-    if (e.clear === 'area') assert.equal(new Set(cells.map((i) => i % W)).size * new Set(cells.map((i) => Math.floor(i / W))).size, 9);
+    if (e.clear === 'rows') assert.equal(new Set(cells.map((i) => Math.floor(i / W))).size, e.n);
+    if (e.clear === 'area') assert.deepEqual([new Set(cells.map((i) => i % W)).size, new Set(cells.map((i) => Math.floor(i / W))).size], [e.n, e.n]);
     if (e.clear === 'colour') assert.ok(cells.every((i) => b.board[i] === e.gem));
     for (const [gem, at] of step.groups) at.forEach((i) => assert.equal(b.board[i].toUpperCase(), gem));
   },
@@ -318,19 +335,18 @@ const PROOF = {
   freeze({ e, a }) { const [{ cells, board }] = steps(a, 'ice'); assert.equal(cells.length, e.freeze); cells.forEach((i) => assert.match(board[i], /[a-z]/)); assert.equal(board.replace(/[^a-z]/g, '').length, e.freeze); },
   shuffle({ b, a }) { const [{ board }] = steps(a, 'shuffle'); assert.equal([...board].sort().join(''), [...b.board].sort().join('')); assert.notEqual(board, b.board); },
   double: ({ me2 }) => assert.equal(me2.double, 1),
-  steal({ e, me, me2, foe, foe2 }) { const n = e.steal === 'all' ? foe.berries : Math.min(e.steal, foe.berries); assert.deepEqual([me2.berries, foe2.berries], [Math.min(BERRY_ROOM, me.berries + n), foe.berries - n]); },
+  steal({ e, me, me2, foe, foe2 }) { const n = e.steal === 'all' ? foe.berries : Math.min(e.steal, foe.berries); assert.deepEqual([me2.berries, foe2.berries], [me.berries + n, foe.berries - n]); },
   drain({ e, foe, foe2 }) { const had = sum(foe.team[0].charge) + sum(foe.team[1].charge), has = sum(foe2.team[0].charge) + sum(foe2.team[1].charge); assert.equal(has, e.drain === 'all' ? 0 : had - e.drain); },
   slow: ({ e, foe2 }) => assert.equal(foe2.slow, e.slow),
-  hold: ({ e, foe2 }) => assert.equal(foe2.held, e.hold),
+  hold: ({ e, foe2 }) => assert.equal(foe2.held, Math.min(3, e.hold)),
   swaps: ({ e, b, a, cost }) => assert.equal(a.swaps, b.swaps - cost + e.swaps + (steps(a, 'swaps').length - 1)),
   haste: ({ e, me2 }) => assert.equal(me2.haste, e.haste),
   again: ({ me2 }) => assert.equal(me2.again, 1),
   next: ({ e, me2 }) => assert.equal(me2.next, e.next),
   rage: ({ e, me2 }) => assert.equal(me2.rage, e.rage),
-  fill: ({ mon, mon2 }) => assert.deepEqual(mon2.charge, ROSTER[mon.id].room),
+  fill: ({ mon, mon2 }) => assert.deepEqual(mon2.charge, Object.fromEntries(Object.entries(ROSTER[mon.id].full).map(([g, n]) => [g, Math.max(n, mon.charge[g])]))),
   repeat({ e, a, m }) {
-    const s = clone(a), foe = s.players[1 - s.turn];
-    s.players[s.turn].team[m].charge = { ...ROSTER[s.players[s.turn].team[m].id].room };
+    const s = fill(clone(a), a.turn, m), foe = s.players[1 - s.turn];
     foe.shield = 0;
     const next = act(s, { type: 'fire', m, k: 0 });
     assert.equal(steps(next, 'hit').filter((h) => h.why === 'move').length, e.repeat);
@@ -350,8 +366,8 @@ function prove(b, a, effects, m, cost = 0) {
   const me = b.players[0], me2 = a.players[0], foe = b.players[1], foe2 = a.players[1], hits = steps(a, 'hit').filter((h) => h.seat === 1 && h.why === 'move');
   for (const e of effects) PROOF[kindOf(e)]({ e, b, a, m, me, me2, foe, foe2, mon: me.team[m], mon2: me2.team[m], hits, cost });
 }
-/** On some boards new gems happen to match and add health or swaps of their own. Those are left out here. */
-const still = (s) => !steps(s, 'heal').some((e) => e.n === 5) && !steps(s, 'hit').some((e) => e.why === 'match') && s.turn === 0;
+/** On some boards new gems happen to match and add health or damage of their own. Those are left out here. */
+const still = (s) => !s.last.steps.some((e, i, all) => e.why === 'match' || (e.t === 'heal' && all[i - 1].t === 'swaps')) && s.turn === 0;
 
 test('every effect has words, a proof in this file, and is used', () => {
   assert.deepEqual(Object.keys(PROOF).sort(), Object.keys(EFFECTS).sort());
@@ -363,7 +379,7 @@ for (const id of IDS) {
   const { moves, evolve, names } = ROSTER[id];
   test(`${names[0]}: ${moves[0].name}, ${moves[1].name} and becoming ${names[1]}`, () => {
     for (const k of [0, 1]) {
-      const { cost } = moves[k], price = cost.any ?? sum(cost);
+      const { cost } = moves[k];
       let done = 0;
       for (let i = 0; i < 40 && done < 4; i++) {
         const s = fill(ring(id, `${id} ${k} ${i}`), 0, 0), mon = s.players[0].team[0];
@@ -372,11 +388,11 @@ for (const id of IDS) {
         assert.notEqual(next, s);
         if (!still(next)) continue;
         assert.equal(next.swaps, s.swaps + steps(next, 'swaps').length, 'a move costs no swap');
-        if (!next.last.steps.some((e) => e.t === 'clear')) assert.equal(sum(next.players[0].team[0].charge), sum(mon.charge) - price);
+        if (!next.last.steps.some((e) => e.t === 'clear')) assert.equal(sum(next.players[0].team[0].charge), sum(mon.charge) - sum(cost));
         prove(s, next, moves[k].does, 0);
         // One gem short, and it cannot be used.
-        const [g] = Object.keys(mon.charge), poor = clone(s);
-        if (cost.any) { for (const c of COLOURS.slice(0, 3)) poor.players[0].team[0].charge[c] = 0; } else poor.players[0].team[0].charge[Object.keys(cost)[0] ?? g] = cost[Object.keys(cost)[0]] - 1;
+        const [[g, n]] = Object.entries(cost), poor = clone(s);
+        poor.players[0].team[0].charge[g] = n - 1;
         assert.equal(canFire(poor, 0, k), false);
         assert.equal(act(poor, { type: 'fire', m: 0, k }), poor);
         done++;
@@ -413,8 +429,8 @@ test('every card says something, with its numbers', () => {
 
 /** The hits a full text announces, one number each. */
 function announced(text) {
-  const many = text.match(/Hits (?:twice|(\d+) times) for (\d+) damage each/), first = Number(text.match(/The first hit deals (\d+) more/)?.[1] ?? 0);
-  if (many) return Array.from({ length: Number(many[1] ?? 2) }, (_, i) => Number(many[2]) + (i ? 0 : first));
+  const many = text.match(/Hits (?:twice|(\d+) times) for (\d+) damage each/);
+  if (many) return Array(Number(many[1] ?? 2)).fill(Number(many[2]));
   const one = text.match(/Deals (\d+) damage(?:[^.]*: (\d+) now)?/) ?? text.match(/Right now it heals \d+ and deals (\d+)/);
   return one ? [Number(one[2] ?? one[1])] : [];
 }
@@ -428,15 +444,16 @@ function gaps(text, before, after, m, who) {
   const hits = steps(after, 'hit').filter((h) => h.why === 'move');
   if (hits.length && String(announced(text)) !== String(hits.map((h) => h.n))) missing.push('damage');
   if (hits.length && !hits[0].block && foe.shield) need('past the shield', 'straight through a shield');
+  const ahead = (n, own) => (n > 1 ? `each of ${own} next ${n} turns` : `${own} next turn`);
   const STATUS = {
-    burning: (n) => need('burning', `on fire: ${after.players[1 - before.turn].burn} damage at the start of each of`, `next ${n} turns`),
-    slow: (n) => need('fewer swaps', `${p.Foe} `, `${n} swap less in ${p.their} next turn`),
-    haste: (n) => need('more swaps', `1 more swap in each of ${p.own} next ${n} turns`),
-    held: (n) => need('moves frozen', `For ${n} turns ${p.foes} monsters cannot use any moves`),
+    burning: (n) => need('burning', `on fire: ${after.players[1 - before.turn].burn} damage at the start of ${ahead(n, p.their)}`),
+    slow: (n) => need('fewer swaps', `${p.Foe} `, `${n > 1 ? `${n} swaps` : '1 swap'} less in ${p.their} next turn${n > 1 ? ', but at least one' : ''}.`),
+    haste: (n) => need('more swaps', `1 more swap in ${ahead(n, p.own)}`),
+    held: (n) => need('moves frozen', `For ${n > 1 ? `${n} turns` : 'a turn'} ${p.foes} monsters cannot use any moves`),
     again: () => need('another turn', 'another one'),
     double: () => need('double gems', 'every gem counts twice', 'charge', 'berries', 'this turn ends'),
-    next: (n) => need('the next attack', 'next attack', n ? String(n) : /includes/),
-    rage: (n) => need('every attack', 'From now on', `${n - was.rage} more damage`),
+    next: (n) => (n ? need('the next attack', `Every hit of ${p.your} next attack deals `, new RegExp(`(deals|already:) ${n}\\b`)) : need('the bonus used up', /includes .*for the next attack/)),
+    rage: (n) => need('every attack', `From now on every hit of ${p.your} monsters deals ${n - was.rage} more damage`),
   };
   const STEP = {
     hit: (e) => { if (e.why === 'self') need('own damage', `${p.You} ${p.take} ${e.n} damage`); },
@@ -447,7 +464,8 @@ function gaps(text, before, after, m, who) {
     drain: (e) => need('charge lost', /monsters lose .*charge|Then all of that charge is gone/, new RegExp(`all of that|\\b${sum(e.lost.map((l) => l[2]))}\\b`)),
     clear: (e) => {
       if (e.by === 'match') return need('matches that follow', /matches, they count for|as if .* had matched them/);
-      need('gems taken', /^Takes .* off the board/m, e.by === 'area' ? '3×3' : new RegExp(`\\b${sum(e.groups.map((g) => g[1].length))}\\b`));
+      const taken = sum(e.groups.map((g) => g[1].length)), side = Math.sqrt(taken);
+      need('gems taken', /^Takes .* off the board/m, e.by === 'area' ? `${side}×${side} square` : new RegExp(`\\b${taken}\\b`));
       if (e.gain.length) need('charge from the gems taken', `They charge ${p.your} monsters`);
       if (e.berries) need('berries from the gems taken', 'bring berries');
     },
@@ -455,15 +473,14 @@ function gaps(text, before, after, m, who) {
     ice: (e) => need('gems frozen', `Freezes ${e.cells.length} random gems until ${p.foes} next turn is over`, 'Nobody can swap a frozen gem'),
     shuffle: () => need('the board shuffled', 'Shuffles all gems'),
     status: (e) => STATUS[e.key](e.n),
-    swaps: (e, i) => { if (after.last.steps[i - 1]?.t !== 'clear') need('swaps', `${e.n} more swaps this turn`); },
-    fill: () => need('charge filled up', 'Fills this monster with charge'),
+    swaps: (e, i) => { if (after.last.steps[i - 1]?.t !== 'clear') need('swaps', new RegExp(`\\b${e.n} more swaps? this turn`)); },
+    fill: () => need('charge topped up', 'Tops up this monster\'s charge until it can pay for either of its moves'),
     echo: (e) => need('which move is repeated', ROSTER[e.id].moves[e.k].name),
     fire() {}, evolve() {},
   };
   after.last.steps.forEach((e, i) => { assert.ok(STEP[e.t], `the test does not know "${e.t}"`); STEP[e.t](e, i); });
   const [mon, mon2] = [was, after.players[before.turn]].map((x) => x.team[m]);
   for (const k of [0, 1]) if (JSON.stringify(effectsOf(mon, k)) !== JSON.stringify(effectsOf(mon2, k))) need('a move that has changed for good', /From now on .* hits|Every use makes it/);
-  if (mon.spent !== mon2.spent) need('no second time this turn', 'once per turn');
   return [...new Set(missing)];
 }
 const READERS = [{ seat: 0, mine: true }, { seat: 0, mine: false, name: 'Ben' }];
@@ -475,7 +492,7 @@ test('the full text names everything that happens, for every move and every evol
     for (let i = 0; i < 60 && done < 3; i++) {
       const s = ring(id, `full ${id} ${how} ${i}`), me = s.players[0], action = how === 'evolve' ? { type: 'evolve', m: 0 } : { type: 'fire', m: 0, k: how };
       if (how !== 'evolve') fill(s, 0, 0);
-      if (strong) { Object.assign(me, { next: 7, rage: 3 }); s.turns = RED_MOON; }
+      if (strong) { Object.assign(me, { next: 7, rage: 3 }); Object.assign(s.players[1], { hp: 900, max: 900 }); s.turns = RED_MOON; }
       const next = act(s, action);
       if (!still(next)) continue;
       done++;
@@ -511,15 +528,46 @@ test('while choosing the full text is there too, without numbers of a battle', (
 
 // ---------------------------------------------------------------- effects that reach into later turns
 
-test('a stronger next attack counts once, for the first hit, and lasting strength always', () => {
+test('a bonus counts for every hit: the one for the next attack once, lasting strength always', () => {
   const s = fill(fill(arena(['kilnling', 'sporling'], ['coilbit', 'nebkit']), 0, 0), 0, 1), { next: plus } = ROSTER.kilnling.moves[0].does[0], hit = ROSTER.sporling.moves[1].does[0];
   const stoked = act(s, { type: 'fire', m: 0, k: 0 });
   assert.equal(stoked.players[0].next, plus);
   const struck = act(stoked, { type: 'fire', m: 1, k: 1 });
-  assert.deepEqual(steps(struck, 'hit').map((h) => h.n), [hit.hit + plus, ...Array(hit.times - 1).fill(hit.hit)]);
+  assert.deepEqual(steps(struck, 'hit').map((h) => h.n), Array(hit.times).fill(hit.hit + plus));
   assert.equal(struck.players[0].next, 0);
-  const angry = clone(s); angry.players[0].rage = 3;
-  assert.equal(steps(act(angry, { type: 'fire', m: 1, k: 0 }), 'hit')[0].n, ROSTER.sporling.moves[0].does[0].hit + 3);
+  let angry = clone(s); angry.players[0].rage = 3;
+  for (let i = 0; i < 2; i++) {
+    angry = act({ ...angry, players: [{ ...angry.players[0], team: s.players[0].team }, angry.players[1]] }, { type: 'fire', m: 1, k: 1 });
+    assert.deepEqual(steps(angry, 'hit').map((h) => h.n), Array(hit.times).fill(hit.hit + 3));
+  }
+});
+
+test('a move that hits and gives a bonus uses up what was waiting and leaves its own', () => {
+  const [{ hit }, { next: plus }] = ROSTER.cinderpaw.moves[0].does, s = fill(arena(['cinderpaw', 'kilnling'], ['coilbit', 'nebkit'], { me: { next: 5 } }), 0, 0), [who] = READERS;
+  const after = act(s, { type: 'fire', m: 0, k: 0 });
+  assert.equal(steps(after, 'hit')[0].n, hit + 5);
+  assert.equal(after.players[0].next, plus);
+  const text = moveCard(s.players[0].team[0], 0, s, who).lines.join(' '), stoke = moveCard(s.players[0].team[1], 0, s, who).lines.join(' ');
+  assert.match(text, new RegExp(`Deals ${hit + 5} damage.* deals ${plus} more damage`));
+  assert.doesNotMatch(text, /already/, 'nothing is left of the old one');
+  assert.match(stoke, new RegExp(`already: ${ROSTER.kilnling.moves[0].does[0].next + 5}\\.`), 'without a hit both wait together');
+});
+
+test('a move takes one row or two, any of them', () => {
+  const e = ROSTER.twigator.moves[1].does.find((x) => x.clear === 'rows'), was = e.n;
+  try {
+    for (e.n of [1, 2]) {
+      const seen = new Set();
+      for (let i = 0; i < 80; i++) {
+        const [{ groups }] = steps(act(fill(arena(['twigator', 'finlet'], ['coilbit', 'nebkit'], { seed: `rows ${i}` }), 0, 0), { type: 'fire', m: 0, k: 1 }), 'clear'), cells = groups.flatMap(([, at]) => at).sort((a, b) => a - b);
+        assert.deepEqual(cells, Array.from({ length: e.n * W }, (_, j) => cells[0] + j));
+        assert.equal(cells[0] % W, 0);
+        seen.add(cells[0] / W);
+      }
+      assert.equal(seen.size, H + 1 - e.n);
+      assert.match(moveCard({ id: 'twigator' }, 1, null, { mine: true }).lines.join(' '), new RegExp(`${e.n === 1 ? 'a random row' : '2 rows'} .*: ${e.n * W} gems`));
+    }
+  } finally { e.n = was; }
 });
 
 test('burning hurts at the start of the next turns and then stops', () => {
@@ -535,18 +583,22 @@ test('burning hurts at the start of the next turns and then stops', () => {
   assert.deepEqual(lost, [...Array(turns).fill(burn), 0, 0]);
 });
 
-test('one swap fewer, two turns with one more', () => {
-  const slow = act(act(fill(arena(['inkpip', 'finlet'], ['coilbit', 'nebkit']), 0, 0), { type: 'fire', m: 0, k: 1 }), { type: 'end' });
-  assert.equal(slow.turn, 1);
-  assert.equal(slow.swaps, SWAPS - 1);
-  assert.equal(act(act(slow, { type: 'end' }), { type: 'end' }).swaps, SWAPS, 'only once');
+test('fewer swaps once, but at least one, and one more for a few turns', () => {
+  const { slow } = ROSTER.inkpip.moves[1].does[1], { haste } = ROSTER.voltray.moves[1].does[1];
+  for (const often of [1, 2, 3]) {
+    let s = fill(arena(['inkpip', 'finlet'], ['coilbit', 'nebkit']), 0, 0, 3);
+    for (let i = 0; i < often; i++) s = act(s, { type: 'fire', m: 0, k: 1 });
+    s = act(s, { type: 'end' });
+    assert.deepEqual([s.turn, s.swaps], [1, Math.max(1, SWAPS - often * slow)]);
+    assert.equal(act(act(s, { type: 'end' }), { type: 'end' }).swaps, SWAPS, 'only once');
+  }
   let fast = act(fill(arena(['voltray', 'finlet'], ['coilbit', 'nebkit']), 0, 0), { type: 'fire', m: 0, k: 1 });
   const swapsOfMine = [];
-  for (let i = 0; i < 4; i++) { fast = act(act(fast, { type: 'end' }), { type: 'end' }); swapsOfMine.push(fast.swaps); }
-  assert.deepEqual(swapsOfMine, [SWAPS + 1, SWAPS + 1, SWAPS, SWAPS]);
+  for (let i = 0; i < haste + 2; i++) { fast = act(act(fast, { type: 'end' }), { type: 'end' }); swapsOfMine.push(fast.swaps); }
+  assert.deepEqual(swapsOfMine, [...Array(haste).fill(SWAPS + 1), SWAPS, SWAPS]);
 });
 
-test('ice lasts for the enemy turn, frozen moves for two', () => {
+test('ice lasts for the enemy turn, frozen moves for as long as the card says', () => {
   const s = fill(arena(['narlet', 'finlet'], ['coilbit', 'nebkit']), 0, 0), iced = act(s, { type: 'fire', m: 0, k: 0 });
   const n = (x) => x.board.replace(/[^a-z]/g, '').length;
   assert.equal(n(iced), ROSTER.narlet.moves[0].does[1].freeze);
@@ -557,7 +609,7 @@ test('ice lasts for the enemy turn, frozen moves for two', () => {
   const e = arena(['narlet', 'finlet'], ['coilbit', 'nebkit'], { me: { berries: 4 } });
   fill(e, 1, 0);
   let held = act(e, { type: 'evolve', m: 0 });
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < Math.min(3, ROSTER.narlet.evolve.find((x) => x.hold).hold); i++) {
     held = act(held, { type: 'end' });
     assert.equal(held.turn, 1);
     assert.equal(canFire(held, 0, 0), false, `turn ${i + 1}`);
@@ -582,12 +634,14 @@ test('ice melts before it leaves nothing to match', () => {
   assert.ok(thawed > 10 && thawed < 190, `${thawed} of 200`);
 });
 
-test('another turn after this one, and no more than that', () => {
-  const s = fill(arena(['tockling', 'finlet'], ['coilbit', 'nebkit']), 0, 0);
-  const again = act(act(s, { type: 'fire', m: 0, k: 1 }), { type: 'end' });
-  assert.equal(again.turn, 0);
-  assert.equal(again.swaps, SWAPS);
-  assert.equal(act(again, { type: 'end' }).turn, 1);
+test('another turn after this one for every time it is paid, and no more than that', () => {
+  let s = fill(arena(['tockling', 'finlet'], ['coilbit', 'nebkit']), 0, 0, 3);
+  for (const paid of [1, 2, 3]) {
+    s = act(s, { type: 'fire', m: 0, k: 1 });
+    let left = act(s, { type: 'end' }), turns = 0;
+    for (; left.turn === 0; turns++) { assert.equal(left.swaps, SWAPS); left = act(left, { type: 'end' }); }
+    assert.equal(turns, paid);
+  }
 });
 
 test('turning back works on the damage of the last turn only', () => {
@@ -604,10 +658,20 @@ test('turning back works on the damage of the last turn only', () => {
   assert.equal(canFire(later, 0, 0), false);
 });
 
-test('a move that grows with use, and one that repeats whatever came last', () => {
+test('what has been paid back is gone: a second time there is only what is left', () => {
+  const { payback } = ROSTER.tockling.moves[0].does[0];
+  let s = fill(arena(['tockling', 'finlet'], ['cinderpaw', 'nebkit'], { me: { hp: 50, hurt: payback + 6 } }), 0, 0, 2);
+  const dealt = [];
+  while (canFire(s, 0, 0)) { s = act(s, { type: 'fire', m: 0, k: 0 }); dealt.push(steps(s, 'hit')[0].n); }
+  assert.deepEqual(dealt, [payback, 6]);
+  assert.equal(s.players[0].hp, 50 + payback + 6);
+  assert.ok(s.players[0].team[0].charge.C >= ROSTER.tockling.moves[0].cost.C, 'and not for want of charge');
+});
+
+test('a move that grows with use, and one that repeats the last attack', () => {
   let s = arena(['beatkin', 'finlet'], ['cinderpaw', 'nebkit']);
   const { hit, grow } = ROSTER.beatkin.moves[0].does[0], dealt = [];
-  for (let i = 0; i < 3; i++) { s = clone(s); s.players[0].team[0].charge.E = 3; s = act(s, { type: 'fire', m: 0, k: 0 }); dealt.push(steps(s, 'hit')[0].n); }
+  for (let i = 0; i < 3; i++) { s = act(fill(clone(s), 0, 0), { type: 'fire', m: 0, k: 0 }); dealt.push(steps(s, 'hit')[0].n); }
   assert.deepEqual(dealt, [hit, hit + grow, hit + 2 * grow]);
   s = fill(clone(s), 0, 0);
   const echo = act(s, { type: 'fire', m: 0, k: 1 });
@@ -617,43 +681,57 @@ test('a move that grows with use, and one that repeats whatever came last', () =
   assert.equal(canFire(nothing, 0, 1), false, 'there is nothing to repeat yet');
 });
 
-test('a move that can bring back its own price works once per turn', () => {
-  const full = (s) => fill(fill(clone(s), 0, 0), 0, 1), [who] = READERS, about = (x, m, k) => moveCard(x.players[0].team[m], k, x, who).lines.at(-1);
-  assert.deepEqual(IDS.flatMap((id) => ROSTER[id].moves.filter((x) => x.once).map((x) => x.name)), ['Encore', 'Gulp']);
-  const s = full(arena(['voidling', 'beatkin'], ['coilbit', 'nebkit'], { me: { again: 1 } }));
-  assert.equal(about(s, 0, 0), 'It works once per turn.');
-  const eaten = full(act(s, { type: 'fire', m: 0, k: 0 }));
-  assert.equal(canFire(eaten, 0, 0), false);
-  assert.equal(act(eaten, { type: 'fire', m: 0, k: 0 }), eaten);
-  assert.match(about(eaten, 0, 0), /has been used in this one/);
-  assert.ok(canFire(eaten, 0, 1) && canFire(eaten, 1, 0), 'every other move does not care');
-  const echoed = full(act(eaten, { type: 'fire', m: 1, k: 1 }));
-  assert.deepEqual(steps(echoed, 'echo').map((e) => e.id), ['voidling'], 'Encore can gulp, too');
-  assert.deepEqual([canFire(echoed, 0, 0), canFire(echoed, 1, 1), canFire(echoed, 1, 0)], [false, false, true], 'but only once');
-  const next = act(echoed, { type: 'end' });
-  assert.ok(next.turn === 0 && canFire(next, 0, 0) && canFire(next, 1, 1), 'another turn brings them back');
-  assert.deepEqual(act(echoed, { type: 'end' }).players[0].team.map((m) => m.spent), [0, 0]);
+test('Gulp and Encore work as often as they are paid, one after the other in one turn', () => {
+  let s = fill(fill(arena(['voidling', 'beatkin'], ['coilbit', 'nebkit']), 0, 0), 0, 1, 4);
+  const side = ROSTER.voidling.moves[0].does[0].n, times = (m, k, n) => Array.from({ length: n }, () => [m, k]);
+  assert.equal(canFire(s, 1, 1), false, 'no attack yet that Encore could repeat');
+  for (const [m, k] of [...times(0, 0, 2), ...times(1, 0, 1), ...times(1, 1, 2), ...times(0, 0, 1), ...times(1, 1, 1)]) {
+    const before = clone(s), mon = before.players[0].team[m], { cost } = ROSTER[mon.id].moves[k];
+    for (const [g, n] of Object.entries(cost)) mon.charge[g] = Math.max(mon.charge[g], n);
+    s = act(before, { type: 'fire', m, k });
+    assert.notEqual(s, before);
+    assert.equal(s.turn, 0);
+    assert.deepEqual(steps(s, 'echo').map((e) => [e.id, e.k]), m && k ? [['beatkin', 0]] : [], 'Gulp hurts nobody, so it is not what Encore repeats');
+    assert.deepEqual(steps(s, 'clear').filter((e) => e.by === 'area').map((e) => sum(e.groups.map((x) => x[1].length))), m ? [] : [side ** 2]);
+    for (const [g, n] of Object.entries(s.players[0].team[m].charge)) {
+      const came = steps(s, 'clear').flatMap((e) => e.gain).reduce((all, [of, c, k2]) => all + (of === m && c === g ? k2 : 0), 0);
+      assert.equal(n, mon.charge[g] - (cost[g] ?? 0) + came);
+    }
+  }
 });
 
-test('no turn goes on for ever, not even with the two that feed each other', () => {
-  const rng = createRng('long turns');
-  let most = 0;
-  for (let g = 0; g < 160; g++) {
-    let s = setup({ seed: `long turn ${g}`, options: {}, startingSeat: 1 }), fires = 0;
-    if (g % 2) { // Encore repeats what brings the most gems
-      const partner = g % 4 === 1 ? 'voidling' : 'twigator', [a, b] = rng.shuffle(IDS.filter((id) => id !== partner && id !== 'beatkin')).slice(0, 2);
-      s = { ...s, offer: [a, partner, 'beatkin', b] };
-      for (const id of s.offer) s = reduce(s, { type: 'pick', id }, { seat: s.turn, now: 0 });
-    }
-    const style = Object.fromEntries(IDS.map((id) => [id, rng.pick(['quick', 'big'])]));
+test('Encore repeats attacks only: what does no damage could go on for ever', () => {
+  for (const id of IDS.filter((x) => x !== 'beatkin')) for (const k of [0, 1]) {
+    const s = fill(fill(arena([id, 'beatkin'], other(id, 2)), 0, 0), 0, 1), attack = ROSTER[id].moves[k].does.some((e) => e.hit);
+    const next = act(s, { type: 'fire', m: 0, k });
+    assert.deepEqual(next.lastMove && [next.lastMove.id, next.lastMove.k], attack ? [id, k] : null, ROSTER[id].moves[k].name);
+    if (!isOver(next)) assert.equal(canFire(next, 1, 1), attack);
+  }
+});
+
+/** Bots that never save anything: whatever is ready goes off at once. `rank` says what goes first. */
+const HASTY = { any: () => 0, feeding: ({ does: [e] }) => (e.clear || e.again ? 0 : e.echo ? 1 : 2) };
+test('no turn goes on for ever, and nobody keeps the turn for ever, whoever plays with whom', () => {
+  const rng = createRng('long turns'), goes = [];
+  for (const [focus, health] of [['voidling', 'normal'], ['beatkin', 'long'], ['tockling', 'normal']]) for (const mate of IDS.filter((id) => id !== focus)) for (const rank of Object.values(HASTY)) {
+    const [a, b] = rng.shuffle(IDS.filter((id) => id !== focus && id !== mate));
+    let s = { ...setup({ seed: `long turn ${focus} ${mate}`, options: { health }, startingSeat: 1 }), offer: [a, focus, mate, b] }, moves = 0, turns = 1;
+    for (const id of s.offer) s = reduce(s, { type: 'pick', id }, { seat: s.turn, now: 0 });
     while (!isOver(s)) {
-      const action = decide(s, (id) => style[id], () => rng.next()), next = reduce(s, action, { seat: s.turn, now: 0 });
-      fires = next.turns === s.turns ? fires + (action.type === 'fire') : 0;
-      most = Math.max(most, fires);
+      const mine = s.players[s.turn].team, ready = [0, 1].flatMap((m) => [0, 1].filter((k) => canFire(s, m, k)).map((k) => ({ type: 'fire', m, k, first: rank(ROSTER[mine[m].id].moves[k]) + rng.next() / 2 })));
+      const action = ready.sort((x, y) => x.first - y.first)[0] ?? decide(s, () => 'quick', () => rng.next()), next = reduce(s, action, { seat: s.turn, now: 0 });
+      assert.notEqual(next, s);
+      if (action.type === 'fire') moves++;
+      if (next.turn !== s.turn || isOver(next)) { goes.push([moves, turns, `${focus} and ${mate}`]); moves = 0; turns = 1; } else if (next.turns !== s.turns) turns++; // another turn right after this one is still the same go
+      assert.ok(moves < 400 && turns < 60, `${focus} and ${mate} do not come to an end`);
       s = next;
     }
   }
-  assert.ok(most >= 3 && most <= 10, `${most} moves in one turn`);
+  for (const [what, i, rare] of [['moves', 0, 40], ['turns in a row', 1, 6]]) {
+    goes.sort((x, y) => y[i] - x[i]);
+    const n = goes[Math.floor(goes.length / 100)][i];
+    assert.ok(goes[0][i] > 1 && n <= rare, `one go in a hundred has ${n} ${what} or more, the longest ${goes.slice(0, 3).map((g) => `${g[i]} (${g[2]})`).join(', ')}`);
+  }
 });
 
 test('double counts every gem of this turn twice', () => {
@@ -669,7 +747,10 @@ test('an evolved monster eats four berries for charge', () => {
   const next = act(s, { type: 'evolve', m: 0 });
   assert.equal(sum(next.players[0].team[0].charge), MEAL);
   assert.deepEqual([next.players[0].berries, next.swaps], [1, SWAPS - 1]);
-  assert.equal(canGrow(fill(clone(s), 0, 0), 0), null, 'not when it is full');
+  const { full } = ROSTER.snipkin, stuffed = fill(clone(s), 0, 0, 7);
+  stuffed.players[0].team[0].charge.L -= 3;
+  assert.equal(canGrow(stuffed, 0), 'eat', 'also with a big pile');
+  assert.deepEqual(act(stuffed, { type: 'evolve', m: 0 }).players[0].team[0].charge, { W: 7 * full.W + 1, L: 7 * full.L }, 'what is missing most comes first');
   assert.equal(canGrow({ ...clone(s), swaps: 0 }, 1), null, 'it takes a swap');
   assert.equal(canGrow(arena(['snipkin', 'finlet'], ['coilbit', 'nebkit'], { me: { berries: 3 } }), 0), null);
 });
@@ -736,6 +817,40 @@ test('a hostile state becomes harmless, a real one stays as it is', () => {
   assert.deepEqual(log[1], { n: 0, seat: 0, gems: {}, acts: [] });
 });
 
+/** A state with these numbers everywhere a player has one. */
+function swollen(n) {
+  const s = clone(arena(['voidling', 'beatkin'], ['inkpip', 'tockling'], { seed: 'swollen' }));
+  for (const p of s.players) {
+    for (const key of ['shield', 'berries', 'next', 'rage', 'burning', 'burn', 'slow', 'haste', 'again', 'hurt']) p[key] = n;
+    for (const mon of p.team) { mon.used = n; mon.evolved = true; for (const g of Object.keys(mon.charge)) mon.charge[g] = n; }
+  }
+  return Object.assign(s, { swaps: n, lastMove: { id: 'voidling', k: 1, evolved: true, used: n } });
+}
+test('absurd numbers from the other page crash nothing, and nothing waits for them', () => {
+  const actions = [{ type: 'swap', a: 0, b: 7 }, { type: 'evolve', m: 0 }, { type: 'evolve', m: 1 }, { type: 'end' }, ...[0, 1].flatMap((m) => [0, 1].map((k) => ({ type: 'fire', m, k })))];
+  for (const n of [1e4, 2 ** 31, Number.MAX_SAFE_INTEGER, 1e308, Infinity, -7, 0.5, null, '7', [], {}]) for (const action of actions) {
+    let s = swollen(n);
+    for (let i = 0; i < 3; i++) s = reduce(s, action, { seat: s.turn, now: 0 });
+    const v = vetted(JSON.parse(JSON.stringify(s)));
+    for (const p of v.players) {
+      for (const key of Object.keys(p)) if (typeof p[key] === 'number') assert.ok(Number.isInteger(p[key]) && p[key] >= 0 && p[key] <= 999, `${key} ${p[key]}`);
+      for (const mon of p.team) for (const x of Object.values(mon.charge)) assert.ok(Number.isInteger(x) && x >= 0 && x <= 999);
+    }
+    assert.ok(Number.isInteger(v.swaps) && v.swaps >= 0 && v.swaps <= 999);
+  }
+});
+
+test('a pile as big as nobody ever had stays as it is', () => {
+  const s = swollen(300);
+  for (const p of s.players) Object.assign(p, { shield: 50, burning: 9, burn: 5, haste: 6, rage: 3, slow: 12, again: 20 });
+  s.swaps = 140;
+  s.log.at(-1).acts = Array.from({ length: 160 }, () => ({ kind: 'fire', id: 'voidling', k: 0 }));
+  for (const action of [{ type: 'end' }, { type: 'swap', a: 0, b: 7 }, { type: 'fire', m: 0, k: 0 }]) {
+    const next = reduce(s, action, { seat: 0, now: 0 }), clean = vetted(next);
+    assert.deepEqual([clean.players, clean.swaps, clean.log], [next.players, next.swaps, next.log]);
+  }
+});
+
 // ---------------------------------------------------------------- whole matches
 
 const COMPARED = ['phase', 'turn', 'first', 'offer', 'board', 'swaps', 'turns', 'winner', 'log', 'last'];
@@ -767,8 +882,8 @@ test('two thousand random matches all end, and both sides always agree', () => {
         for (const k of COMPARED) assert.deepEqual(clean[k], k === 'last' ? { id: null, ...next.last } : next[k], k);
         assert.deepEqual(clean.players, next.players.map((p) => ({ ...p })));
         for (const p of next.players) {
-          assert.ok(p.hp >= 0 && p.hp <= p.max && p.shield >= 0 && p.berries >= 0 && p.berries <= BERRY_ROOM);
-          for (const m of p.team) for (const [c, n] of Object.entries(m.charge)) assert.ok(n >= 0 && n <= ROSTER[m.id].room[c]);
+          assert.ok(p.hp >= 0 && p.hp <= p.max && p.shield >= 0 && Number.isInteger(p.berries) && p.berries >= 0);
+          for (const m of p.team) { assert.deepEqual(Object.keys(m.charge), ROSTER[m.id].gems); assert.ok(Object.values(m.charge).every((n) => Number.isInteger(n) && n >= 0)); }
         }
         if (next.phase === 'battle') {
           assert.match(next.board, /^[FWLECB*fwlecb]{42}$/);
@@ -794,9 +909,10 @@ test('the history has every turn: gems, moves, damage, healing, evolutions', () 
   assert.equal(s.log.at(-1).gems.F >= 3, true);
   s = clone(s); fill(s, 0, 0); fill(s, 0, 1); s.swaps = 3;
   s = act(s, { type: 'fire', m: 0, k: 0 });
-  assert.deepEqual(s.log.at(-1).acts, [{ kind: 'fire', id: 'cinderpaw', k: 0, dmg: ROSTER.cinderpaw.moves[0].does[0].hit }]);
+  const [{ hit: maul }, { next: plus }] = ROSTER.cinderpaw.moves[0].does;
+  assert.deepEqual(s.log.at(-1).acts, [{ kind: 'fire', id: 'cinderpaw', k: 0, dmg: maul, signs: [['next', plus]] }]);
   s = act(s, { type: 'evolve', m: 0 });
-  assert.deepEqual(s.log.at(-1).acts[1], { kind: 'evolve', id: 'cinderpaw', heal: 30 });
+  assert.deepEqual(s.log.at(-1).acts[1], { kind: 'evolve', id: 'cinderpaw', heal: ROSTER.cinderpaw.evolve[0].max });
   const before = JSON.stringify(s.log);
   let t = clone(s); fill(t, 0, 0);
   t = act(t, { type: 'fire', m: 0, k: 0 });
@@ -804,7 +920,7 @@ test('the history has every turn: gems, moves, damage, healing, evolutions', () 
   assert.equal(JSON.stringify(s.log), before, 'an older state keeps its own history');
   const [hit, burn] = ROSTER.embercrow.moves[1].does;
   t = act(act(t, { type: 'fire', m: 1, k: 1 }), { type: 'end' });
-  assert.deepEqual(t.log.at(-2).acts[3], { kind: 'fire', id: 'embercrow', k: 1, dmg: hit.hit, signs: [['burning', burn.turns]] });
+  assert.deepEqual(t.log.at(-2).acts[3], { kind: 'fire', id: 'embercrow', k: 1, dmg: hit.hit + plus, signs: [['burning', burn.turns]] });
   assert.deepEqual(t.log.at(-1), { n: 2, seat: 1, gems: {}, acts: [], burn: burn.burn });
 });
 
@@ -829,17 +945,30 @@ test('the history adds up: over whole matches it holds all gems and all damage, 
   }
 });
 
+test('a heap of any size is tidy: broad below, never higher than it may be, and no two gems in one place', () => {
+  assert.deepEqual(heap(0, 5), { at: [], width: 0 });
+  for (const rows of [3, 5]) for (let n = 1, was = 0; n <= 60; n++) {
+    const { at, width } = heap(n, rows), levels = [...new Set(at.map(([, y]) => y))], inRow = levels.map((y) => at.filter((p) => p[1] === y).length);
+    assert.equal(at.length, n);
+    assert.equal(new Set(at.map(String)).size, n);
+    assert.ok(at.every(([x, y]) => x > -1e-9 && x + 1 < width + 1e-9 && y >= 0));
+    assert.ok(levels.length <= rows && inRow.every((k, i) => !i || k < inRow[i - 1]), `${n} gems: ${inRow}`);
+    assert.ok(width >= was, 'one more never makes it narrower');
+    was = width;
+  }
+});
+
 test('a card always shows the damage that counts right now', () => {
   assert.equal(wordsFor([{ hit: 8 }], { extra: 7 }), '15 damage');
   assert.equal(wordsFor([{ hit: 8 }], { extra: 7, twice: true }), '30 damage');
-  assert.equal(wordsFor([{ hit: 6, times: 5 }], { extra: 3, twice: true }), '5 hits of 12, the first +6');
-  assert.equal(wordsFor([{ hit: 8 }, { hit: 8 }], { extra: 7 }), '15 damage, 8 damage', 'the bonus counts once');
+  assert.equal(wordsFor([{ hit: 6, times: 5 }], { extra: 3, twice: true }), '5 hits of 18');
   for (const turns of [5, RED_MOON]) for (const id of IDS) for (const k of [0, 1]) {
     const first = ROSTER[id].moves[k].does[0];
     if (!first.hit || first.plus || first.feast) continue;
     const s = fill(arena([id, other(id)[0]], IDS.filter((x) => x !== id).slice(2, 4), { turns, me: { next: 7, rage: 3 }, foe: { hp: 900, max: 900 } }), 0, 0);
-    const words = wordsFor(effectsOf(s.players[0].team[0], k), { extra: 10, twice: turns >= RED_MOON }), [n, more = 0] = first.times ? words.match(/hits of (\d+), the first \+(\d+)/).slice(1).map(Number) : [Number.parseInt(words, 10)];
-    assert.equal(steps(act(s, { type: 'fire', m: 0, k }), 'hit')[0].n, n + more, `${id}: ${words}`);
+    const words = wordsFor(effectsOf(s.players[0].team[0], k), { extra: 10, twice: turns >= RED_MOON }), n = Number(first.times ? words.match(/hits of (\d+)/)[1] : Number.parseInt(words, 10));
+    const hits = steps(act(s, { type: 'fire', m: 0, k }), 'hit').filter((h) => h.why === 'move').map((h) => h.n);
+    assert.deepEqual(hits, Array(first.times ?? 1).fill(n), `${id}: ${words}`);
   }
 });
 

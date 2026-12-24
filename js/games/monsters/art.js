@@ -3,15 +3,15 @@
 import { isMonster, ROSTER } from './roster.js';
 
 export const INK = '#1b1636';
-/** Light, main and dark tone of each gem; `glow` for effects. */
+/** Light, main and dark tone of each gem; `glow` for effects, `text` where white could not be read on it. */
 export const TONES = {
   F: { light: '#ffb454', main: '#ff5b3d', dark: '#b8263f', glow: '#ff8a4c' },
   W: { light: '#9fe0ff', main: '#3f9dff', dark: '#2453c9', glow: '#6cc0ff' },
   L: { light: '#b7f28a', main: '#4fc562', dark: '#1d7f58', glow: '#7dea7c' },
-  E: { light: '#fff3a8', main: '#ffd23f', dark: '#d8801f', glow: '#ffe873' },
+  E: { light: '#fff3a8', main: '#ffd23f', dark: '#d8801f', glow: '#ffe873', text: INK },
   C: { light: '#dcb8ff', main: '#a06bff', dark: '#5b34c4', glow: '#c39bff' },
   B: { light: '#ffc0dc', main: '#ff6fa8', dark: '#b82f78', glow: '#ff9cc6' },
-  '*': { light: '#ffffff', main: '#e6f3ff', dark: '#8c9be0', glow: '#ffffff' },
+  '*': { light: '#ffffff', main: '#e6f3ff', dark: '#8c9be0', glow: '#ffffff', text: INK },
 };
 
 // ---------------------------------------------------------------- gems, one unmistakable outline each (viewBox 0 0 48 48)

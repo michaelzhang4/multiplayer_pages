@@ -4,10 +4,10 @@ import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
 
 // Decibels in the loudest tenth of a second. Music and videos sit around -16.
-const BIG = new Set(['burstRed', 'burstYellow', 'burstGreen', 'burstBlue', 'boom', 'win', 'lose', 'cheer', 'evolve', 'bloom', 'thump', 'touchdown', 'sting', 'bass']);
-const SMALL = new Set(['burstWhite', 'swap', 'coin', 'jelly', 'ping', 'steps', 'morse', 'toggle', 'clink']);
-const QUIET = new Set(['click', 'flag', 'unflag', 'pop', 'card', 'error']); // heard all the time, everywhere
-const target = (name) => (BIG.has(name) ? -19 : QUIET.has(name) ? -28 : SMALL.has(name) || /^gem\d/.test(name) ? -25 : -22);
+const BIG = new Set(['burstRed', 'burstYellow', 'burstGreen', 'burstBlue', 'boom', 'win', 'lose', 'cheer', 'evolve', 'bloom', 'thump', 'touchdown', 'sting', 'bass', 'ping', 'ding1', 'ding2', 'ding3', 'ding4', 'ding5']);
+const SMALL = new Set(['burstWhite', 'error', 'swap', 'coin', 'jelly', 'passer', 'morse', 'toggle', 'clink']);
+const QUIET = new Set(['click', 'flag', 'unflag', 'pop', 'card']); // heard all the time, everywhere
+const target = (name) => (BIG.has(name) ? -19 : QUIET.has(name) ? -30 : SMALL.has(name) || /^gem\d/.test(name) ? -25 : -22);
 const SLACK = 4, PEAK = -.4;
 
 const server = await startServer(0), base = `http://localhost:${server.address().port}/`;
@@ -17,7 +17,7 @@ const measure = () => page.evaluate(async () => {
   const Real = OfflineAudioContext, rate = 48000, db = (v, k) => k * Math.log10(v || 1e-12);
   Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { hasBeenActive: true } });
   let made = null;
-  window.AudioContext = class { constructor() { made = new Real(1, rate * 2.8, rate); Object.defineProperty(made, 'state', { get: () => 'running' }); return made; } };
+  window.AudioContext = class { constructor() { made = new Real(1, rate * 3.8, rate); Object.defineProperty(made, 'state', { get: () => 'running' }); return made; } };
   const read = (d) => {
     let peak = 0, best = 0, sum = 0;
     for (let i = 0; i < d.length; i++) { peak = Math.max(peak, Math.abs(d[i])); sum += d[i] ** 2; if (i >= rate / 10) sum -= d[i - rate / 10] ** 2; best = Math.max(best, sum / (rate / 10)); }
@@ -26,8 +26,13 @@ const measure = () => page.evaluate(async () => {
   await (await import(new URL('js/core/clips.js', location.href).href)).ready;
   const file = (q) => new URL(`js/core/sound.js${q}`, location.href).href, { names } = (await import(file(''))).sound;
   const jobs = names.flatMap((name) => [0, 1, 2].map((i) => ({ name, i }))); // three times each, because every play differs a little
-  const copies = await Promise.all(jobs.map(({ name, i }) => import(file(`?${name}${i}`))));
-  jobs.forEach((job, k) => { made = null; copies[k].sound.play(job.name); job.ctx = made; });
+  for (const job of jobs) { // the press that wakes the audio, and the effect one second later: only then the limiter has settled
+    const { sound } = await import(file(`?${job.name}${job.i}`));
+    made = null;
+    window.dispatchEvent(new Event('pointerdown'));
+    job.ctx = made;
+    made?.suspend(1).then(() => { sound.play(job.name); job.ctx?.resume(); });
+  }
   const hear = async (job) => {
     if (!job.ctx) return;
     const full = await job.ctx.startRendering(), hp = new Real(1, full.length, rate), src = hp.createBufferSource(), cut = [hp.createBiquadFilter(), hp.createBiquadFilter()];

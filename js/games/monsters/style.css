@@ -126,38 +126,41 @@
 
 /* ---------------------------------------------------------------- battle, narrow */
 .g-monsters .mm-battle {
-  --pad: 8px; --crown: 30px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 322px - var(--crown)) / 6); --hp-h: 22px; --move: 48px; --mark: 12px;
-  position: absolute; inset: 0; padding: 4px var(--pad) 6px; display: grid; gap: 4px 8px; align-items: center;
-  grid-template: 'hudT hudT hudT hudT' auto 'theirs theirs theirs theirs' minmax(0, 1fr) 'table table table table' auto 'pips hist news end' auto 'hudM hudM hudM hudM' auto 'mine mine mine mine' minmax(0, 2.6fr) / auto auto minmax(0, 1fr) auto;
+  --pad: 8px; --gap: 4px; --crown: 30px; --coin: 27px; --gem: 15px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 322px - var(--crown)) / 6); --hp-h: 22px; --move: 48px; --mark: 12px;
+  position: absolute; inset: 0; padding: 4px var(--pad) 6px; display: grid; gap: var(--gap) 8px; align-items: center;
+  grid-template: 'hudT hudT hudT' auto 'theirs theirs theirs' minmax(0, 1fr) 'crown crown crown' auto 'board board board' auto 'left tray end' auto 'hudM hudM hudM' auto 'mine mine mine' minmax(0, 2.6fr) / minmax(0, 1fr) auto minmax(0, 1fr);
 }
 .g-monsters .mm-hud.is-mine { grid-area: hudM; } .g-monsters .mm-hud.is-theirs { grid-area: hudT; }
 .g-monsters .mm-side.is-mine { grid-area: mine; } .g-monsters .mm-side.is-theirs { grid-area: theirs; }
-.g-monsters .mm-table { grid-area: table; } .g-monsters .mm-swaps { grid-area: pips; } .g-monsters .mm-end { grid-area: end; } .g-monsters .mm-past-button { grid-area: hist; }
-.g-monsters .mm-bar { display: contents; }
+.g-monsters .mm-table, .g-monsters .mm-bar { display: contents; }
+.g-monsters .mm-bar__left { grid-area: left; display: flex; align-items: center; gap: 7px; min-width: 0; } .g-monsters .mm-end { grid-area: end; justify-self: end; }
 
-.g-monsters .mm-hud { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.g-monsters .mm-hud { position: relative; z-index: 3; display: flex; align-items: center; gap: 7px; min-width: 0; } /* in front of whatever a monster stretches up there */
 .g-monsters .mm-hud__line { display: contents; }
-.g-monsters .mm-hud__name { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 13px/1.2 var(--font-body); color: color-mix(in srgb, var(--side) 60%, white); }
-.g-monsters .mm-hp { position: relative; flex: 1; min-width: 90px; height: var(--hp-h); border: 3px solid var(--ink); border-radius: 99px; background: #3a2350; overflow: hidden; box-shadow: 0 0 0 2px var(--side); }
+.g-monsters .mm-hud__name { flex: 0 1 auto; min-width: 2.6em; max-width: 26%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 13px/1.2 var(--font-body); color: color-mix(in srgb, var(--side) 60%, white); }
+.g-monsters .mm-hud .mm-stock { order: 2; flex: none; align-self: flex-end; --gem: 13px; --most: 58px; }
+/* The health bar: the numbers on its cap, then the health, and right behind it the shield, in silver. */
+.g-monsters .mm-hp { order: 1; flex: 1 1 130px; min-width: 96px; container: health / inline-size; display: flex; height: var(--hp-h); border: 3px solid var(--ink); border-radius: 99px; background: var(--ink); overflow: hidden; box-shadow: 0 0 0 2px var(--side); }
+.g-monsters .is-theirs .mm-hp { flex-direction: row-reverse; }
+.g-monsters .mm-hp__text { flex: none; display: flex; align-items: center; gap: 3px; padding: 0 7px 0 6px; font: 800 14px/1 var(--font-display); }
+.g-monsters .mm-hp__text i { width: .95em; height: .95em; color: #ff8d9e; }
+.g-monsters .mm-hp__max { font-size: .74em; opacity: .8; } @container health (max-width: 170px) { .g-monsters .mm-hp__max { display: none; } }
+.g-monsters .mm-hp__track { position: relative; flex: 1; min-width: 0; overflow: hidden; border-radius: 99px; background: #3a2350; }
 .g-monsters .mm-hp__fill, .g-monsters .mm-hp__trail { position: absolute; inset: 0; transform: scaleX(var(--hp, 1)); transform-origin: 0 50%; }
 .g-monsters .mm-hp__fill { background: linear-gradient(#b8f79a, #5fd873 45%, #2fae62); transition: transform .22s ease-out; }
-.g-monsters .mm-hp__trail { background: #fff1b8; transition: transform .7s .35s ease-in; }
+.g-monsters .mm-hp__trail { transform: scaleX(calc(var(--hp, 1) + var(--shield, 0))); background: #fff1b8; transition: transform .7s .35s ease-in; }
 .g-monsters .is-low .mm-hp__fill { background: linear-gradient(#ffb09a, #ff5b4a 45%, #c42c4c); }
 .g-monsters .is-theirs .mm-hp__fill, .g-monsters .is-theirs .mm-hp__trail { transform-origin: 100% 50%; }
-.g-monsters .mm-hp__text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px; font: 800 14px/1 var(--font-display); text-shadow: 0 0 3px var(--ink), 0 1.5px 0 var(--ink), 1.5px 0 0 var(--ink), -1.5px 0 0 var(--ink), 0 -1.5px 0 var(--ink); }
-.g-monsters .mm-hp__text i { width: 13px; height: 13px; color: #ff8d9e; filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink)); }
-.g-monsters .mm-hp__max { font-size: .72em; opacity: .85; }
-.g-monsters .mm-shield { position: relative; flex: none; width: 27px; height: 29px; margin: -4px 0; color: #69aef8; filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 1px 0 var(--ink)); }
-.g-monsters .mm-shield b { position: absolute; inset: 0 0 2px; display: grid; place-items: center; color: #fff; font: 800 12px/1 var(--font-display); text-shadow: 0 1px 2px #123; }
+/* a shield of 2 is plain to see, too: then it covers the end of the health */
+.g-monsters .mm-hp__shield { --long: max(1.75em, 100% * var(--shield, 0)); --from: min(100% * var(--hp, 1), 100% - var(--long)); position: absolute; top: 0; bottom: 0; left: var(--from); width: var(--long); display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px #fff, 0 0 0 2px var(--ink); border-radius: 4px 99px 99px 4px; background: linear-gradient(#fff, #e4eaf6 34%, #a3aecb 64%, #d5ddef); color: #1d1a38; font: 800 13px/1 var(--font-display); transition: left .22s ease-out, right .22s ease-out, width .22s ease-out; }
+.g-monsters .is-theirs .mm-hp__shield { left: auto; right: var(--from); border-radius: 99px 4px 4px 99px; }
+.g-monsters .mm-hp__shield.is-none { --long: 0px; opacity: 0; transition: left .22s ease-out, right .22s ease-out, width .22s ease-out, opacity 0s .22s; }
 .g-monsters .mm-signs { display: flex; gap: 3px; flex: none; }
 .g-monsters .mm-chip { display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 6px 0 4px; border-radius: 99px; background: var(--ink); box-shadow: inset 0 0 0 1.5px currentColor; color: #ffd98a; font: 700 11.5px/1 var(--font-body); white-space: nowrap; }
 .g-monsters .mm-chip > i { width: 13px; height: 13px; } .g-monsters .mm-chip:has(> i:only-child) { padding-right: 4px; }
 .g-monsters .mm-chip.is-burning { color: #ff8d6b; } .g-monsters .mm-chip.is-held, .g-monsters .mm-chip.is-slow { color: #a9e4ff; } .g-monsters .mm-chip.is-again, .g-monsters .mm-chip.is-haste, .g-monsters .mm-chip.is-double { color: #b8f29a; }
 /* one dot for every turn it has left */
 .g-monsters .mm-dots { display: inline-flex; gap: 2.5px; margin-left: 1px; } .g-monsters .mm-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-/* these show where they act: on the moves and beside the swaps */
-.g-monsters .mm-hud .mm-chip.is-held, .g-monsters .mm-hud .mm-chip.is-double { display: none; }
-.g-monsters .mm-swaps { display: inline-flex; align-items: center; gap: 6px; }
 .g-monsters .mm-move__words { text-wrap: balance; } .g-monsters .mm-row > span:last-child { text-wrap: pretty; } /* no word on a line of its own */
 .g-monsters .mm-move__words.is-boosted { color: var(--accent); font-weight: 700; }
 
@@ -167,8 +170,16 @@
 .g-monsters .mm-stand { position: relative; display: block; height: 100%; aspect-ratio: 1; }
 .g-monsters .mm-rock { position: absolute; left: 0; bottom: -4%; height: 26%; aspect-ratio: 3; max-width: none; }
 .g-monsters .mm-mon__name { position: absolute; font: 700 12.5px/1.15 var(--font-display); white-space: nowrap; text-shadow: 0 1px 3px var(--ink), 0 0 2px var(--ink); }
+/* The stock of a monster lies at its feet, one heap for each colour: two of them on either side of it, a single one at its back, so that its face stays free. All sizes are in gems. */
+.g-monsters .mm-mon .mm-stock { position: absolute; z-index: 3; container-type: inline-size; pointer-events: none; }
+.g-monsters .mm-stock__row { display: flex; align-items: flex-end; justify-content: space-between; font-size: min(var(--gem), var(--most, 100cqw) / var(--units, 1)); }
+.g-monsters .is-theirs .mm-mon .mm-pile:only-child { margin-left: auto; }
+.g-monsters .mm-pile { position: relative; flex: none; width: calc(var(--wide, 0) * 1em); height: 1em; }
+.g-monsters .mm-pile > i { position: absolute; left: 0; bottom: 0; width: 1em; height: 1em; transition: transform .24s ease-out; } .g-monsters .mm-pile > i.is-coming { visibility: hidden; }
+.g-monsters .mm-pile__n { position: absolute; z-index: 30; right: -.3em; bottom: -.16em; font: 800 max(12px, .74em)/1 var(--font-display); color: #fff; paint-order: stroke fill; -webkit-text-stroke: .32em var(--ink); }
+/* the price of a move, gem by gem. Many of them move closer together, until they overlap */
 .g-monsters .mm-marks { display: flex; flex-wrap: nowrap; gap: 1px; }
-.g-monsters .mm-marks i { width: var(--mark); height: var(--mark); flex: 0 1 auto; min-width: 0; } /* ten of them may be a little smaller */
+.g-monsters .mm-marks i { flex: 0 1 var(--mark); min-width: 0; height: var(--mark); } .g-monsters .mm-marks i:last-child { flex-shrink: 0; } .g-monsters .mm-marks i svg { width: var(--mark); }
 .g-monsters .mm-evolve { position: absolute; font-size: 11px; line-height: 1.16; color: #ffc3dc; }
 .g-monsters .mm-moves { display: grid; gap: 4px; }
 .g-monsters .mm-move {
@@ -176,11 +187,10 @@
   border: 2.5px solid var(--ink); border-radius: 11px; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--edge); font-size: 11.5px; line-height: 1.16; color: var(--soft);
 }
 .g-monsters button.mm-move { cursor: default; }
-/* used, and it works once per turn: dark and struck through until the turn is over */
-.g-monsters .mm-move.is-spent { border-style: dashed; border-color: #6f63b8; background: rgb(18 14 42 / .8); box-shadow: none; color: #8f88ba; } .g-monsters .mm-move.is-spent .mm-move__name { color: #8f88ba; text-decoration: line-through 2px; } .g-monsters .mm-move.is-spent .mm-marks { filter: grayscale(1); opacity: .5; }
 .g-monsters div.mm-move.is-ready { background: color-mix(in srgb, var(--tone-dark) 62%, var(--ink)); box-shadow: inset 0 0 0 2px var(--tone); color: #fff; }
 .g-monsters .mm-move__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; font: 700 13px/1.15 var(--font-display); }
-.g-monsters button.mm-move.is-ready { cursor: pointer; background: linear-gradient(color-mix(in srgb, var(--tone) 74%, #fff0), var(--tone-dark)); background-color: var(--tone-dark); box-shadow: inset 0 0 0 2px var(--tone-light), 0 0 0 2px var(--accent), 0 0 16px 1px color-mix(in srgb, var(--tone) 70%, transparent); color: #fff; }
+.g-monsters button.mm-move.is-ready { cursor: pointer; background: linear-gradient(color-mix(in srgb, var(--tone) 74%, #fff0), var(--tone-dark)); background-color: var(--tone-dark); box-shadow: inset 0 0 0 2px var(--tone-light), 0 0 0 2px var(--accent), 0 0 16px 1px color-mix(in srgb, var(--tone) 70%, transparent); color: var(--text); }
+.g-monsters button.mm-move.is-ready .mm-move__name { color: inherit; } .g-monsters button.mm-move.is-ready .is-boosted { color: var(--loud); }
 .g-monsters button.mm-move.is-ready::after, .g-monsters .mm-mon__body.is-ready .mm-evolve::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; box-shadow: 0 0 18px 4px color-mix(in srgb, var(--tone, #ff9cc6) 85%, transparent); pointer-events: none; animation: mm-glow 1.7s ease-in-out infinite alternate; }
 @keyframes mm-glow { from { opacity: .45; } to { opacity: .95; } }
 .g-monsters .is-mine .mm-mon__body.is-ready { cursor: pointer; }
@@ -200,73 +210,84 @@
 @container monsters (max-width: 559px) {
   .g-monsters .mm-stand { position: absolute; height: auto; aspect-ratio: auto; }
   .g-monsters .mm-rock { height: 34px; aspect-ratio: auto; }
-  .g-monsters .is-mine .mm-stand { inset: 0 34% 2px -3%; } .g-monsters .is-mine .mm-rock { left: 0; right: 37%; bottom: -5px; width: auto; }
+  .g-monsters .is-mine .mm-stand { inset: 0 34% 2px -3%; } .g-monsters .is-mine .mm-rock { left: 0; right: 37%; bottom: -5px; width: auto; } .g-monsters .is-mine .mm-stock { left: 0; right: calc(36% + 6px); bottom: 1px; }
   .g-monsters .mm-mon__name { left: 0; top: 0; z-index: 2; }
   .g-monsters .is-mine .mm-evolve { z-index: 2; right: 0; top: 18px; width: 36%; padding: 3px 0 4px 5px; border-radius: 9px; }
   .g-monsters .is-mine .mm-evolve__words { display: block; margin-top: 3px; }
   .g-monsters .is-mine .mm-mon__body.is-ready .mm-evolve { background: linear-gradient(#ff8fbe, #b82f78); color: #fff; box-shadow: 0 0 0 2px var(--accent); }
   .g-monsters .is-theirs .mm-mon__body { position: absolute; inset: 0; cursor: pointer; }
-  .g-monsters .is-theirs .mm-stand { inset: -6px 0 4px 42%; } .g-monsters .is-theirs .mm-rock { left: 45%; right: 2%; bottom: -2px; width: auto; height: 26px; }
+  .g-monsters .is-theirs .mm-stand { inset: -6px 0 4px 42%; } .g-monsters .is-theirs .mm-rock { left: 45%; right: 2%; bottom: -2px; width: auto; height: 26px; } .g-monsters .is-theirs .mm-stock { --gem: 13px; left: 45%; right: 3px; bottom: 3px; }
   .g-monsters .is-theirs .mm-evolve { left: 0; bottom: 5px; } .g-monsters .is-theirs .mm-evolve__words { display: none; }
-  .g-monsters .is-theirs .mm-moves { position: absolute; z-index: 2; left: 0; top: 50%; translate: 0 -46%; gap: 3px; pointer-events: none; }
+  .g-monsters .is-theirs .mm-moves { position: absolute; z-index: 2; left: 0; max-width: 44%; top: 50%; translate: 0 -46%; gap: 3px; pointer-events: none; }
   .g-monsters .is-theirs .mm-move, .g-monsters .is-theirs .mm-evolve { --mark: 10.5px; } .g-monsters .is-theirs .mm-marks.is-many { --mark: 9.5px; gap: 0; } .g-monsters .is-theirs .mm-move { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; }
   .g-monsters .is-theirs .mm-move__name, .g-monsters .is-theirs .mm-move__words { display: none; }
   .g-monsters .is-theirs .mm-frost { right: auto; left: 0; }
   .g-monsters .mm-moon { opacity: .5; }
+  /* many signs: the name goes, it is on top of the page as well, and then what stands beside them */
+  .g-monsters .mm-hud:has(.mm-chip:nth-child(2)) .mm-hud__name, .g-monsters .mm-signs:has(.mm-chip:nth-child(4)) .mm-chip > :not(i) { display: none; } .g-monsters .mm-signs:has(.mm-chip:nth-child(4)) .mm-chip { padding: 0 4px; }
 }
 
-.g-monsters .mm-table { justify-self: center; width: calc(7 * var(--cell)); }
-.g-monsters .mm-crown { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 8px; height: var(--crown); margin-bottom: 4px; }
+.g-monsters .mm-crown { --out: 0px; grid-area: crown; justify-self: center; width: calc(7 * var(--cell) + 2 * var(--out)); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 8px; height: var(--crown); margin-bottom: calc(4px - var(--gap)); }
 .g-monsters .mm-crown .mm-plate { --moon: 58px; --room: calc(7 * var(--cell) - 2 * var(--moon)); grid-column: 2; align-self: end; max-width: var(--room); }
-.g-monsters .mm-news { grid-area: news; font-weight: 700; font-size: 12.5px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-monsters .mm-gains { grid-column: 1; justify-self: start; }
+.g-monsters .mm-news { min-width: 0; font-weight: 700; font-size: 12.5px; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: balance; }
 .g-monsters .mm-night { grid-column: 3; justify-self: end; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 4px; border-radius: 99px; background: rgb(12 11 34 / .55); font: 700 12.5px/1.2 var(--font-body); color: #fbf3d3; }
 .g-monsters .mm-night i { width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 34% 60%, #cbbf98 0 14%, transparent 16%), radial-gradient(circle at 66% 32%, #cbbf98 0 17%, transparent 19%), #fbf3d3; }
 .g-monsters .mm-night.is-red { background: #7c2036; color: #fff; } .g-monsters .mm-night.is-red i { background-color: #ff7a5e; background-blend-mode: multiply; }
 .g-monsters .mm-dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 3px; background: var(--side); }
 .g-monsters .mm-dot.is-theirs { border-radius: 50%; }
-.g-monsters .mm-board { position: relative; width: calc(7 * var(--cell)); height: calc(6 * var(--cell)); border-radius: 14px; touch-action: none; cursor: default; }
+.g-monsters .mm-board { grid-area: board; justify-self: center; position: relative; z-index: 1; width: calc(7 * var(--cell)); height: calc(6 * var(--cell)); border-radius: 14px; touch-action: none; cursor: default; }
 .g-monsters .mm-well { position: absolute; inset: -4px; padding: 4px; border-radius: 16px; background: var(--ink); box-shadow: 0 0 0 2px #6f63b8, 0 8px 26px rgb(5 4 20 / .55); transition: box-shadow .45s; }
 .g-monsters .mm-gems { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 12px; background: conic-gradient(#3b346f 25%, #453d80 0 50%, #3b346f 0 75%, #453d80 0) 0 0 / calc(2 * var(--cell)) calc(2 * var(--cell)); }
 .g-monsters .mm-gem { position: absolute; left: 0; top: 0; width: calc(100% / 7); height: calc(100% / 6); padding: 6.5%; padding: calc(var(--cell) * .085); }
-.g-monsters[data-turn="mine"] .mm-gem { cursor: grab; }
+.g-monsters[data-turn="mine"]:not([data-swaps="0"]) .mm-gem { cursor: grab; }
 .g-monsters .mm-gem .mm-ice { position: absolute; inset: 4%; width: 92%; height: 92%; }
 .g-monsters .mm-gem.is-held { z-index: 3; cursor: grabbing; } .g-monsters .mm-gem.is-held .mm-g { scale: 1.12; }
 .g-monsters .mm-gem.is-picked::before, .g-monsters .mm-gem.is-armed::before, .g-monsters .mm-gem.is-theirs::before, .g-monsters .mm-cursor { content: ''; position: absolute; inset: 3%; border-radius: 26%; background: rgb(255 255 255 / .16); box-shadow: 0 0 0 3px #fff, 0 0 14px rgb(255 255 255 / .6); }
 .g-monsters .mm-gem.is-theirs { z-index: 2; } .g-monsters .mm-gem.is-theirs::before { background: color-mix(in srgb, var(--theirs) 35%, transparent); box-shadow: 0 0 0 3.5px var(--theirs), 0 0 16px var(--theirs); }
 .g-monsters .mm-gem.is-match .mm-g { filter: brightness(1.35); }
+/* no swap left: the board sleeps while whoever is to move thinks about the rest of the turn */
+.g-monsters .mm-gems { transition: filter .3s; } .g-monsters[data-swaps="0"][data-awake="true"]:not([data-turn="over"]) .mm-gems { filter: brightness(.62) saturate(.8); }
 .g-monsters .mm-cursor { inset: auto; left: 0; top: 0; width: calc(100% / 7); height: calc(100% / 6); box-shadow: inset 0 0 0 3px var(--accent); background: none; pointer-events: none; }
 .g-monsters[data-turn="theirs"] .mm-well { box-shadow: 0 0 0 2px color-mix(in srgb, var(--theirs) 72%, var(--ink)), 0 0 0 transparent, 0 8px 26px rgb(5 4 20 / .55); }
 .g-monsters[data-turn="mine"] .mm-well { box-shadow: 0 0 0 3px var(--mine), 0 0 38px color-mix(in srgb, var(--mine) 62%, transparent), 0 8px 26px rgb(5 4 20 / .55); }
 
-.g-monsters .mm-pips { display: inline-flex; gap: 3px; padding: 4px 7px; border-radius: 99px; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--edge); }
-.g-monsters .mm-pips i { width: 19px; height: 19px; color: #5b5394; } .g-monsters .mm-pips i.is-left { color: var(--accent); } .g-monsters .mm-pips i.is-more { color: #9be27f; }
-.g-monsters .mm-past-button { display: grid; place-items: center; width: 38px; height: 38px; padding: 7px; border: 2.5px solid var(--ink); border-radius: 12px; background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--edge); color: var(--soft); cursor: pointer; }
+/* The swaps left are coins in a tray that hangs from the frame of the board, the counterpart of the plate on top. Many of them overlap. */
+.g-monsters .mm-tray { --fit: calc(var(--coin) * 5.4); position: relative; z-index: 0; grid-area: tray; align-self: start; display: flex; align-items: center; justify-content: center; gap: calc(var(--coin) * .24); height: calc(var(--coin) * 1.32 + 8px); margin-top: calc(-1 * var(--gap)); padding: 7px calc(var(--coin) * .56) 0; }
+.g-monsters .mm-tray::before { content: ''; position: absolute; inset: 0; z-index: -1; border: 3px solid var(--ink); border-radius: 0 0 15px 15px; background: linear-gradient(var(--ink) 20%, #2b2457); transform: perspective(2.6em) rotateX(-9deg); transform-origin: 50% 0; transition: box-shadow .45s; }
+.g-monsters[data-turn="mine"] .mm-tray::before { box-shadow: 0 0 0 3px var(--mine), 0 6px 26px color-mix(in srgb, var(--mine) 46%, transparent); }
+.g-monsters[data-turn="theirs"] .mm-tray::before { box-shadow: 0 0 0 2px color-mix(in srgb, var(--theirs) 72%, var(--ink)); }
+.g-monsters .mm-tray__coins { display: flex; }
+.g-monsters .mm-coin { position: relative; flex: none; width: var(--coin); height: var(--coin); transition: margin .2s ease-out; } .g-monsters .mm-coin + .mm-coin { margin-left: min(var(--coin) * .22, (var(--fit) - var(--n) * var(--coin)) / (var(--n) - 1)); }
+.g-monsters .mm-coin svg { position: absolute; inset: 0; } .g-monsters .mm-coin .mm-coin__on { visibility: hidden; filter: drop-shadow(0 2px 1px rgb(0 0 0 / .5)); } .g-monsters .mm-coin.is-left:not(.is-coming) .mm-coin__on { visibility: visible; }
+.g-monsters .mm-tray__n { font: 800 calc(var(--coin) * .86)/1 var(--font-display); color: #ffd469; } .g-monsters .mm-tray__n:empty { display: none; }
+.g-monsters .mm-past-button { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 7px; border: 2.5px solid var(--ink); border-radius: 12px; background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--edge); color: var(--soft); cursor: pointer; }
 .g-monsters .mm-past-button[aria-expanded="true"] { background: var(--soft); color: var(--ink); }
 .g-monsters .mm-end { min-width: 92px; min-height: 38px; padding: 4px 14px; border: 2.5px solid var(--ink); border-radius: 12px; background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--edge); font: 700 14px/1 var(--font-body); cursor: pointer; transition: opacity .15s, background .15s; }
 .g-monsters[data-turn="mine"] .mm-end { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--mine) 70%, var(--panel-2)); }
 .g-monsters[data-turn] .mm-end.is-next { background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent); }
 .g-monsters .mm-end[aria-disabled="true"] { opacity: .4; cursor: default; }
-@container monsters (max-width: 559px) { .g-monsters .mm-end { min-width: 84px; padding-inline: 8px; } }
+@container monsters (max-width: 559px) { .g-monsters .mm-end { min-width: 84px; padding-inline: 8px; } .g-monsters .mm-tray { --fit: calc(var(--coin) * 4.8); } }
 @container monsters (max-width: 559px) and (max-height: 640px) {
-  .g-monsters .mm-battle { --crown: 27px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 330px - var(--crown)) / 6); --move: 40px; --mark: 11px; --hp-h: 20px; gap: 3px 8px; grid-template-rows: auto minmax(0, 1fr) auto auto auto minmax(0, 3fr); }
+  .g-monsters .mm-battle { --gap: 3px; --crown: 27px; --coin: 23px; --gem: 12px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 330px - var(--crown)) / 6); --move: 40px; --mark: 11px; --hp-h: 20px; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto minmax(0, 3fr); }
   .g-monsters .mm-move__name { display: none; } .g-monsters .mm-move { padding-block: 2px 3px; font-size: 11px; } .g-monsters .mm-end { min-height: 34px; }
-  .g-monsters .is-mine .mm-stand { inset: -7px 38% 0 -4%; } .g-monsters .is-mine .mm-rock { right: 41%; height: 26px; } .g-monsters .is-mine .mm-evolve { top: 14px; width: 40%; padding-block: 2px 3px; }
+  .g-monsters .is-mine .mm-stand { inset: -7px 38% 0 -4%; } .g-monsters .is-mine .mm-rock { right: 41%; height: 26px; } .g-monsters .is-mine .mm-stock { right: 44%; } .g-monsters .is-theirs .mm-stock { --gem: 10.5px; } .g-monsters .is-mine .mm-evolve { top: 14px; width: 40%; padding-block: 1px 2px; line-height: 1.08; } .g-monsters .is-mine .mm-evolve__words { margin-top: 1px; }
   .g-monsters .is-theirs .mm-stand { inset: -8px 0 2px 50%; } .g-monsters .is-theirs .mm-rock { left: 52%; height: 20px; }
 }
-@container monsters (max-width: 559px) and (min-height: 700px) { .g-monsters .mm-battle { --move: 62px; --mark: 13px; --hp-h: 25px; } .g-monsters .mm-move { font-size: 12px; } }
+@container monsters (max-width: 559px) and (min-height: 700px) { .g-monsters .mm-battle { --move: 62px; --mark: 13px; --hp-h: 25px; --gem: 16px; } .g-monsters .mm-move { font-size: 12px; } }
 
 /* the end: moves make room for the result */
-.g-monsters[data-turn="over"] .mm-swaps, .g-monsters[data-turn="over"] .mm-news, .g-monsters[data-turn="over"] .mm-end, .g-monsters[data-turn="over"] .mm-crown, .g-monsters.mm[data-turn="over"] .mm-moves, .g-monsters.mm[data-turn="over"] .mm-side .mm-evolve { display: none; }
-.g-monsters[data-turn="over"] .mm-battle { grid-template: 'hudT hudT' auto 'theirs theirs' minmax(0, 1fr) 'table table' auto 'hudM hist' auto 'mine mine' minmax(0, 1.1fr) 'dock dock' auto / minmax(0, 1fr) auto; }
+.g-monsters[data-turn="over"] .mm-tray, .g-monsters[data-turn="over"] .mm-news, .g-monsters[data-turn="over"] .mm-end, .g-monsters[data-turn="over"] .mm-crown, .g-monsters[data-turn="over"] .mm-stock, .g-monsters.mm[data-turn="over"] .mm-moves, .g-monsters.mm[data-turn="over"] .mm-side .mm-evolve { display: none; }
+.g-monsters[data-turn="over"] .mm-battle { grid-template: 'hudT hudT' auto 'theirs theirs' minmax(0, 1fr) 'board board' auto 'hudM left' auto 'mine mine' minmax(0, 1.1fr) 'dock dock' auto / minmax(0, 1fr) auto; }
 .g-monsters .mm-dock { grid-area: dock; justify-self: stretch; display: grid; justify-items: center; }
-.g-monsters[data-turn="over"] .mm-signs, .g-monsters[data-turn="over"] .mm-shield { display: none; }
+.g-monsters[data-turn="over"] .mm-signs, .g-monsters[data-turn="over"] .mm-hp__shield { display: none; }
 @container monsters (max-width: 559px) { .g-monsters.mm[data-turn="over"] .mm-side .mm-stand { inset: -6px 16% 2px; } .g-monsters.mm[data-turn="over"] .mm-side .mm-rock { left: 18%; right: 18%; } }
 
 /* ---------------------------------------------------------------- half a screen, tablets */
 @container monsters (min-width: 560px) {
-  .g-monsters .mm-battle { --pad: 14px; --crown: 42px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 454px - var(--crown)) / 6, 96px); --hp-h: 26px; --move: 57px; --mark: 14px; padding: 8px var(--pad) 10px; gap: 7px 14px;
-    grid-template-rows: auto minmax(0, 1fr) auto auto auto minmax(0, 1.12fr); }
-  .g-monsters .mm-hud__name { font-size: 15px; } .g-monsters .mm-hp__text { font-size: 16px; }
+  .g-monsters .mm-battle { --pad: 14px; --gap: 7px; --crown: 42px; --coin: 31px; --gem: 19px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 454px - var(--crown)) / 6, 96px); --hp-h: 26px; --move: 57px; --mark: 14px; padding: 8px var(--pad) 10px; column-gap: 14px;
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto auto minmax(0, 1.12fr); }
+  .g-monsters .mm-hud__name { font-size: 15px; } .g-monsters .mm-hp__text { font-size: 16px; } .g-monsters .mm-hp__shield { font-size: 15px; } .g-monsters .mm-hud .mm-stock { --gem: 14px; --most: 110px; }
   .g-monsters .mm-side { gap: 16px; }
   /* the picture on one side, both moves and evolving in a column on the other */
   .g-monsters .mm-mon { --art: 44%; grid-template: minmax(0, 1fr) / var(--art) minmax(0, 1fr); gap: 6px; align-items: center; }
@@ -275,16 +296,17 @@
   .g-monsters .is-theirs .mm-moves { grid-column: 1; grid-row: 1; }
   .g-monsters .mm-stand { height: 100%; aspect-ratio: auto; margin: 0 -7%; }
   .g-monsters .mm-rock { left: 0; width: var(--art); height: 38px; bottom: -6px; aspect-ratio: auto; } .g-monsters .is-theirs .mm-rock { left: auto; right: 0; }
+  .g-monsters .mm-mon .mm-stock { left: 0; width: var(--art); bottom: 0; } .g-monsters .is-theirs .mm-mon .mm-stock { left: auto; right: 0; }
   .g-monsters .mm-mon__name { left: 0; top: -2px; z-index: 2; font-size: 14px; } .g-monsters .is-theirs .mm-mon__name { left: auto; right: 0; }
   .g-monsters .mm-moves { padding-bottom: 40px; } .g-monsters .mm-move { height: var(--move); min-height: 0; }
   .g-monsters .mm-evolve { left: calc(var(--art) + 6px); right: 0; bottom: calc(50% - var(--move) - 22px); height: 36px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; padding: 2px 8px; border-radius: 11px; background: var(--panel); box-shadow: inset 0 0 0 1.5px #7e4676; }
   .g-monsters .is-theirs .mm-evolve { left: 0; right: calc(var(--art) + 6px); }
   .g-monsters .mm-mon__body.is-ready .mm-evolve { background: linear-gradient(#ff8fbe, #b82f78); color: #fff; box-shadow: 0 0 0 2px var(--accent); }
   .g-monsters .mm-move.is-long .mm-move__name { display: none; }
-  .g-monsters .mm-end { min-width: 120px; min-height: 42px; font-size: 15px; } .g-monsters .mm-pips i { width: 24px; height: 24px; }
+  .g-monsters .mm-end { min-width: 120px; min-height: 42px; font-size: 15px; }
   .g-monsters .mm-plate { --size: 28px; --least: 26px; } .g-monsters .mm-news { font-size: 15px; }
   /* beside a small board there is room for the moon, and a long name has all of its width */
-  .g-monsters .mm-crown { --out: clamp(0px, 50cqw - var(--pad) - 3.5 * var(--cell), 72px); margin-inline: calc(-1 * var(--out)); } .g-monsters .mm-crown .mm-plate { --moon: calc(80px - var(--out)); } .g-monsters .mm-night { font-size: 15px; padding: 3px 10px 3px 5px; } .g-monsters .mm-night i { width: 18px; height: 18px; }
+  .g-monsters .mm-crown { --out: clamp(0px, 50cqw - var(--pad) - 3.5 * var(--cell), 72px); } .g-monsters .mm-crown .mm-plate { --moon: calc(80px - var(--out)); } .g-monsters .mm-night { font-size: 15px; padding: 3px 10px 3px 5px; } .g-monsters .mm-night i { width: 18px; height: 18px; }
   .g-monsters .mm-pick { padding: 12px 18px 18px; gap: 12px; }
   /* picture, name and text lie on common lines */
   .g-monsters .mm-offer { grid-template: repeat(2, minmax(0, 1fr) auto auto) / repeat(3, minmax(0, 1fr)); gap: 0 12px; } .g-monsters .mm-offer .mm-card { grid-row: span 3; } .g-monsters .mm-offer .mm-card:nth-child(n + 4) { margin-top: 12px; }
@@ -300,20 +322,21 @@
 /* ---------------------------------------------------------------- wide, and phones on their side: me on the left, them on the right, the board between us */
 @container monsters ((min-width: 820px) and (min-aspect-ratio: 6/5)) or ((min-width: 560px) and (max-height: 479px)) {
   .g-monsters .mm-battle {
-    --pad: clamp(12px, 1.4cqw, 28px); --crown: clamp(44px, 7.4cqh, 72px); --cell: min((100cqh - 124px - var(--crown)) / 6, 42cqw / 7, 124px); --hp-h: clamp(26px, 4cqh, 40px); --mark: clamp(13px, 2cqh, 21px); --move: clamp(72px, 11cqh, 116px);
-    padding: clamp(8px, 1.6cqh, 18px) var(--pad); gap: clamp(6px, 1.2cqh, 14px) clamp(16px, 2.4cqw, 44px);
+    --pad: clamp(12px, 1.4cqw, 28px); --gap: clamp(6px, 1.2cqh, 14px); --crown: clamp(44px, 7.4cqh, 72px); --coin: clamp(30px, 5.2cqh, 56px); --gem: clamp(20px, 3.7cqh, 42px); --cell: min((100cqh - 126px - var(--crown) - 1.32 * var(--coin)) / 6, 42cqw / 7, 124px); --hp-h: clamp(26px, 4cqh, 40px); --mark: clamp(13px, 2cqh, 21px); --move: clamp(72px, 11cqh, 116px);
+    padding: clamp(8px, 1.6cqh, 18px) var(--pad); column-gap: clamp(16px, 2.4cqw, 44px);
     grid-template: 'hudM table hudT' auto 'mine table theirs' minmax(0, 1fr) 'mine bar theirs' auto / minmax(0, 1fr) auto minmax(0, 1fr);
   }
-  .g-monsters .mm-bar { grid-area: bar; display: flex; align-items: center; justify-content: space-between; min-height: 50px; }
-  .g-monsters .mm-hud { display: grid; grid-template: 'line line' auto 'bar shield' auto / minmax(0, 1fr) auto; gap: 5px 8px; align-self: start; }
-  .g-monsters .mm-hud__line { grid-area: line; display: flex; align-items: center; gap: 10px; min-height: 22px; } .g-monsters .mm-hp { grid-area: bar; }
-  .g-monsters .mm-hud.is-theirs { grid-template: 'line line' auto 'shield bar' auto / auto minmax(0, 1fr); } .g-monsters .is-theirs .mm-hud__line { flex-direction: row-reverse; }
+  .g-monsters .mm-table { grid-area: table; display: grid; justify-items: center; align-content: center; } .g-monsters .mm-table > * { grid-area: auto; margin-block: 0; } .g-monsters .mm-crown { margin-bottom: 4px; }
+  .g-monsters .mm-bar { grid-area: bar; display: flex; align-items: center; justify-content: space-between; min-height: 50px; } .g-monsters .mm-bar__left { flex: 1; gap: 12px; }
+  .g-monsters .mm-hud { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; align-self: start; }
+  /* the berries lie on the inner end of the bar */
+  .g-monsters .mm-hud__line { display: flex; align-items: center; gap: 10px; height: 26px; } .g-monsters .is-theirs .mm-hud__line { flex-direction: row-reverse; } .g-monsters .mm-hp { order: 0; }
+  .g-monsters .mm-hud .mm-stock { --gem: clamp(16px, 2.3cqh, 23px); --most: 30cqh; margin: 0 14px -3px auto; } .g-monsters .mm-hud.is-theirs .mm-stock { margin: 0 auto -3px 14px; }
   .g-monsters .mm-hud__name { max-width: 60%; font: 750 clamp(15px, 2.2cqh, 22px)/1.15 var(--font-display); }
-  .g-monsters .mm-hp__text { font-size: clamp(16px, 2.6cqh, 26px); } .g-monsters .mm-hp__text i { width: .95em; height: .95em; }
-  .g-monsters .mm-shield { width: clamp(32px, 5cqh, 46px); height: clamp(34px, 5.2cqh, 48px); margin: -5px 0; } .g-monsters .mm-shield b { font-size: clamp(14px, 2.1cqh, 20px); }
+  .g-monsters .mm-hp__text { font-size: clamp(16px, 2.6cqh, 26px); padding: 0 11px 0 9px; } .g-monsters .mm-hp__shield { font-size: clamp(15px, 2.4cqh, 24px); }
   .g-monsters .mm-chip { height: 24px; font-size: 13px; } .g-monsters .mm-chip > i { width: 16px; height: 16px; } .g-monsters .mm-dots i { width: 6px; height: 6px; }
   .g-monsters .mm-plate { --size: clamp(28px, 4.7cqh, 46px); } .g-monsters .mm-crown { --out: 0px; }
-  .g-monsters .mm-news { flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-wrap: balance; font-size: clamp(13.5px, 2cqh, 20px); }
+  .g-monsters .mm-news { font-size: clamp(13.5px, 2cqh, 20px); }
   .g-monsters .mm-side { grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr); gap: clamp(8px, 1.6cqh, 18px); }
   .g-monsters .mm-mon, .g-monsters .is-theirs .mm-mon { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: 5px; align-items: stretch; }
   .g-monsters .mm-mon__body { position: relative; height: auto; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; }
@@ -323,6 +346,7 @@
   .g-monsters .mm-move__name, .g-monsters .mm-move.is-long .mm-move__name { display: block; font-size: clamp(13px, min(2cqh, 1.26cqw), 20px); white-space: normal; } /* with the past turns open a long name takes two lines */
   .g-monsters .mm-stand { z-index: 1; width: 100%; height: auto; margin: 0; align-self: stretch; }
   .g-monsters .mm-rock, .g-monsters .is-theirs .mm-rock { left: 50%; right: auto; translate: -50% 0; width: min(82%, 36cqh); height: 21%; bottom: clamp(5px, 1.2cqh, 12px); }
+  .g-monsters .mm-mon .mm-stock, .g-monsters .is-theirs .mm-mon .mm-stock { grid-row: 1 / 2; left: 50%; right: auto; bottom: clamp(5px, 1.5cqh, 18px); width: min(90%, 44cqh); translate: -50% 0; }
   .g-monsters .mm-mon__name { top: 0; font-size: clamp(15px, 2.2cqh, 22px); }
   .g-monsters .mm-evolve, .g-monsters .is-theirs .mm-evolve { position: relative; z-index: 2; inset: auto; height: auto; max-width: 100%; display: flex; gap: 8px; margin-top: clamp(-14px, -1.2cqh, -5px); padding: 3px 12px 4px; font-size: clamp(12.5px, 1.75cqh, 17px); }
   .g-monsters .mm-evolve__words { min-width: 0; text-wrap: balance; }
@@ -330,12 +354,11 @@
   .g-monsters .mm-lamp.is-theirs { background: radial-gradient(44% 92% at 100% 62%, color-mix(in srgb, var(--theirs) 56%, transparent), transparent 78%); }
   .g-monsters .mm-dusk.is-mine { background: linear-gradient(90deg, rgb(8 7 26 / .7) 18%, transparent 44%); } .g-monsters .mm-dusk.is-theirs { background: linear-gradient(270deg, rgb(8 7 26 / .7) 18%, transparent 44%); }
   .g-monsters .mm-end { min-width: clamp(130px, 13cqw, 190px); min-height: clamp(42px, 6.4cqh, 58px); font-size: clamp(15px, 2.2cqh, 20px); border-radius: 14px; }
-  .g-monsters .mm-pips { padding: 6px 12px; gap: 6px; } .g-monsters .mm-pips i { width: clamp(24px, 3.8cqh, 36px); height: clamp(24px, 3.8cqh, 36px); }
   .g-monsters .mm-past-button { width: clamp(42px, 6.4cqh, 58px); height: clamp(42px, 6.4cqh, 58px); padding: clamp(8px, 1.3cqh, 13px); border-radius: 14px; }
   .g-monsters .mm-bar { gap: 10px; } .g-monsters .mm-night { font-size: clamp(13px, 1.9cqh, 18px); padding: 3px 10px 3px 5px; } .g-monsters .mm-night i { width: 1.25em; height: 1.25em; }
   .g-monsters .mm-gains .mm-chip { height: clamp(28px, 4.4cqh, 40px); padding-inline: 8px; } .g-monsters .mm-gains .mm-chip > i { width: 24px; height: 24px; }
   .g-monsters .mm-frost { left: 50%; right: auto; translate: -50% -50%; } .g-monsters .mm-frost .mm-chip { flex-direction: column; justify-content: center; width: 30px; height: 50px; padding: 0; } .g-monsters .mm-frost .mm-dots i { width: 7px; height: 7px; } /* between the two */
-  .g-monsters[data-turn="over"] .mm-bar { display: contents; } .g-monsters[data-turn="over"] .mm-past-button { grid-area: hist; place-self: center; }
+  .g-monsters[data-turn="over"] .mm-bar { display: contents; } .g-monsters[data-turn="over"] .mm-bar__left { grid-area: hist; justify-self: center; }
   .g-monsters[data-turn="over"] .mm-battle { grid-template: 'hudM hist hudT' auto 'mine table theirs' minmax(0, 1fr) 'mine dock theirs' auto / minmax(0, 1fr) auto minmax(0, 1fr); }
   .g-monsters[data-turn="over"] .mm-dock { width: calc(7 * var(--cell)); min-width: min(560px, 42cqw); }
   .g-monsters .mm-pick { padding: 2.4cqh 2cqw 3cqh; gap: 2cqh; align-content: center; grid-template-rows: auto minmax(0, min(660px, 41cqw)); }
@@ -356,13 +379,19 @@
 }
 /* a phone on its side */
 @container monsters (min-width: 560px) and (max-height: 479px) {
-  .g-monsters .mm-battle { --crown: 28px; --cell: min((100cqh - 20px - var(--crown)) / 6, 44cqw / 7); --move: 38px; --mark: 10px; --hp-h: 20px; padding-block: 4px; gap: 3px 10px; grid-template: 'hudM table hudT' auto 'mine table theirs' minmax(0, 1fr) 'bar table theirs' auto / minmax(0, 1fr) auto minmax(0, 1fr); }
+  .g-monsters .mm-battle { --gap: 3px; --crown: 28px; --coin: 24px; --gem: 14px; --cell: min((100cqh - 24px - var(--crown) - 1.32 * var(--coin)) / 6, 44cqw / 7); --move: 38px; --mark: 10px; --hp-h: 20px; padding-block: 4px; column-gap: 10px; grid-template: 'hudM table hudT' auto 'mine table theirs' minmax(0, 1fr) 'bar table theirs' auto / minmax(0, 1fr) auto minmax(0, 1fr); }
   .g-monsters .mm-bar { min-height: 36px; gap: 5px; } .g-monsters .mm-end { flex: none; min-width: 0; min-height: 34px; padding-inline: 9px; font-size: 13px; white-space: nowrap; } .g-monsters .mm-past-button { flex: none; width: 34px; height: 34px; padding: 6px; border-radius: 10px; }
-  .g-monsters .mm-swaps { min-width: 0; } .g-monsters .mm-pips { min-width: 0; padding: 4px 7px; gap: 2px; } .g-monsters .mm-pips i { flex: 0 1 20px; min-width: 0; height: 20px; } .g-monsters .mm-night { font-size: 12px; padding: 1px 7px 1px 4px; } .g-monsters .mm-night i { width: 14px; height: 14px; } .g-monsters .mm-crown .mm-plate, .g-monsters .mm-pick .mm-plate { --size: 20px; --least: 19px; --moon: 56px; } .g-monsters .mm-news { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } /* no room here, but it is still read aloud */
-  .g-monsters .mm-hud__line { min-height: 16px; } .g-monsters .mm-hud { gap: 2px 6px; } .g-monsters .mm-hud__name { font-size: 13px; }
+  .g-monsters .mm-night { font-size: 12px; padding: 1px 7px 1px 4px; } .g-monsters .mm-night i { width: 14px; height: 14px; } .g-monsters .mm-crown .mm-plate, .g-monsters .mm-pick .mm-plate { --size: 20px; --least: 19px; --moon: 56px; } .g-monsters .mm-news { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } /* no room here, but it is still read aloud */
+  .g-monsters .mm-hud__line { height: 18px; gap: 5px; } .g-monsters .mm-hud:has(.mm-chip:nth-child(3)) .mm-hud__name, .g-monsters .mm-signs:has(.mm-chip:nth-child(4)) .mm-chip > :not(i) { display: none; } .g-monsters .mm-hud { gap: 2px; }
+  .g-monsters .mm-hud .mm-chip { height: 18px; gap: 1px; padding: 0 4px 0 3px; font-size: 11px; } .g-monsters .mm-hud .mm-chip > i { width: 13px; height: 13px; } .g-monsters .mm-hud .mm-dots i { width: 4.5px; height: 4.5px; } .g-monsters .mm-hud__name { font-size: 13px; } .g-monsters .mm-hp__text { font-size: 14px; padding: 0 7px 0 6px; } .g-monsters .mm-hp__shield { font-size: 13px; } .g-monsters .mm-hud .mm-stock { --gem: 12px; --most: 60px; margin-inline: auto 6px; } .g-monsters .mm-hud.is-theirs .mm-stock { margin-inline: 6px auto; }
   .g-monsters .mm-side { gap: 3px; } .g-monsters .mm-mon { grid-template: minmax(0, 1fr) / 38% minmax(0, 1fr); gap: 4px; } .g-monsters .is-theirs .mm-mon { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 38%; } .g-monsters .is-theirs .mm-mon__body { grid-area: 1 / 2; cursor: pointer; } .g-monsters .is-theirs .mm-moves { grid-area: 1 / 1; }
   .g-monsters .mm-moves { grid-template-columns: minmax(0, 1fr); gap: 3px; align-content: center; } .g-monsters .mm-move { padding: 2px 6px 3px; font-size: 10.5px; line-height: 1.12; border-radius: 9px; border-width: 2px; } .g-monsters .mm-move__name, .g-monsters .mm-move.is-long .mm-move__name { display: none; }
-  .g-monsters .mm-mon__name { font-size: 11.5px; } .g-monsters .mm-evolve, .g-monsters .is-theirs .mm-evolve { margin-top: -6px; padding: 2px 6px; } .g-monsters .mm-evolve__words { display: none; }
+  /* the berries under the name, and the feet of the monster are free for its stock. One with many colours has the whole width for it */
+  .g-monsters .mm-mon__body { position: static; display: block; height: 100%; } .g-monsters .mm-stand { height: 100%; } .g-monsters .mm-mon .mm-rock { left: 0; width: 38%; height: 26px; bottom: 0; translate: none; } .g-monsters .is-theirs .mm-mon .mm-rock { left: auto; right: 0; }
+  .g-monsters .mm-mon .mm-stock { left: 0; width: 38%; bottom: 3px; translate: none; } .g-monsters .is-theirs .mm-mon .mm-stock { left: auto; right: 0; bottom: 3px; width: 38%; translate: none; } .g-monsters .mm-side .mm-mon .mm-stock:has(.mm-pile:nth-child(3)) { width: 97%; --gem: 12px; }
+  .g-monsters .mm-mon__name { font-size: 11.5px; } .g-monsters .mm-moves { align-self: start; margin-top: 6px; }
+  .g-monsters .mm-frost { left: auto; right: 4px; translate: 0 -50%; } .g-monsters .mm-frost .mm-chip { flex-direction: row; width: auto; height: 24px; padding: 0 8px 0 6px; }
+  .g-monsters .mm-evolve, .g-monsters .is-theirs .mm-evolve { position: absolute; left: 0; right: auto; top: 14px; margin: 0; padding: 1px 6px 2px; } .g-monsters .is-theirs .mm-evolve { left: auto; right: 0; } .g-monsters .mm-evolve__words { display: none; }
   .g-monsters .mm-pick { padding: 4px 8px; gap: 4px; grid-template-rows: auto minmax(0, 1fr); } .g-monsters .mm-slot { width: 32px; height: 32px; } .g-monsters .mm-pick header { min-height: 0; }
   .g-monsters .mm-card__name { gap: 2px; font-size: clamp(12px, 1.62cqw, 15px); padding: 3px 7px 0; } .g-monsters .mm-gems-of i { width: 15px; height: 15px; } .g-monsters .mm-row { font-size: 10.5px; line-height: 1.15; } .g-monsters .mm-row > span:last-child > b { display: none; }
   .g-monsters .mm-card__text { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 0 7px 5px; } .g-monsters .mm-row .mm-price { flex-wrap: nowrap; max-width: none; margin-top: 3px; } /* the price above its text */
@@ -371,6 +400,7 @@
   .g-monsters[data-turn="over"] .mm-dock { width: auto; min-width: 0; }
   .g-monsters.mm[data-turn="over"] .mm-side .mm-mon { grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .g-monsters[data-turn="over"] .mm-side .mm-mon__body { grid-area: 1 / 1; }
 }
+@container monsters (min-width: 560px) and (max-height: 335px) { .g-monsters .mm-battle { --move: 34px; } .g-monsters .mm-moves { margin-top: 1px; } .g-monsters .mm-move { padding-block: 1px 2px; } }
 @container monsters (min-width: 560px) and (max-width: 720px) and (max-height: 479px) { .g-monsters[data-turn="over"] .mm-battle { --result: 146px; } }
 @container monsters (min-width: 560px) and (max-width: 760px) and (max-height: 479px) { .g-monsters .mm-offer .mm-gems-of { display: none; } } /* the prices show them, too */
 

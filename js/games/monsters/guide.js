@@ -4,17 +4,20 @@ import { ICE_SVG, SIGNS, TONES, gemSVG, gemSheet } from './art.js';
 import { moveCard } from './about.js';
 import { wordsFor } from './effects.js';
 import { HEAD_START, RED_MOON, SWAPS } from './logic.js';
+import { heap } from './piles.js';
 import { ROSTER } from './roster.js';
+import { COIN } from './tray.js';
 import beatkin from './art/beatkin.js';
 import cinderpaw from './art/cinderpaw.js';
 import inkpip from './art/inkpip.js';
 import narlet from './art/narlet.js';
 import nebkit from './art/nebkit.js';
 import snaplet from './art/snaplet.js';
+import sporling from './art/sporling.js';
 import voidling from './art/voidling.js';
 import voltray from './art/voltray.js';
 
-const ART = { beatkin, cinderpaw, inkpip, narlet, nebkit, snaplet, voidling, voltray };
+const ART = { beatkin, cinderpaw, inkpip, narlet, nebkit, snaplet, sporling, voidling, voltray };
 const INK = '#1b1636', AMBER = '#ffc65c', SHEET = 'mmg';
 const each = (list, fn) => list.map(fn).join('');
 
@@ -24,6 +27,10 @@ const each = (list, fn) => list.map(fn).join('');
 const put = (svg, x, y, s, more = '') => svg.replace('<svg ', `<svg x="${x - s / 2}" y="${y - s / 2}" width="${s}" height="${s}" ${more} `);
 const gem = (g, x, y, s = 46, empty = false) => put(gemSVG(SHEET, g, empty), x, y, s);
 const sign = (key, x, y, s, color = AMBER) => put(SIGNS[key], x, y, s, `color="${color}"`);
+/** One swap, as it lies in the tray under the board. */
+const coin = (x, y, s) => put(COIN, x, y, s);
+/** A heap of gems, `s` large each, its lower left corner at x, y. The front row comes last. */
+const pile = (g, n, x, y, s) => { const { at, width } = heap(n, 5); return `${each([...at].reverse(), ([a, b]) => gem(g, x + (a + 0.5) * s, y - (b + 0.5) * s, s))}${label(x + (width + 0.15) * s, y + 5, n, { size: 26, color: '#fff' })}`; };
 
 let drawn = 0;
 /** A monster, `s` wide, standing at x, y. Theirs look to the left. */
@@ -41,11 +48,13 @@ function board(rows, x, y, c, over = () => '') {
     ${each([...rows.join('')], (g, i) => over(i, x + (i % w + 0.5) * c, y + (Math.floor(i / w) + 0.5) * c) || gem(g, x + (i % w + 0.5) * c, y + (Math.floor(i / w) + 0.5) * c, c * 0.84))}`;
 }
 
-/** A health bar. Theirs runs down to the right. */
-function health(x, y, w, n, share, side) {
-  const inner = Math.max(0, w - 8) * share, low = share < 0.25;
-  return `<g><rect x="${x}" y="${y}" width="${w}" height="30" rx="15" fill="#3a2350" stroke="var(--${side})" stroke-width="3"/>${inner > 4 ? `<rect x="${side === 'mine' ? x + 4 : x + w - 4 - inner}" y="${y + 4}" width="${inner}" height="22" rx="11" fill="${low ? '#ff5b4a' : '#5fd873'}"/>` : ''}
-    ${sign('heart', x + w / 2 - 20, y + 15.5, 19, '#ff8d9e')}${label(x + w / 2 + 12, y + 22.5, n, { size: 21, color: '#fff' })}</g>`;
+/** A health bar with its number on the cap, and a shield in silver right behind the health. Theirs is mirrored. */
+function health(x, y, w, n, share, side, shield = 0) {
+  const cap = 66, room = w - cap - 5, mine = side === 'mine', at = (from, size) => (mine ? x + cap + from : x + w - cap - from - size), green = room * share, silver = 44;
+  return `<rect x="${x}" y="${y}" width="${w}" height="32" rx="16" fill="${INK}" stroke="var(--${side})" stroke-width="3"/><rect x="${at(0, room)}" y="${y + 5}" width="${room}" height="22" rx="11" fill="#3a2350"/>
+    ${green > 11 ? `<rect x="${at(0, green)}" y="${y + 5}" width="${green}" height="22" rx="11" fill="#5fd873"/>` : ''}
+    ${shield ? `<rect x="${at(green - 8, silver)}" y="${y + 3.5}" width="${silver}" height="25" rx="11" fill="#d5ddef" stroke="${INK}" stroke-width="3"/><path d="M${at(green - 8, silver) + 9} ${y + 9}h${silver - 18}" stroke="#fff" stroke-width="4" stroke-linecap="round"/><text x="${at(green - 8, silver) + silver / 2}" y="${y + 23}" text-anchor="middle" font-size="20" font-weight="800" fill="${INK}" style="font-family:var(--font-display, system-ui)">${shield}</text>` : ''}
+    ${sign('heart', at(-47, 0), y + 16.5, 18, '#ff8d9e')}${label(at(-20, 0), y + 23, n, { size: 21, color: '#fff' })}`;
 }
 
 /** Breaks a text into lines of at most `most` letters. */
@@ -76,11 +85,11 @@ const page = (title, text, art) => ({ title, text, art: () => { drawn = 0; retur
 
 export default [
   page('The goal', 'Your two monsters share one health bar, and so do your partner\'s. Whoever runs out of health first loses.', () => `${NIGHT}
-    ${health(14, 20, 206, 64, 0.55, 'mine')}${health(260, 20, 206, 0, 0, 'theirs')}
+    ${health(14, 20, 212, 64, 0.55, 'mine')}${health(254, 20, 212, 0, 0, 'theirs')}
     ${rock(92, 236, 132)}${rock(192, 206, 96)}${rock(412, 236, 124)}${rock(308, 206, 104)}
     ${monster('voltray', 'evolved', 194, 210, 124)}${monster('cinderpaw', 'evolved', 92, 242, 164)}
     <g opacity=".5" transform="rotate(9 308 200)">${monster('narlet', 'base', 308, 214, 112, true)}</g><g opacity=".5" transform="rotate(-9 412 236)">${monster('snaplet', 'evolved', 410, 246, 150, true)}</g>
-    ${frame(255, 14, 216, 42, undefined, 21)}`),
+    ${frame(248, 14, 224, 44, undefined, 22)}`),
 
   page('Pick two each', `One picks, the other takes two, the first takes one more. Whoever picked second starts, and the other gets ${HEAD_START} more health.`, () => {
     const order = { cinderpaw: [1, 'mine'], nebkit: [2, 'theirs'], voltray: [4, 'mine'], inkpip: [3, 'theirs'] };
@@ -95,32 +104,32 @@ export default [
     const c = 50, top = 42, step = (n, x, y) => `<circle cx="${x}" cy="${y}" r="15" fill="${AMBER}" stroke="${INK}" stroke-width="4"/><text x="${x}" y="${y + 7}" text-anchor="middle" font-size="20" font-weight="800" fill="${INK}">${n}</text>`;
     return `${board(['WEFL', 'FLFF', 'CWEW'], 14, top, c)}${arrow(140, top + 10, 90, top + 8, { bend: -0.75 })}${step(1, 114, 19)}${arrow(74, top + 32, 74, top + 82, { bend: -0.5 })}${step(2, 44, top + 50)}
       ${arrow(225, top + 1.5 * c, 249, top + 1.5 * c)}${glow(364, top + 1.5 * c, 150, TONES.F.main, 0.5)}${board(['WLEL', 'FFFF', 'CWEW'], 264, top, c)}<rect x="260" y="${top + c - 4}" width="${4 * c + 8}" height="${c + 8}" rx="14" fill="none" stroke="#fff" stroke-width="4.500"/>
-      <rect x="${240 - SWAPS * 26}" y="212" width="${SWAPS * 52}" height="46" rx="23" fill="#241f4b" stroke="#4d4489" stroke-width="2.500"/>${each(Array(SWAPS).fill(0), (_, i) => sign('swap', 240 - SWAPS * 26 + 28 + i * 48, 235, 33))}`;
+      <path d="M${114 - SWAPS * 30} ${top + 3 * c + 7}h${SWAPS * 60}l-9 44q-3 9 -12 9h${42 - SWAPS * 60}q-9 0 -12 -9Z" fill="#241f4b" stroke="#6f63b8" stroke-width="2.500" stroke-linejoin="round"/>${each(Array(SWAPS).fill(0), (_, i) => coin(114 + (i - (SWAPS - 1) / 2) * 48, top + 3 * c + 36, 42))}`;
   }),
 
-  page('Charge and attack', 'Matched gems charge your monsters that use them. Click a full move to attack: it costs no swap and spends its gems.', () => `${NIGHT}
-    ${each([0, 1, 2], (i) => gem('F', 28 + i * 43, 34, 42))}${arrow(142, 38, 170, 60, { bend: 0.2 })}
-    ${rock(76, 240, 132)}${monster('cinderpaw', 'base', 78, 246, 176)}
-    ${move('cinderpaw', 0, 164, 66, 168, 4, { on: true })}${move('cinderpaw', 1, 164, 164, 168, 4, { marks: 15 })}
-    ${arrow(338, 96, 372, 116, { bend: 0.25 })}${rock(410, 236, 122)}${monster('narlet', 'base', 408, 242, 150, true)}${number(414, 84, `−${ROSTER.cinderpaw.moves[0].does[0].hit}`, '#ffe14d', 52)}${pointer(292, 112)}`),
+  page('Charge and attack', 'Matched gems pile up at the feet of your monsters that use them. Click a full move to attack: it only takes its price, and no swap.', () => `${NIGHT}
+    ${each([0, 1, 2], (i) => gem('L', 30 + i * 43, 32, 42))}${arrow(20, 62, 30, 152, { bend: 0.35 })}
+    ${rock(92, 226, 148)}${monster('sporling', 'base', 98, 232, 158)}${pile('L', 11, 8, 258, 34)}
+    ${move('sporling', 0, 176, 60, 164, 99, { on: true })}${move('sporling', 1, 176, 160, 164, 99, { on: true, marks: 14 })}
+    ${arrow(344, 92, 376, 112, { bend: 0.25 })}${rock(414, 236, 118)}${monster('narlet', 'base', 412, 242, 146, true)}${number(418, 84, `−${ROSTER.sporling.moves[0].does[0].hit}`, '#ffe14d', 52)}${pointer(298, 106)}`),
 
   page('Evolve with berries', 'Four berries and one swap evolve a monster: click it. An evolved monster can eat four berries for 4 charge.', () => `
     ${rays(342, 136, 460, TONES.L.light)}${glow(342, 140, 150, TONES.L.light, 0.6)}
     ${rock(92, 184, 136)}${monster('snaplet', 'base', 92, 190, 150)}${pointer(116, 118)}
-    <rect x="14" y="210" width="158" height="46" rx="23" fill="#b82f78" stroke="${AMBER}" stroke-width="3.500"/>${each([0, 1, 2, 3], (i) => gem('B', 36 + i * 25, 232, 24))}${sign('swap', 146, 233, 27)}
+    <rect x="14" y="210" width="158" height="46" rx="23" fill="#b82f78" stroke="${AMBER}" stroke-width="3.500"/>${each([0, 1, 2, 3], (i) => gem('B', 36 + i * 25, 232, 24))}${coin(146, 233, 34)}
     ${arrow(176, 128, 226, 128)}${rock(344, 246, 216)}${monster('snaplet', 'evolved', 344, 254, 262)}`),
 
-  page('Four or more', 'A match of four gives one more swap, once per turn. A match of five also heals 5, and six also deals 5 damage.', () => each([[4, 'W'], [5, 'L'], [6, 'E']], ([n, g], row) => {
+  page('Four or more', 'A match of four gives one more swap. A match of five also heals 5, and six also deals 5 damage.', () => each([[4, 'W'], [5, 'L'], [6, 'E']], ([n, g], row) => {
     const y = 48 + row * 87, x = 286;
     return `<rect x="8" y="${y - 36}" width="464" height="74" rx="16" fill="#2b2558"/>${each(Array(n).fill(g), (_, i) => gem(g, 36 + i * 41, y, 40))}${arrow(x - 14, y, x + 18, y)}
-      ${number(x + 42, y + 9, '+1', AMBER, 25)}${sign('swap', x + 69, y, 29)}${n > 4 ? number(x + 105, y + 9, '+5', '#a6f58b', 25) + sign('heart', x + 131, y + 1, 23, '#a6f58b') : ''}${n > 5 ? number(x + 165, y + 9, '−5', '#ffe14d', 25) : ''}`;
+      ${number(x + 40, y + 9, '+1', AMBER, 25)}${coin(x + 70, y, 34)}${n > 4 ? number(x + 105, y + 9, '+5', '#a6f58b', 25) + sign('heart', x + 131, y + 1, 23, '#a6f58b') : ''}${n > 5 ? number(x + 165, y + 9, '−5', '#ffe14d', 25) : ''}`;
   })),
 
   page('What the signs say', 'A shield takes damage first, and a frozen gem cannot be swapped. Every dot is one more turn that something lasts.', () => {
     const box = (i) => [8 + (i % 2) * 236, 8 + Math.floor(i / 2) * 130], plate = (_, i) => `<rect x="${box(i)[0]}" y="${box(i)[1]}" width="228" height="124" rx="16" fill="#2b2558"/>`;
     const words = (i, text) => label(box(i)[0] + 114, box(i)[1] + 107, text, { size: 19 });
     return `${each([0, 1, 2, 3], plate)}
-      ${sign('shield', 122, 52, 74, '#69aef8')}${label(122, 60, 12, { size: 27, color: '#fff' })}${words(0, '12 shield')}
+      ${health(20, 38, 204, 64, 0.5, 'mine', 12)}${words(0, '12 shield')}
       ${gem('C', 358, 50, 60)}${put(ICE_SVG, 358, 50, 78)}${words(1, 'Frozen gem')}
       ${running('flame', '−5', 3, 58, 164, '#ff8d6b')}${words(2, '5 a turn, 3 turns')}
       ${running('swap', '+1', 2, 300, 164, '#b8f29a')}${words(3, '+1 swap, 2 turns')}`;
@@ -129,7 +138,7 @@ export default [
   page('Read every detail', 'Rest on any move, monster or sign to read everything it does. On a phone, keep your finger on it.', () => {
     const { title, lines } = moveCard({ id: 'voidling' }, 1, null, { mine: true }), rows = lines.flatMap((line) => wrap(line, 36)), h = 46 + rows.length * 24, tone = TONES.C;
     return `${NIGHT}${rock(82, 238, 134)}${monster('voidling', 'base', 84, 244, 176)}
-      ${move('voidling', 1, 176, 157, 238, 9, { on: true, marks: 18 })}
+      ${move('voidling', 1, 176, 157, 238, 99, { on: true, marks: Math.min(18, 214 / ROSTER.voidling.moves[1].cost.C - 1.5) })}
       <path d="M283 ${8 + h}L295 ${21 + h}L307 ${8 + h}Z" fill="${tone.main}" stroke="${tone.main}" stroke-width="5" stroke-linejoin="round"/><rect x="118" y="10" width="352" height="${h}" rx="15" fill="#1c1739" stroke="${tone.main}" stroke-width="4"/>
       ${label(134, 39, title, { size: 23, color: '#fff', anchor: 'start' })}${label(428, 39, ROSTER.voidling.moves[1].cost.C, { size: 22, color: '#fff' })}${gem('C', 448, 31, 24)}
       ${each(rows, (row, i) => label(134, 65 + i * 24, row, { size: 18, color: '#e6e1fb', anchor: 'start' }))}${pointer(386, 217)}`;
@@ -138,6 +147,6 @@ export default [
   page('The red moon', `On turn ${RED_MOON} the moon turns red. From then on every attack deals double damage.`, () => {
     const moon = (x, y, r, red) => `${red ? glow(x, y, r * 2.4, '#ff5a46', 0.75) : ''}<circle cx="${x}" cy="${y}" r="${r}" fill="${red ? '#ff7a5e' : '#fbf3d3'}"/>${each([[-0.35, 0.25, 0.2], [0.32, -0.3, 0.26], [0.25, 0.5, 0.14]], ([a, b, c]) => `<circle cx="${x + a * r}" cy="${y + b * r}" r="${c * r}" fill="${red ? '#d9543f' : '#d8cfae'}"/>`)}`;
     return `${NIGHT}<path d="M34 128Q150 16 330 66" fill="none" stroke="#fbf3d3" stroke-opacity=".5" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 13"/>${moon(48, 116, 21)}${label(48, 164, 1)}${moon(178, 62, 25)}${label(178, 113, RED_MOON / 2)}${moon(372, 74, 50, true)}${label(372, 152, RED_MOON, { size: 24, color: '#ffb3a0' })}
-      ${rock(92, 238, 124)}${monster('cinderpaw', 'base', 94, 244, 122)}${move('cinderpaw', 0, 172, 174, 176, 4, { twice: true, on: true })}${number(410, 236, '×2', '#ffe14d', 58)}`;
+      ${rock(92, 238, 124)}${monster('sporling', 'base', 94, 244, 122)}${move('sporling', 0, 172, 174, 176, 99, { twice: true, on: true })}${number(410, 236, '×2', '#ffe14d', 58)}`;
   }),
 ];

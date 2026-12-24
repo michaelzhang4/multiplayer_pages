@@ -408,7 +408,7 @@ const MOVES = {
     ring(to.x, to.y, to.r * 0.3, to.r * 1.9, '#ffffff', 520, to.r * 0.16);
   },
   async hole({ scene, burst, targets, board, tone, wait, out }) {
-    const list = targets?.length ? targets : [{ x: board.x + board.w / 2, y: board.y + board.h / 2, r: 30 }], x = list.reduce((a, t) => a + t.x, 0) / list.length, y = list.reduce((a, t) => a + t.y, 0) / list.length, r = list[0].r * 2.3;
+    const list = targets?.length ? targets : [{ x: board.x + board.w / 2, y: board.y + board.h / 2, r: 60 }], x = list.reduce((a, t) => a + t.x, 0) / list.length, y = list.reduce((a, t) => a + t.y, 0) / list.length, r = list[0].r * Math.sqrt(list.length) * 0.8; // it just fits into the square
     hole(scene, x, y, r, tone, 900, out);
     for (const t of list) burst(t.x, t.y, { n: 3, colors: sparks(tone), shape: 'star', speed: [10, 60], size: [3, 7], life: [300, 600] });
     await wait(480);

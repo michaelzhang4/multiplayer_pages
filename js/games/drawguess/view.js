@@ -399,7 +399,7 @@ export function mount(root, api) {
     const r = rows.get(id);
     r?.node.scrollIntoView({ block: 'nearest' });
     r?.node.querySelector('.dg-bubble').animate([{ rotate: '0deg' }, { rotate: '-5deg' }, { rotate: '5deg' }, { rotate: '-3deg' }, { rotate: '0deg' }], { duration: 380 });
-    api.sound('error');
+    api.sound();
   }
 
   // ---------------------------------------------------------------- every change of the state

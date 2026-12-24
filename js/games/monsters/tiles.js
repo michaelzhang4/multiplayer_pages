@@ -1,9 +1,8 @@
 // The gem board on screen: gems that slide, burst and fall, and the gestures that swap them. Knows nothing about turns or monsters.
 import { el } from '../../core/dom.js';
-import { CELLS, H, W, areNeighbours, canSwap, decode } from './board.js';
+import { CELLS, GEM_NAMES, H, W, areNeighbours, canSwap, decode } from './board.js';
 import { ICE_SVG, gemSVG } from './art.js';
 
-const NAMES = { F: 'fire', W: 'water', L: 'leaf', E: 'electric', C: 'cosmic', B: 'berry', '*': 'rainbow' };
 const ARROWS = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -W, ArrowDown: W };
 const FALL = 'cubic-bezier(.45,.05,.75,.6)';
 const CLEAR = 0.6; // of a cell. Every swap counts, so only a clear move onto the neighbour is one
@@ -220,7 +219,7 @@ export function createTiles({ sheet, pace, canPlay, onSwap }) {
     if (take && canPlay() && tiles[focus]) pick(picked === focus ? -1 : focus);
     cursor.hidden = false;
     cursor.style.transform = at(focus);
-    says.textContent = `${NAMES[tiles[focus]?.gem] ?? 'gem'}, row ${Math.floor(focus / W) + 1}, column ${(focus % W) + 1}`;
+    says.textContent = `${GEM_NAMES[tiles[focus]?.gem] ?? 'gem'}, row ${Math.floor(focus / W) + 1}, column ${(focus % W) + 1}`;
   });
   node.addEventListener('blur', () => { cursor.hidden = true; });
 

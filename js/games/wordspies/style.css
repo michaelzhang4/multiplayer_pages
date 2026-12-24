@@ -206,6 +206,7 @@
 .g-wordspies .ws-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 14px; scrollbar-width: thin; scrollbar-color: #4a557e transparent; user-select: text; -webkit-user-select: text; }
 .g-wordspies .ws-list li { --hue: var(--accent); padding: 7px 0 8px 10px; border-left: 3px solid var(--hue); margin-bottom: 8px; }
 .g-wordspies .by-me { --hue: var(--me, var(--p0)) !important; } .g-wordspies .by-partner { --hue: var(--partner, var(--p1)) !important; border-left-style: double !important; border-left-width: 5px !important; }
+.g-wordspies .ws-whose { margin-bottom: 3px !important; font-size: 12.5px; line-height: 1.2; font-weight: 600; color: #b7bccb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-wordspies .ws-said { display: flex; gap: 8px; font: 760 17px/1.1 var(--font-display); text-transform: uppercase; color: color-mix(in srgb, var(--hue) 70%, white); overflow-wrap: anywhere; }
 .g-wordspies .ws-guesses { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 5px !important; font-size: 13.5px; line-height: 1.3; text-transform: capitalize; }
 .g-wordspies .ws-guesses > span { display: inline-flex; align-items: center; gap: 5px; color: #b7bccb; }
@@ -292,7 +293,7 @@
   .g-wordspies .ws-stat { top: 16px; left: 24px; font-size: 19px; } .g-wordspies .ws-stat--turns { left: auto; right: 24px; }
   .g-wordspies .ws-stat__n { font-size: 26px; } .g-wordspies .ws-stat__n b { font-size: 44px; }
   .g-wordspies .ws-team { margin-top: 8px; font-size: 28px; }
-  .g-wordspies .ws-log h2 { font-size: 24px; } .g-wordspies .ws-said { font-size: 24px; } .g-wordspies .ws-guesses { font-size: 19px; } .g-wordspies .ws-mini { width: 19px; height: 19px; }
+  .g-wordspies .ws-log h2 { font-size: 24px; } .g-wordspies .ws-whose { font-size: 16px; } .g-wordspies .ws-said { font-size: 24px; } .g-wordspies .ws-guesses { font-size: 19px; } .g-wordspies .ws-mini { width: 19px; height: 19px; }
   .g-wordspies .ws-input { font-size: 34px; padding: 0 20px; } .g-wordspies .ws-number { font-size: 27px !important; } .g-wordspies .ws-stop { font-size: 21px !important; }
   .g-wordspies .ws-name { font-size: min(27px, calc((var(--cw) - var(--ch) * 1.02 - 10px) / var(--r, 5))); }
 }

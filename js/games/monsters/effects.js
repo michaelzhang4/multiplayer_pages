@@ -1,69 +1,77 @@
 // What moves and evolutions can do. The roster only names these effects with their numbers, for example [{ hit: 8 }, { shield: 5 }],
 // and the rules, the words on the cards and the full text all come from here, so a card can never promise something else than it does.
 //
-// words(e, about)   the text on the card, as short as possible. `about`: { quick: name of the quick move, extra: damage added to the first
-//            strike, twice: every strike counts double }
+// words(e, about)   the text on the card, as short as possible. `about`: { quick: name of the quick move, extra: damage added to every
+//            hit, twice: every hit counts double }
 // full(e, a) everything it does, in sentences, in the order it happens. See `sentencesFor` for `a`
 // run(c, e)  c is the turn in progress, see `turn()` in logic.js: c.me and c.foe are the players, c.mon the acting monster
 // idle(c)    optional: true while it would do nothing at all. A move that is idle in every part cannot be used.
-import { CELLS, GEMS, H, ICE, RAINBOW, W, gemAt, isFrozen } from './board.js';
+import { CELLS, GEMS, GEM_NAMES, H, ICE, RAINBOW, W, gemAt, isFrozen } from './board.js';
 
-const NAMES = { F: 'fire', W: 'water', L: 'leaf', E: 'electric', C: 'cosmic' };
 const times = (n) => (n === 2 ? 'twice' : `${n} times`);
+/** '1 turn', '2 swaps' */
+export const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+/** 'your next turn', 'each of your next 3 turns' */
+export const coming = (n, own) => (n === 1 ? `${own} next turn` : `each of ${own} next ${n} turns`);
+/** '1 swap less in your next turn'. It adds up, but one is always left. */
+export const fewer = (n, own) => `${count(n, 'swap')} less in ${own} next turn${n > 1 ? ', but at least one' : ''}`;
 const total = (charge) => Object.values(charge).reduce((a, b) => a + b, 0);
 const chargeOf = (player) => player.team.reduce((sum, mon) => sum + total(mon.charge), 0);
 /** ': 18 now', as soon as there is a battle to count in. */
-const now = (a, count) => (a.owner ? `: ${count(a)} now` : '');
+const now = (a, value) => (a.owner ? `: ${value(a)} now` : '');
 
 /** Which gems a move takes off the board. They count for whoever takes them. `r(n)` is a random whole number below n. */
 const PATTERNS = {
   column: { words: () => 'collects a column', full: () => `Takes a random column off the board: ${H} gems.`, cells: ({ r }) => { const x = r(W); return Array.from({ length: H }, (_, y) => y * W + x); } },
   bottom: { words: () => 'collects the bottom row', full: () => `Takes the bottom row off the board: ${W} gems.`, cells: () => Array.from({ length: W }, (_, x) => (H - 1) * W + x) },
-  rows: { words: () => 'collects 2 rows', full: () => `Takes two rows next to each other off the board: ${2 * W} gems.`, cells: ({ r }) => { const y = r(H - 1); return Array.from({ length: 2 * W }, (_, i) => y * W + i); } },
+  rows: {
+    words: ({ n }) => (n === 1 ? 'collects a row' : `collects ${n} rows`),
+    full: ({ n }) => (n === 1 ? `Takes a random row off the board: ${W} gems.` : `Takes ${n} rows next to each other off the board: ${n * W} gems.`),
+    cells: ({ r }, { n }) => { const y = r(H + 1 - n); return Array.from({ length: n * W }, (_, i) => y * W + i); },
+  },
   random: { words: ({ n }) => `collects ${n} gems`, full: ({ n }) => `Takes ${n} random gems off the board.`, cells: ({ some }, { n }) => some(n, () => true) },
-  /** The square with the most gems this player can use. */
+  /** The square with the most gems this player can use, n cells wide and high. */
   area: {
-    words: () => 'collects 3×3 gems', full: (_, { you }) => `Takes a 3×3 square off the board, the one with the most gems ${you} can use.`,
-    cells: ({ cells, me, r }) => {
+    words: ({ n }) => `collects ${n}×${n} gems`, full: ({ n }, { you }) => `Takes a ${n}×${n} square off the board, the one with the most gems ${you} can use.`,
+    cells: ({ cells, me, r }, { n }) => {
       const wanted = new Set([...me.team.flatMap((mon) => Object.keys(mon.charge)), 'B', '*']);
       let best = [], most = -1;
-      for (let y = 0; y < H - 2; y++) for (let x = 0; x < W - 2; x++) {
-        const square = Array.from({ length: 9 }, (_, i) => (y + Math.floor(i / 3)) * W + x + (i % 3));
-        const n = square.filter((i) => wanted.has(gemAt(cells, i))).length;
-        if (n > most) { most = n; best = []; }
-        if (n === most) best.push(square);
+      for (let y = 0; y <= H - n; y++) for (let x = 0; x <= W - n; x++) {
+        const square = Array.from({ length: n * n }, (_, i) => (y + Math.floor(i / n)) * W + x + (i % n));
+        const good = square.filter((i) => wanted.has(gemAt(cells, i))).length;
+        if (good > most) { most = good; best = []; }
+        if (good === most) best.push(square);
       }
       return best[r(best.length)];
     },
   },
-  colour: { words: ({ gem }) => `collects all ${NAMES[gem]} gems`, full: ({ gem }, a) => `Takes every ${NAMES[gem]} gem off the board${now(a, ({ board }) => [...board.toUpperCase()].filter((c) => c === gem).length)}.`, cells: ({ cells }, { gem }) => cells.flatMap((_, i) => (gemAt(cells, i) === gem ? [i] : [])) },
+  colour: { words: ({ gem }) => `collects all ${GEM_NAMES[gem]} gems`, full: ({ gem }, a) => `Takes every ${GEM_NAMES[gem]} gem off the board${now(a, ({ board }) => [...board.toUpperCase()].filter((c) => c === gem).length)}.`, cells: ({ cells }, { gem }) => cells.flatMap((_, i) => (gemAt(cells, i) === gem ? [i] : [])) },
 };
 
 const healthBefore = (me, turns) => me.past.at(-1 - turns) ?? me.past[0] ?? 0;
 const matchesCount = (a) => `If that makes matches, they count for ${a.you} at once.`;
-/** Why the first hit is stronger than what is printed on the card. */
+/** Why a hit is stronger than what the roster says. */
 function countedIn({ next, rage, twice }) {
   const parts = [next > 0 && `+${next} for the next attack`, rage > 0 && `+${rage} for every attack`, twice && 'the double damage of the red moon'].filter(Boolean);
   return parts.length ? `That includes ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : '';
 }
 
 export const EFFECTS = {
-  // ---- damage. The first strike of a move takes the bonuses along.
+  // ---- damage. Every hit of a move takes the bonuses along.
   hit: {
     words({ hit, times: n = 1, leech, plus, grow, feast, pierce }, { extra = 0, twice = false }) {
       const f = twice ? 2 : 1;
       return [
-        n > 1 ? `${n} hits of ${hit * f}${extra ? `, the first +${extra * f}` : ''}` : `${(hit + extra) * f} damage`,
+        n > 1 ? `${n} hits of ${(hit + extra) * f}` : `${(hit + extra) * f} damage`,
         plus && ` plus ${twice ? 'twice ' : ''}your shield`, pierce && ' through shields',
         grow && `, +${grow * f} each use`, feast && `, +${feast * f} per enemy charge eaten`,
         leech && `, ${n > 1 ? 'each heals' : 'heals'} ${leech}`,
       ].filter(Boolean).join('');
     },
     full({ hit, times: n = 1, leech, plus, grow, feast, pierce }, a) {
-      const f = a.twice ? 2 : 1, first = (hit + a.extra) * f, to = a.mine ? '' : ' to you';
+      const f = a.twice ? 2 : 1, each = (hit + a.extra) * f, to = a.mine ? '' : ' to you';
       return [
-        n > 1 ? `Hits ${times(n)} for ${hit * f} damage each${to}.` : `Deals ${first} damage${to}${plus ? `, plus ${f} for each point of ${a.your} shield${now(a, ({ owner }) => first + owner.shield * f)}` : ''}${feast ? `, plus ${feast * f} for every charge ${a.foes} monsters hold${now(a, ({ enemy }) => first + feast * f * chargeOf(enemy))}` : ''}.`,
-        n > 1 && a.extra > 0 && `The first hit deals ${a.extra * f} more.`,
+        n > 1 ? `Hits ${times(n)} for ${each} damage each${to}.` : `Deals ${each} damage${to}${plus ? `, plus ${f} for each point of ${a.your} shield${now(a, ({ owner }) => each + owner.shield * f)}` : ''}${feast ? `, plus ${feast * f} for every charge ${a.foes} monsters hold${now(a, ({ enemy }) => each + feast * f * chargeOf(enemy))}` : ''}.`,
         countedIn(a),
         feast && 'Then all of that charge is gone.',
         plus && `${a.Your} shield stays.`,
@@ -80,8 +88,8 @@ export const EFFECTS = {
   },
   self: { words: ({ self }) => `${self} to yourself`, full: ({ self }, a) => [`${a.You} ${a.take} ${self} damage as well.`], run: (c, { self }) => c.hurt(c.me, self) },
   burn: {
-    words: ({ burn, turns }) => `burns ${burn} for ${turns} turns`,
-    full: ({ burn, turns }, a) => [`Sets ${a.foe} on fire: ${burn} damage at the start of each of ${a.their} next ${Math.min(9, turns + (a.enemy?.burning ?? 0))} turns.`],
+    words: ({ burn, turns }) => `burns ${burn} for ${count(turns, 'turn')}`,
+    full: ({ burn, turns }, a) => [`Sets ${a.foe} on fire: ${burn} damage at the start of ${coming(Math.min(9, turns + (a.enemy?.burning ?? 0)), a.their)}.`],
     run(c, { burn, turns }) { c.foe.burn = burn; c.status(c.foe, 'burning', Math.min(9, c.foe.burning + turns)); },
   },
 
@@ -101,21 +109,21 @@ export const EFFECTS = {
         n > 0 && countedIn(a),
       ];
     },
-    run(c, { payback }) { const n = Math.min(payback, c.me.hurt); c.mend(n); if (n) c.strike(n); },
+    run(c, { payback }) { const n = Math.min(payback, c.me.hurt); c.me.hurt -= n; c.mend(n); if (n) c.strike(n); }, // what is paid back is gone
     idle: ({ me }) => !me.hurt,
   },
   /** `past` ends with the start of this turn. */
   rewind: {
-    words: ({ rewind }) => `back to your health ${rewind} turns ago`,
-    full: ({ rewind }, a) => [`Brings ${a.your} health back to what it was ${rewind} turns ago, if that was more${a.owner ? `: ${healthBefore(a.owner, rewind)}` : ''}.`],
+    words: ({ rewind }) => `back to your health ${count(rewind, 'turn')} ago`,
+    full: ({ rewind }, a) => [`Brings ${a.your} health back to what it was ${count(rewind, 'turn')} ago, if that was more${a.owner ? `: ${healthBefore(a.owner, rewind)}` : ''}.`],
     run: (c, { rewind }) => c.mend(healthBefore(c.me, rewind) - c.me.hp),
   },
 
   // ---- the board
   clear: { words: (e) => PATTERNS[e.clear].words(e), full: (e, a) => [PATTERNS[e.clear].full(e, a), `They charge ${a.your} monsters and bring berries, as if ${a.you} had matched them.`], run: (c, e) => c.remove(PATTERNS[e.clear].cells(c, e), e.clear) },
   paint: {
-    words: ({ paint, n }) => (paint === '*' ? `${n} gems match anything` : `${n} gems turn into ${NAMES[paint]}`),
-    full: ({ paint, n }, a) => [`Turns ${n} random gems into ${paint === '*' ? 'rainbow gems, which match with any colour' : `${NAMES[paint]} gems`}.`, matchesCount(a)],
+    words: ({ paint, n }) => (paint === '*' ? `${n} gems match anything` : `${n} gems turn into ${GEM_NAMES[paint]}`),
+    full: ({ paint, n }, a) => [`Turns ${n} random gems into ${paint === '*' ? 'rainbow gems, which match with any colour' : `${GEM_NAMES[paint]} gems`}.`, matchesCount(a)],
     run(c, { paint, n }) {
       const to = paint === '*' ? RAINBOW : GEMS.indexOf(paint), at = c.some(n, (i) => ![paint, '*'].includes(gemAt(c.cells, i)));
       for (const i of at) c.cells[i] = to;
@@ -147,7 +155,7 @@ export const EFFECTS = {
     full: ({ drain }, a) => [drain === 'all' ? `${a.Foes} monsters lose all their charge${now(a, ({ enemy }) => chargeOf(enemy))}.` : `${a.Foes} monsters lose ${drain} charge, always where there is most of it.`],
     run: (c, { drain }) => c.drain(drain),
   },
-  slow: { words: ({ slow }) => `enemy gets ${slow} swap less`, full: ({ slow }, a) => [`${a.Foe} ${a.mine ? 'has' : 'have'} ${slow} swap less in ${a.their} next turn.`], run: (c, { slow }) => c.status(c.foe, 'slow', c.foe.slow + slow) },
+  slow: { words: ({ slow }) => `enemy gets ${count(slow, 'swap')} less`, full: ({ slow }, a) => [`${a.Foe} ${a.mine ? 'has' : 'have'} ${fewer(slow + (a.enemy?.slow ?? 0), a.their)}.`], run: (c, { slow }) => c.status(c.foe, 'slow', c.foe.slow + slow) },
   hold: {
     words: ({ hold }) => (hold === 1 ? 'no enemy moves next turn' : `no enemy moves for ${hold} turns`),
     full: ({ hold }, a) => [`For ${hold === 1 ? 'a turn' : `${hold} turns`} ${a.foes} monsters cannot use any moves.`, 'Swapping and evolving still work.'],
@@ -155,17 +163,17 @@ export const EFFECTS = {
   },
 
   // ---- my own turns
-  swaps: { words: ({ swaps }) => `+${swaps} swaps now`, full: ({ swaps }, a) => [`${a.You} ${a.have} ${swaps} more swaps this turn.`], run: (c, { swaps }) => c.swaps(swaps) },
-  haste: { words: ({ haste }) => `+1 swap for ${haste} turns`, full: ({ haste }, a) => [`${a.You} ${a.have} 1 more swap in each of ${a.own} next ${haste} turns.`], run: (c, { haste }) => c.status(c.me, 'haste', Math.min(6, c.me.haste + haste)) },
-  again: { words: () => 'another turn', full: (_, a) => [`After this turn ${a.you} ${a.have} another one.`], run: (c) => c.status(c.me, 'again', 1) },
-  next: { words: ({ next }) => `next attack +${next}`, full: ({ next }, a) => [`The first hit of ${a.your} next attack deals ${next} more damage, whichever monster makes it.`, a.owner?.next > 0 && `Together with what is waiting already: ${a.owner.next + next}.`], run: (c, { next }) => c.status(c.me, 'next', c.me.next + next) },
-  rage: { words: ({ rage }) => `attacks +${rage}`, full: ({ rage }, a) => [`From now on the first hit of every attack of ${a.your} monsters deals ${rage} more damage.`], run: (c, { rage }) => c.status(c.me, 'rage', c.me.rage + rage) },
-  fill: { words: () => 'fully charged', full: () => ['Fills this monster with charge, enough for either of its moves.'], run: (c) => c.fill() },
+  swaps: { words: ({ swaps }) => `+${count(swaps, 'swap')} now`, full: ({ swaps }, a) => [`${a.You} ${a.have} ${count(swaps, 'more swap')} this turn.`], run: (c, { swaps }) => c.swaps(swaps) },
+  haste: { words: ({ haste }) => `+1 swap for ${count(haste, 'turn')}`, full: ({ haste }, a) => [`${a.You} ${a.have} 1 more swap in ${coming(Math.min(6, haste + (a.owner?.haste ?? 0)), a.own)}.`], run: (c, { haste }) => c.status(c.me, 'haste', Math.min(6, c.me.haste + haste)) },
+  again: { words: () => 'another turn', full: (_, a) => [`After this turn ${a.you} ${a.have} another one.`], run: (c) => c.status(c.me, 'again', c.me.again + 1) },
+  next: { words: ({ next }) => `next attack +${next} per hit`, full: ({ next }, a) => [`Every hit of ${a.your} next attack deals ${next} more damage, whichever monster makes it.`, a.waiting > 0 && `Together with what is waiting already: ${a.waiting + next}.`], run: (c, { next }) => c.status(c.me, 'next', c.me.next + next) },
+  rage: { words: ({ rage }) => `+${rage} per hit`, full: ({ rage }, a) => [`From now on every hit of ${a.your} monsters deals ${rage} more damage.`], run: (c, { rage }) => c.status(c.me, 'rage', c.me.rage + rage) },
+  fill: { words: () => 'fully charged', full: () => ['Tops up this monster\'s charge until it can pay for either of its moves.'], run: (c) => c.fill() },
   /** Lasting: from now on the quick move strikes this often. See `effectsOf` in roster.js. */
   repeat: { words: ({ repeat }, { quick }) => `${quick} hits ${times(repeat)}`, full: ({ repeat }, { quick }) => [`From now on ${quick} hits ${times(repeat)} at once.`], run() {} },
   echo: {
-    words: () => 'repeats the last move',
-    full: (_, a) => ['Repeats the last move that anybody used, as if it were its own.', ...(a.last ? [`Right now that is ${a.last.name}.`, ...sentencesFor(a.last.effects, a)] : [a.owner && 'Nobody has used one yet, so it cannot be used.'])],
+    words: () => 'repeats the last attack',
+    full: (_, a) => ['Repeats the last attack that anybody used, as if it were its own.', ...(a.last ? [`Right now that is ${a.last.name}.`, ...sentencesFor(a.last.effects, a)] : [a.owner && 'Nobody has used one yet, so it cannot be used.'])],
     run: (c) => c.echo(), idle: ({ s }) => !s.lastMove,
   },
 };
@@ -175,8 +183,7 @@ export const kindOf = (e) => Object.keys(e).find((k) => Object.hasOwn(EFFECTS, k
 
 /** The words for a list of effects, first letter large. */
 export function wordsFor(effects, about = {}) {
-  let { extra } = about;
-  const text = effects.map((e) => { const words = EFFECTS[kindOf(e)].words(e, { ...about, extra }); if (e.hit) extra = 0; return words; }).join(', ');
+  const text = effects.map((e) => EFFECTS[kindOf(e)].words(e, about)).join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -189,14 +196,15 @@ export const people = (mine, name) => (mine
  * Everything a list of effects does, one sentence each, with the numbers of this moment. `a`:
  *   mine, name          is it one of the reader's own monsters? If not, whose is it?
  *   owner, enemy, board   whose monster it is, the other player and the gems, as in the state. Missing while choosing
- *   extra, next, rage, twice   damage added to the first hit, the two parts of it, and whether the red moon doubles it all
- *   quick, last         name of the quick move; the last move that was used, as { name, effects }
+ *   extra, next, rage, twice   damage added to every hit, the two parts of it, and whether the red moon doubles it all
+ *   quick, last         name of the quick move; the last attack that was used, as { name, effects }
  */
 export function sentencesFor(effects, a = {}) {
   const about = { extra: 0, next: 0, rage: 0, twice: false, ...a, ...people(a.mine ?? true, a.name) };
+  about.waiting ??= about.next; // of the bonus for the next attack, what these effects have not used up themselves
   return effects.flatMap((e) => {
     const said = EFFECTS[kindOf(e)].full(e, about).filter(Boolean);
-    if (e.hit || e.payback) Object.assign(about, { extra: 0, next: 0, rage: 0 }); // only the first hit takes them along
+    if (e.hit || e.payback) about.waiting = 0;
     return said;
   });
 }

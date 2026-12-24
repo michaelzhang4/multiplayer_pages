@@ -5,11 +5,10 @@ They were cut, filtered, made mono and evened out in level.
 
 | File | Recording | Pack |
 |---|---|---|
-| tap.wav | drop_004 | Interface Sounds |
+| tap.wav | die-throw-4 | Casino Audio |
 | no.wav | error_008 | Interface Sounds |
-| card.wav | card-place-1 | Casino Audio |
+| card.wav | bookPlace1 | RPG Audio |
 | dice.wav | dice-throw-3 | Casino Audio |
-| steps.wav | footstep00, footstep02 | RPG Audio |
-| switch.wav | switch11 | UI Audio |
+| switch.wav | switch_007 | Interface Sounds |
 
 `js/core/clips.js` says which effect plays which file. Everything else is made by `js/core/sound.js`.

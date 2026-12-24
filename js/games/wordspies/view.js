@@ -41,8 +41,6 @@ export function mount(root, api) {
   const stop = (t) => { clearTimeout(t); timers.delete(t); };
   const name = (seat) => (seat === me ? 'You' : api.players?.[seat]?.name || 'Partner');
   const upper = (i) => state.words[i].toUpperCase();
-  /** Not possible now. While my last move is on its way it may be the same press twice, so that stays silent. */
-  const no = () => { if (state && !state.over && !waiting) api.sound('error'); };
 
   // ------------------------------------------------------------ skeleton
 
@@ -89,11 +87,11 @@ export function mount(root, api) {
   const numbers = el('div', { class: 'ws-numbers', role: 'group', 'aria-label': 'Number', 'data-testid': 'numbers' }, NUMBERS.map((n) => el('button', {
     class: 'ws-number', type: 'button', 'data-testid': `number-${n}`, onmousedown: keepFocus, onclick: () => say(n),
   }, String(n))));
-  const stopButton = el('button', { class: 'ws-stop', type: 'button', 'data-testid': 'stop', onmousedown: keepFocus, onclick: () => (canStop(state, me) && !waiting ? send({ type: 'stop' }) : no()) }, 'Stop');
+  const stopButton = el('button', { class: 'ws-stop', type: 'button', 'data-testid': 'stop', onmousedown: keepFocus, onclick: () => (canStop(state, me) && !waiting ? send({ type: 'stop' }) : api.sound()) }, 'Stop');
   const desk = el('form', { class: 'ws-desk', onsubmit: (e) => {
     e.preventDefault();
     const { word, count } = parseClue(input.value);
-    if (count !== null) say(count); else { no(); if (canClue(state, me)) shake(word ? numbers : field); }
+    if (count !== null) say(count); else { api.sound(); if (canClue(state, me)) shake(word ? numbers : field); }
   } }, field, numbers, stopButton);
 
   const logList = el('ol', { class: 'ws-list', 'data-testid': 'log' });
@@ -240,6 +238,7 @@ export function mount(root, api) {
       if (groups.length && (e.type === 'stop' || e.kind === 'bystander')) groups.at(-1).closed = true;
     }
     render(logList, groups.reverse().map(({ clue: said, guesses }) => el('li', { class: said ? `by-${said.seat === me ? 'me' : 'partner'}` : 'by-both' },
+      said && el('p', { class: 'ws-whose' }, api.players?.[said.seat]?.name || `Player ${said.seat + 1}`),
       el('p', { class: 'ws-said' }, said ? [el('span', {}, said.word), el('b', {}, String(said.count))] : 'Sudden death'),
       guesses.length ? el('p', { class: 'ws-guesses' }, guesses.map((g) => el('span', { 'data-kind': g.kind }, svg(symbolSVG(g.kind), 'ws-mini'), state.words[g.i]))) : null)));
   }
@@ -272,7 +271,7 @@ export function mount(root, api) {
   function refuse({ error, at }) {
     hush();
     shake(field);
-    api.sound('error');
+    api.sound(); // seeing it is enough
     if (error === 'empty') return;
     field.classList.add('is-no');
     why.textContent = error === 'board' ? `${upper(at)} is on the board` : error === 'long' ? 'Too long' : 'One word only';
@@ -280,7 +279,7 @@ export function mount(root, api) {
   }
 
   function say(count) {
-    if (!canClue(state, me) || waiting) return no(); // the draft stays where it is
+    if (!canClue(state, me) || waiting) return api.sound(); // the draft stays where it is
     const { word, ...problem } = checkClue(state, parseClue(input.value).word);
     if (!word) return refuse(problem);
     hush();
@@ -328,8 +327,8 @@ export function mount(root, api) {
     paintCard(i);
   }
   function pick(i) {
-    if (!state || !canPick(state, me, i)) return no();
-    if (!waiting && performance.now() >= openAt) send({ type: 'guess', i });
+    api.sound(); // no click: what you hear is who it turns out to be
+    if (state && canPick(state, me, i) && !waiting && performance.now() >= openAt) send({ type: 'guess', i });
   }
 
   let finger = null, wasHeld = false; // { id, i, x, y, timer }
@@ -410,7 +409,6 @@ export function mount(root, api) {
       if (before.giver === null && e.seat === other) { turnOf(me, false); wrap.dataset.turn = 'partner'; } // either of us could have started; from now on it is really mine
     }
     if (e.type === 'guess') {
-      api.sound('card');
       if (e.kind === 'agent') {
         const k = finds().length - 1;
         unlit++;
@@ -418,11 +416,11 @@ export function mount(root, api) {
       }
       if (e.kind === 'bystander') {
         if (!state.over) { peek = e.i; later(() => { if (peek === e.i) peek = -1; paintCard(e.i); }, PEEK_MS); }
-        later(() => api.sound('steps'), 260);
+        later(() => api.sound('passer'), 260);
       }
       if (e.kind === 'assassin') later(() => api.sound('sting'), 260);
     }
-    if (before.left !== state.left) later(() => api.sound('bell'), e.kind === 'bystander' ? 760 : 120);
+    if (before.left !== state.left && e.kind !== 'bystander') later(() => api.sound('bell'), 120);
   }
 
   function result(aloud) {
@@ -470,7 +468,7 @@ export function mount(root, api) {
     paintSign();
   }, () => {});
   paintTeam();
-  const offPlayers = api.onPlayers(() => { paintTeam(); if (state) { for (const c of cards) c.look = ''; paintCity(); paintSign(); paintBoard(); } });
+  const offPlayers = api.onPlayers(() => { paintTeam(); if (state) { for (const c of cards) c.look = ''; paintCity(); paintSign(); paintBoard(); paintLog(); } });
 
   return {
     update,

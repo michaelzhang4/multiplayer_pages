@@ -130,7 +130,7 @@ api.send(type, payload, { volatile = false } = {})   // side-channel to the part
 api.on(type, (payload) => {}): off                   // receive it (payload only; it always comes from the partner)
 api.onPlayers((players) => {}): off                  // name/colour/connection changed
 api.toast(text, { tone: 'info' | 'good' | 'bad', ms })
-api.sound(name)                 // win lose card error … and the sounds of each game's own world (EFFECTS in js/core/sound.js). See "Sound"
+api.sound(name)                 // win lose card … and the sounds of each game's own world (EFFECTS in js/core/sound.js). No name: silence. See "Sound"
 api.result({ tone: 'win' | 'lose' | 'neutral', title, subtitle }) // standard end panel: Play again / Change game / View board
 api.rematch()                   // game over: restarts for both at once. Mid-game: asks the partner first
 api.lobby()                     // back to game selection for both (confirms if mid-game)
@@ -138,8 +138,10 @@ api.lobby()                     // back to game selection for both (confirms if 
 
 `volatile` messages may be dropped or thinned; use them for cursors and hover. Everything else is reliable and ordered.
 
-**Sound.** The shell clicks for every button (`js/core/shell/sound.js`), in the games too, unless it is `aria-disabled` or a sound of the game follows
-at once. So a game plays only what belongs to its own world, and `error` for a move that is not possible. It never plays `click` itself.
+**Sound.** The shell clicks for every button (`js/core/shell/sound.js`), in the games too, unless it is `aria-disabled` or the game answers at once. So a
+game plays only what belongs to its own world, and never `click` itself. A move that is not allowed makes no sound, because you see it: `api.sound()`
+without a name says that this was the answer, so the shell stays silent too. Keep sounds low and soft, above all those that follow a click: no hiss, no
+beeps, nothing that slides upwards. `tests/e2e/sound.mjs` measures how loud each one is.
 
 **Whose turn it is.** A game with turns shows it in its own world, not in a small label:
 1. You see it without reading. On your turn the light of the scene is on your side; on your partner's turn it is on theirs, and your controls go
@@ -192,7 +194,8 @@ Browsers keep files from GitHub Pages for about ten minutes, so after a deploy t
 `js/config.js` whenever two versions could no longer play together**: a changed message, rule or state. The first message each way carries it
 (`hello` and `hi` as `v`; the answer to a different number is `{ t: 'version', v }`, a shape that must never change). If the numbers differ, no
 game data is exchanged, both players are asked to refresh, and the session emits `version`. The Refresh button fetches every file again past the
-browser cache. A running match is kept.
+browser cache. A running match goes on if it is the guest who had the older version. A host who comes back with a new number drops it, because the
+state of one version may not fit the rules of another; the chosen game, its options and the guest stay.
 
 Trust model: friends. The host's machine necessarily knows hidden information; the UI never shows it.
 

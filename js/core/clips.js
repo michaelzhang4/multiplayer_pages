@@ -1,6 +1,6 @@
 // Recorded sounds (sounds/SOURCES.md) for the effects you hear most. They are decoded as soon as the page loads, so the very first click has the
 // same sound as every later one. If a file is missing, the effect of the same name in sound.js stands in.
-const FILES = { click: 'tap', flag: 'tap', unflag: 'tap', pop: 'tap', card: 'card', error: 'no', toggle: 'switch', steps: 'steps', dice: 'dice' };
+const FILES = { click: 'tap', flag: 'tap', unflag: 'tap', pop: 'tap', card: 'card', error: 'no', toggle: 'switch', dice: 'dice' };
 const buffers = new Map();
 
 async function load(file) {

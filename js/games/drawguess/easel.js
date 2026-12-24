@@ -138,11 +138,11 @@ export function createEasel({ ink, tool, sound, onInk }) {
     if (t.mode === 'fill' && !erase) return pour(x, y, t.c);
     try { node.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
     let left = Infinity;
-    if (twist === 'ink' && !erase) { left = INK_LIMIT - inkUsed(drawing) - t.d * t.d; if (left <= 0) return sound('error'); }
+    if (twist === 'ink' && !erase) { left = INK_LIMIT - inkUsed(drawing) - t.d * t.d; if (left <= 0) return; }
     pen = { id: e.pointerId, c: erase ? 0 : t.c, s: t.s, d: t.d, f: erase ? rules.flags & ~FLAG.rainbow : rules.flags, x, y, tip: [x, y], t: e.timeStamp, way: 0, left, gap: Math.max(14, t.d * 1.5), from: null };
     if (twist === 'straight') { pen.from = [x, y]; return wake(); }
     const end = twist === 'line' ? lastEnd() : null; // one line: it goes on where it stopped
-    if (!ink.draw.begin(pen.c, pen.s, pen.f, end ? point(...end) + point(x, y) : point(x, y))) { pen = null; return sound('error'); }
+    if (!ink.draw.begin(pen.c, pen.s, pen.f, end ? point(...end) + point(x, y) : point(x, y))) { pen = null; return; }
     wake();
   }
 
@@ -152,7 +152,7 @@ export function createEasel({ ink, tool, sound, onInk }) {
     let points = '';
     for (const one of all.length ? all : [e]) points += take(at(one), one.timeStamp);
     if (points && !ink.draw.more(points)) return lift(false);
-    if (pen.left <= 0) { sound('error'); return lift(false); }
+    if (pen.left <= 0) return lift(false);
     wake();
   }
 
@@ -201,7 +201,7 @@ export function createEasel({ ink, tool, sound, onInk }) {
     const colour = twist === 'rainbow' ? RAINBOW[drawing.ops.length % RAINBOW.length] : c;
     let ok = ink.draw.fill(colour, point(x, y));
     if (ok && twist === 'mirror') ok = ink.draw.fill(colour, point(W - x, y));
-    sound(ok ? 'splash' : 'error');
+    if (ok) sound('splash');
     onInk();
     wake();
   }

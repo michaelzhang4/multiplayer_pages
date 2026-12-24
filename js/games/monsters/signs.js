@@ -1,21 +1,20 @@
 // Everything that is still running, as a chip: a sign, a number, and one dot for each turn it has left. And what its card says.
 import { el } from '../../core/dom.js';
 import { SIGNS } from './art.js';
-import { people } from './effects.js';
+import { coming, count, fewer, people } from './effects.js';
 
-const turns = (n) => (n === 1 ? '1 turn' : `${n} turns`);
-const coming = (n, p) => (n === 1 ? `${p.own} next turn` : `each of ${p.own} next ${n} turns`);
+const turns = (n) => count(n, 'turn');
 
 /** key -> (n, p, burn) => [sign, number beside it, turns left (0: until it is used), title, what it means now]. `p`: see `people` in effects.js */
 const RUNNING = {
-  burning: (n, p, burn) => ['flame', burn ? `−${burn}` : '', n, `On fire for ${turns(n)}`, `${p.You} ${p.take} ${burn} damage at the start of ${coming(n, p)}.`],
-  slow: (n, p) => ['swap', `−${n}`, 1, `${n} swap less`, `${p.You} ${p.have} ${n} swap less in ${p.own} next turn.`],
-  haste: (n, p) => ['swap', '+1', n, `1 more swap for ${turns(n)}`, `${p.You} ${p.have} 1 more swap in ${coming(n, p)}.`],
+  burning: (n, p, burn) => ['flame', burn ? `−${burn}` : '', n, `On fire for ${turns(n)}`, `${p.You} ${p.take} ${burn} damage at the start of ${coming(n, p.own)}.`],
+  slow: (n, p) => ['swap', `−${n}`, 1, `${count(n, 'swap')} less`, `${p.You} ${p.have} ${fewer(n, p.own)}.`],
+  haste: (n, p) => ['swap', '+1', n, `1 more swap for ${turns(n)}`, `${p.You} ${p.have} 1 more swap in ${coming(n, p.own)}.`],
   held: (n, p) => ['snow', '', n, `No moves for ${turns(n)}`, `${p.Your} monsters cannot use any moves for ${turns(n)}.`, 'Swapping and evolving still work.'],
-  again: (n, p) => ['again', '', 0, 'Another turn', `After this turn ${p.you} ${p.have} another one.`],
+  again: (n, p) => ['again', '', n > 1 ? n : 0, n > 1 ? `${n} more turns` : 'Another turn', `After this turn ${p.you} ${p.have} ${n > 1 ? `${n} more` : 'another one'}.`],
   double: () => ['double', '', 0, 'Gems count twice', 'Until this turn ends every gem counts twice, for charge and for berries.'],
-  next: (n, p) => ['sword', `+${n}`, 0, `Next attack +${n}`, `The first hit of ${p.your} next attack deals ${n} more damage, whichever monster makes it.`],
-  rage: (n, p) => ['sword', `+${n}`, 0, `Every attack +${n}`, `The first hit of every attack of ${p.your} monsters deals ${n} more damage.`],
+  next: (n, p) => ['sword', `+${n}`, 0, `Next attack +${n} per hit`, `Every hit of ${p.your} next attack deals ${n} more damage, whichever monster makes it.`],
+  rage: (n, p) => ['sword', `+${n}`, 0, `+${n} per hit`, `Every hit of ${p.your} monsters deals ${n} more damage.`],
 };
 export const KEYS = Object.keys(RUNNING);
 

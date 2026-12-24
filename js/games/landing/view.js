@@ -36,7 +36,7 @@ export function mount(root, api) {
   let alarm = 0, shownResult = false, dead = false;
   const timers = new Set();
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!dead) fn(); }, ms); timers.add(t); return t; };
-  const name = (seat) => { const full = api.players?.[seat]?.name || 'Partner'; return seat === me ? 'You' : full.length > 11 ? `${full.slice(0, 9)}…` : full; };
+  const name = (seat) => (seat === me ? 'You' : api.players?.[seat]?.name || 'Partner');
   const again = (node, cls, ms = 420) => { node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls); later(() => node.classList.remove(cls), ms); };
 
   // ------------------------------------------------------------ skeleton
@@ -131,23 +131,16 @@ export function mount(root, api) {
 
   const kindOf = (e) => (e.type === 'place' && e.slot ? SLOTS[e.slot].kind : '');
 
-  /** One event in as few words as possible. Names are untrusted, so this only ever ends up in text nodes. */
+  /** One event in as few words as possible; where it does not fit, the name gives way. Names are untrusted, so this only ever ends up in text nodes. */
   function words(e) {
-    const who = name(e.seat);
-    switch (e.type) {
-      case 'roll': return `${who} rolled`;
-      case 'reroll': return `${who} rolled a die again`;
-      case 'place': {
-        const kind = kindOf(e);
-        if (kind === 'axis') return `${who} put ${e.value} on the axis`;
-        if (kind === 'engine') return e.speed ? `Speed ${e.speed}` : `${who} put ${e.value} on the engines`;
-        if (kind === 'radio') return `${who} radioed ${e.value}`;
-        if (kind === 'coffee') return `${who} made coffee`;
-        const done = kind === 'gear' ? state.gear.filter(Boolean).length : state[kind];
-        return kind ? `${GROUPS[kind]} ${done} of ${kind === 'flaps' ? 4 : 3}` : '';
-      }
-      default: return '';
-    }
+    const kind = kindOf(e), did = (what) => [el('span', { class: 'lp-news__who' }, name(e.seat)), el('span', {}, ` ${what}`)];
+    if (e.type === 'roll') return did('rolled');
+    if (e.type === 'reroll') return did('rolled a die again');
+    if (kind === 'axis') return did(`put ${e.value} on the axis`);
+    if (kind === 'engine') return e.speed ? `Speed ${e.speed}` : did(`put ${e.value} on the engines`);
+    if (kind === 'radio') return did(`radioed ${e.value}`);
+    if (kind === 'coffee') return did('made coffee');
+    return kind && `${GROUPS[kind]} ${kind === 'gear' ? state.gear.filter(Boolean).length : state[kind]} of ${kind === 'flaps' ? 4 : 3}`;
   }
 
   // ------------------------------------------------------------ the panel
@@ -316,7 +309,7 @@ export function mount(root, api) {
 
   // ------------------------------------------------------------ my moves
 
-  const no = (node) => { again(node, 'is-no'); api.sound('error'); };
+  const no = (node) => { again(node, 'is-no'); api.sound(); };
 
   /** `aria-disabled` keeps the shell from answering a press with its click while nothing would come of it. */
   function wake(on) {
@@ -427,7 +420,7 @@ export function mount(root, api) {
       banks[role].classList.toggle('is-turn', on);
       root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat: p.seat, mark: on ? 'turn' : null, label: on ? (rolling ? 'to roll' : p.seat === me ? 'your turn' : 'their turn') : '' } }));
     }
-    news.textContent = state.over?.won ? '' : words(state.last); // after a landing nothing hangs in front of the airport
+    render(news, state.over?.won ? null : words(state.last) || null); // after a landing nothing hangs in front of the airport
   }
 
   // ------------------------------------------------------------ the world outside

@@ -130,7 +130,7 @@ export function mount(root, api) {
   const news = el('p', { class: 'mm-news', role: 'status', 'aria-live': 'polite', 'data-testid': 'news' });
   const ledger = el('section', { class: 'mm-ledger', 'aria-label': 'Round result', 'data-testid': 'ledger', hidden: true });
   const dock = el('div', { class: 'mm-dock', 'data-result-dock': '' });
-  const past = createHistory({ me, name, onToggle: (open) => wrap.toggleAttribute('data-past', open) });
+  const past = createHistory({ me, nameOf: (seat) => api.players?.[seat]?.name || `Player ${seat + 1}`, onToggle: (open) => wrap.toggleAttribute('data-past', open) });
   const fx = el('div', { class: 'mm-fx', 'aria-hidden': 'true' });
 
   const city = el('div', { class: 'mm-ground', html: citySVG() });
@@ -342,7 +342,7 @@ export function mount(root, api) {
   }
 
   function shake(node) {
-    api.sound('error');
+    api.sound();
     node.classList.remove('is-no'); void node.offsetWidth; node.classList.add('is-no');
     later(() => node.classList.remove('is-no'), 420);
   }

@@ -81,6 +81,12 @@ const settled = (page) => page.evaluate(async () => {
   await Promise.all(nodes().flatMap((n) => n.getAnimations().map((a) => a.finished.catch(() => {}))));
   for (let same = 0, last = ''; same < 4;) { await frame(); const now = where(); same = now === last ? same + 1 : 0; last = now; }
 });
+/** The picture once two shots in a row are the same: under load Chrome sharpens small lights a moment later. */
+async function shot(page) {
+  let last = await page.getByTestId('guide-picture').screenshot();
+  for (let k = 0; k < 6; k++) { const now = await page.getByTestId('guide-picture').screenshot(); if (now.equals(last)) break; last = now; }
+  return last;
+}
 const at = (page) => page.evaluate(() => [...document.querySelectorAll('.guide-dot')].findIndex((d) => d.getAttribute('aria-current') === 'page') + 1);
 const isOpen = (page) => page.locator('dialog').count().then(Boolean);
 const closes = (page) => page.locator('dialog').waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
@@ -124,7 +130,7 @@ async function check({ id, name }) {
       places[key] ??= fixed;
       for (const [part, b] of Object.entries(fixed)) { const off = Math.max(...Object.entries(b).map(([side, v]) => Math.abs(v - places[key][part][side]))); if (off > .5) wrong.push(`${part} is not where it was on page 1, by ${off.toFixed(1)} px`); }
       for (const text of wrong) { const what = `page ${n}: ${text}`; found.set(what, [...found.get(what) ?? [], SCREENS[key].join('×')]); }
-      if (key === 'desk') { await host.locator('.guide').screenshot({ path: `.tmp/guide/${id}-${n}.png` }); pictures.push(await host.getByTestId('guide-picture').screenshot()); }
+      if (key === 'desk') { await host.locator('.guide').screenshot({ path: `.tmp/guide/${id}-${n}.png` }); pictures.push(await shot(host)); }
       if (key === 'phone') await host.locator('.guide').screenshot({ path: `.tmp/guide/phone/${id}-${n}.png` });
     }
     await size('desk');
@@ -160,7 +166,7 @@ async function check({ id, name }) {
   for (let n = 1; n <= pages; n++) {
     await settled(host);
     assert.equal(await at(host), n, `${name}: a key turns the page`);
-    const off = await differ(host, pictures[n - 1], await host.getByTestId('guide-picture').screenshot());
+    const off = await differ(host, pictures[n - 1], await shot(host));
     if (off) bad(`page ${n} looks different in a match (${off}): an id that the game uses too?`);
     await host.keyboard.press('ArrowRight');
   }

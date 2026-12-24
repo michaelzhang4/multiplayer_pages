@@ -2,7 +2,9 @@
 let sound = null;
 const ready = import('../sound.js').then((m) => { sound = m.sound; return sound; }, () => null);
 
-export const play = (name) => { try { sound?.play(name); } catch (err) { console.warn('sound', err); } };
+let answers = 0; // how often somebody said what is to be heard
+/** Without a name nothing is heard, not even the click below: for a move that is not allowed, where you see it anyway. */
+export const play = (name) => { answers++; if (name) try { sound?.play(name); } catch (err) { console.warn('sound', err); } };
 export const isMuted = () => !!sound?.muted;
 export const setMuted = (on) => { sound?.setMuted(on); };
 export const whenSoundReady = (fn) => ready.then((s) => { if (s) fn(s); });
@@ -11,6 +13,6 @@ export const whenSoundReady = (fn) => ready.then((s) => { if (s) fn(s); });
 document.addEventListener('click', (e) => {
   const button = e.target.closest?.('button, [role="button"], a[href], summary, select');
   if (!button || button.getAttribute('aria-disabled') === 'true') return;
-  const before = sound?.asked;
-  setTimeout(() => { if (sound?.asked === before) play('click'); }, 25);
+  const before = answers;
+  setTimeout(() => { if (answers === before) play('click'); }, 25);
 }, true);

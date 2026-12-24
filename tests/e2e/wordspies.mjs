@@ -214,6 +214,8 @@ const spyOn = (frame) => frame.evaluate(async () => {
 const shown = (frame, id) => part(frame, id).isVisible();
 const count = (frame, name) => frame.evaluate((name) => window.heard.filter((x) => x === name).length, name);
 const hears = (frames, name, n = 1) => Promise.all(frames.map((f) => becomes(() => count(f, name), n, `the sound "${name}"`)));
+/** What these seats hear from now on. */
+const since = async (frames) => { const from = await Promise.all(frames.map((f) => f.evaluate(() => window.heard.length))); return () => Promise.all(frames.map((f, k) => f.evaluate((n) => window.heard.slice(n), from[k]))); };
 const becomes = async (what, want, text) => { for (const end = Date.now() + 9000; Date.now() < end;) { if (JSON.stringify(await what()) === JSON.stringify(want)) return; await pause(25); } assert.deepEqual(await what(), want, text); };
 
 try {
@@ -255,6 +257,7 @@ try {
   await ana.waitForSelector(`[data-testid="partner-pointer"][data-at="${spots[3]}"]:not([hidden])`, { timeout: 9000 });
   await snap(page, 'harness-thinking', 500);
   for (const i of [spots[0], spots[4], 12]) await part(ana, `word-${i}`).hover();
+  const quiet = await since([ana]);
   await part(ana, `word-${spots[0]}`).click({ button: 'right', force: true });
   await part(ana, `word-${spots[0]}`).click({ force: true });
   await pause(350);
@@ -263,12 +266,14 @@ try {
   const told = (await ana.evaluate(() => window.sent)).map(([type]) => type);
   assert.deepEqual([...new Set(told)], ['ws.typing'], 'where the giver points never leaves their page');
   assert.deepEqual((await table(seats)).marks, [spots[1]], 'and the giver cannot set flags or guess');
-  await hears([ana], 'error');
+  assert.deepEqual(await quiet(), [[]], 'and nothing is heard either');
   console.log('ok  typing sign, kept draft, flags for both, pointer in one direction only');
 
+  const right = await since(seats);
   t = await guess(seats, 1, spots[0]);
   await checkScreen(t, seats);
   await hears(seats, 'lamp');
+  assert.deepEqual(await right(), [['lamp'], ['lamp']], 'all there is to hear is the light going on');
   assert.equal(await part(ben, 'news').textContent(), `You found ${t.words[spots[0]].toUpperCase()}`);
   assert.equal(await part(ana, 'news').textContent(), `Ben found ${t.words[spots[0]].toUpperCase()}`);
   await part(ben, `word-${spots[2]}`).hover();
@@ -289,9 +294,10 @@ try {
   await wakes([[620], [620]]);
   t = await guess(seats, 0, both);
   assert.deepEqual([t.phase, t.giver, t.tried[both]], ['clue', 0, [true, false]]);
-  await hears(seats, 'steps');
+  await hears(seats, 'passer');
   assert.equal(await part(ben, 'news').textContent(), `Ana tried ${t.words[both].toUpperCase()}`);
   await pause(1300);
+  assert.deepEqual(await Promise.all(seats.map((f) => count(f, 'bell'))), [1, 1], 'the clock struck when Ben stopped, not for a passer-by');
   await checkScreen(t, seats);
   t = await say(seats, 0, free(t), 9);
   t = await guess(seats, 1, both);
@@ -348,7 +354,7 @@ try {
   await part(ana, 'clue-input').press('Enter');
   await pause(200);
   assert.equal((await table(seats)).last.n, 0);
-  assert.deepEqual(await ana.evaluate(() => window.heard), Array(9).fill('error'), 'the same low "no" for each of them, without a click on top');
+  assert.deepEqual(await ana.evaluate(() => window.heard), [], 'seeing it is enough');
 
   // 3. Quick fingers: a double click is one clue, and a click in the first 300 ms was aimed at the moment before.
   await part(ana, 'clue-input').fill(free(t));
