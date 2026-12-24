@@ -507,7 +507,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     debug: {
       killDirect: () => direct?.debug.kill() ?? 0,
       blockDirect: (on) => direct?.debug.block(on),
-      dropSockets: () => brokers?.sockets.forEach((s) => s.socket?.close()),
+      dropSockets: () => brokers?.sockets.forEach((s) => s.socket?.onclose?.()), // as if the line was cut: close() alone waits up to a minute for the server
       openSockets: () => (brokers?.inUse ?? 0) + (direct?.debug.sockets() ?? 0),
       info: () => ({
         epoch, status, brokers: brokers?.sockets.map((s) => `${new URL(s.url).hostname}:${s.open ? 'open' : 'closed'}`),

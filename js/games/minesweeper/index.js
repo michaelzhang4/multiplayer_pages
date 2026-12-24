@@ -20,16 +20,7 @@ export default {
     { key: 'mines', label: 'Mines', type: 'range', min: LIMITS.mines[0], max: LIMITS.mines[1], step: 1, default: 40, showIf: custom },
     { key: 'noGuess', label: 'No guessing', type: 'toggle', default: false, hint: 'Boards you can finish by logic alone. Very dense custom boards may still need luck.' },
   ],
-  rules: [
-    'You share one board and both play at the same time. Open every tile that has no mine.',
-    'A number tells you how many mines touch that tile.',
-    'Click to open, right-click to flag. On a phone, tap to open and hold to flag.',
-    'Click an open number that has all its flags to open the tiles around it.',
-    'The first tile you open is always safe.',
-    'You each have one life. Hit a mine and you become a ghost: you can still watch, point and draw.',
-    'You win if either of you clears the board. You lose when both of you are out.',
-    'Press D to draw on the board, F to flag, arrow keys and Space to play from the keyboard.',
-  ],
+  guide: () => import('./guide.js'),
   logic: { setup, reduce, view, isOver },
   mount,
 };

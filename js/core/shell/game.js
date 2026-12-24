@@ -52,7 +52,7 @@ export function runMatch({ root, session, match, onState }) {
   };
 
   offs.push(session.on('state', (state, info) => {
-    onState?.(state);
+    onState?.(state, info);
     guard('update', () => game?.update(state, info));
   }));
   offs.push(session.on('side', (type, payload) => { for (const fn of [...(channels.get(type) ?? [])]) guard(`on(${type})`, () => fn(payload)); }));

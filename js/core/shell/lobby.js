@@ -1,12 +1,12 @@
 // The room between games: who is here, the invite link, which game, its options, start.
 import { APP_NAME, PALETTE } from '../../config.js';
-import { GAMES, listGames } from '../../games/registry.js';
+import { listGames } from '../../games/registry.js';
 import { el, render } from '../dom.js';
 import { adoptAssigned, getProfile } from '../profile.js';
-import { modal, rulesList } from '../ui.js';
 import { connectionChip } from './connection.js';
 import { env, roomLink } from './env.js';
 import { flagIcon, flagStyles } from './flags.js';
+import { howToPlay } from './guide.js';
 import { icon } from './icons.js';
 import { canShare, copyLink, shareLink } from './invite.js';
 import { loadGame } from './loader.js';
@@ -83,7 +83,7 @@ export function createLobby({ session, code, onLeave }) {
   const pickButtons = new Map(games.map((g) => [g.id, gameButton(g, (id) => session.pick(id))]));
   const detail = el('div', { class: 'detail' });
   const start = el('button', { type: 'button', class: 'btn btn--primary btn--big start', 'data-testid': 'start-game', onclick: () => session.start() });
-  const rulesButton = el('button', { type: 'button', class: 'btn', 'data-testid': 'how-to-play', onclick: () => def && modal({ title: `How to play ${GAMES.find((g) => g.id === shownGame)?.name}`, body: rulesList(def.rules) }) }, icon('help'), 'How to play');
+  const rulesButton = el('button', { type: 'button', class: 'btn', 'data-testid': 'how-to-play', onclick: () => howToPlay(shownGame) }, icon('help'), 'How to play');
 
   async function openBox(id) {
     shownGame = id; def = null; form = null;

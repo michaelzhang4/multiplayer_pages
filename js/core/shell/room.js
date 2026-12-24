@@ -1,13 +1,15 @@
 // One room from connecting to leaving: transport, session, and which screen is on (lobby, game or a message).
-import { APP_NAME, PALETTE } from '../../config.js';
+import { PALETTE } from '../../config.js';
 import { GAMES } from '../../games/registry.js';
 import { el, render } from '../dom.js';
 import { getProfile } from '../profile.js';
 import { createSession } from '../session.js';
-import { modal, rulesList, toast } from '../ui.js';
+import { modal, toast } from '../ui.js';
+import { createAttention } from './attention.js';
 import { env, goTo, reloadFresh } from './env.js';
 import { flagsReady, flagStyles } from './flags.js';
 import { runMatch } from './game.js';
+import { howToPlay } from './guide.js';
 import { createRoom } from './home.js';
 import { forgetRoom, identify } from './identity.js';
 import { copyLink } from './invite.js';
@@ -54,6 +56,7 @@ export async function openRoom(app, code, { signal, reopen }) {
   let closed = false;  // the host ended the room
   let outdated = false; // the two pages run different versions of the site
   let bannerTimer = 0;
+  const attention = createAttention();
   const partner = () => session.players[session.other];
 
   // ---- screens
@@ -73,17 +76,20 @@ export async function openRoom(app, code, { signal, reopen }) {
   });
 
   const showMatch = (match) => show(() => {
-    const bar = createTopbar({ session, onHelp: help, onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
+    const bar = createTopbar({ session, onHelp: () => howToPlay(match.game), onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
     const banner = el('div', { class: 'banner', role: 'status', 'data-testid': 'partner-away', hidden: true });
     const prompt = el('div', { class: 'prompt panel', role: 'alertdialog', 'aria-label': 'Restart?', 'data-testid': 'ask', hidden: true });
     const root = el('div', { class: 'game-root', dataset: { game: match.game } });
     const stage = el('main', { class: 'stage' }, root, prompt);
     render(app, bar.node, banner, stage);
-    const run = runMatch({ root, session, match, onState: (s) => { debug.state = s; } });
+    // Whose turn it is comes from the game (`mp:seat`). What the first paint says is no news, so it makes no sound.
+    let quiet = false;
+    root.addEventListener('mp:seat', (e) => { if (e.detail?.seat === session.seat) attention.turn(e.detail.mark === 'turn', quiet); });
+    const run = runMatch({ root, session, match, onState: (s, info) => { debug.state = s; quiet = info.initial; queueMicrotask(() => { quiet = false; }); } });
     running = { ...run, banner, prompt, stage };
     debug.api = run.api;
     paintBanner();
-    return { kind: 'match', destroy() { run.destroy(); bar.destroy(); clearTimeout(bannerTimer); running = null; debug.api = null; debug.state = null; } };
+    return { kind: 'match', destroy() { run.destroy(); bar.destroy(); attention.turn(false); clearTimeout(bannerTimer); running = null; debug.api = null; debug.state = null; } };
   });
 
   /** Back to the lobby or the game after a message took the screen. */
@@ -94,11 +100,6 @@ export async function openRoom(app, code, { signal, reopen }) {
   }
 
   // ---- actions
-
-  function help() {
-    const { def, game } = session.match ?? {};
-    if (def) modal({ title: `How to play ${GAMES.find((g) => g.id === game).name}`, body: rulesList(def.rules) });
-  }
 
   async function restart() {
     if (!session.match) return;
@@ -140,10 +141,6 @@ export async function openRoom(app, code, { signal, reopen }) {
     }, AWAY_BANNER_MS);
   }
 
-  const baseTitle = APP_NAME;
-  const onVisible = () => { if (!document.hidden) document.title = baseTitle; };
-  document.addEventListener('visibilitychange', onVisible);
-
   session.on('version', () => {
     outdated = true;
     showMessage('Refresh to play together', 'You and your partner have different versions of this page. Both of you, press Refresh. A game in progress is kept.', [
@@ -152,7 +149,7 @@ export async function openRoom(app, code, { signal, reopen }) {
   session.on('joined', () => {
     if (outdated) { outdated = false; showCurrent(); } // the partner has refreshed and we match again
     const text = `${partner().name} is here`;
-    if (document.hidden) document.title = `● ${text}`;
+    attention.note(text);
     play('turn');
     if (screen?.kind !== 'match') toast(text, { tone: 'good' });
     if (session.isHost && env.auto && !session.match) {
@@ -220,9 +217,8 @@ export async function openRoom(app, code, { signal, reopen }) {
 
   return {
     close() {
-      document.removeEventListener('visibilitychange', onVisible);
-      document.title = baseTitle;
       screen?.destroy?.();
+      attention.destroy();
       session.close();
       release();
       if (window.__mp === debug) delete window.__mp;

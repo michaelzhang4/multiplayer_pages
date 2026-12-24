@@ -44,6 +44,248 @@ const checks = {
   },
   async 'a guest that sends junk of every kind (minesweeper)'() { await junk('minesweeper'); },
   async 'a guest that sends junk of every kind (Hanabi)'() { await junk('hanabi'); },
+  async 'a host that poisons every card, price, number and list it sends (Metal Market)'() {
+    const r = await room('metals');
+    await r.host.evaluate((EVIL) => {
+      const t = window.__mp.transport, real = t.send.bind(t);
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const books = [0, 1].map(() => ({ coins: { copper: Array(500).fill(EVIL), gold: EVIL }, extras: Array(500).fill({ size: EVIL, value: EVIL }), jellies: 1e9 }));
+      const tally = { reason: EVIL, bloom: EVIL, totals: [EVIL, 1e300], winner: 1, by: '__proto__', books };
+      const sale = { type: 'sell', seat: 0, metal: EVIL, count: 1e9, coins: Array(500).fill(EVIL), bonus: { size: EVIL, value: EVIL } }, swap = { type: 'swap', seat: 0, slots: [EVIL, -1, 1e9, 2], took: Array(500).fill(EVIL), gave: [EVIL, 'jelly', 'gold'] };
+      const kinds = [
+        (v, n) => ({ ...leaves(v), last: { ...leaves(v.last), n } }), (v) => leaves(v), () => ({}), () => ({ last: null, market: null, hand: {}, theirs: null, prices: [] }),
+        (v, n) => ({ ...v, market: Array(500).fill(EVIL), hand: Array(500).fill('gold'), jellies: 1e9, prices: { gold: Array(500).fill(9) }, last: { ...sale, n } }),
+        (v, n) => ({ ...v, hand: EVIL, theirs: { cards: 1e9, chips: 1e9, extras: 1e9 }, last: { ...swap, n } }), (v, n) => ({ ...v, last: { n, type: '__proto__', seat: EVIL } }), (v, n) => ({ ...v, last: { ...swap, seat: 1, n } }),
+        (v, n) => ({ ...v, log: Array(5000).fill(sale), last: { ...sale, n } }), (v, n) => ({ ...v, log: [...Array(200).fill({ ...swap, seat: EVIL }), EVIL, null, { type: EVIL }, { ...sale, bonus: EVIL, coins: EVIL }], last: { ...swap, n } }), (v, n) => ({ ...v, log: EVIL, last: { ...swap, n } }),
+        (v, n) => ({ ...v, tally, wins: [EVIL, 1e9], over: null, last: { ...sale, n } }), (v, n) => ({ ...v, tally, log: Array(5000).fill(sale), over: { winner: EVIL }, last: { ...sale, n } }),
+      ];
+      t.send = (m, o) => { if (m?.t === 'view') window.honest = m; return real(m, o); };
+      window.forge = (k) => { const { honest } = window, make = kinds[k]; if (make) real({ ...honest, v: honest.v + k + 1, state: make(honest.state, honest.state.last.n + k + 1) }); return !!make; };
+    }, EVIL);
+    // One honest move, then every kind of poison in its envelope. The list of past trades is open and shows all of it.
+    await r.guest.click('[data-testid="history-button"]');
+    const [seat, n] = await r.host.evaluate(() => [window.__mp.state.turn, window.__mp.state.last.n]);
+    await (seat ? r.guest : r.host).evaluate((n) => window.__mp.api.dispatch({ type: 'gather', n }), n);
+    await r.host.waitForFunction(() => window.honest, null, { timeout: 8000 });
+    for (let k = 0; await r.host.evaluate((k) => window.forge(k), k); k++) { await r.guest.waitForTimeout(500); assert.deepEqual(await damage(r.guest), none); }
+    assert.equal(await r.guest.evaluate(() => window.__mp.state.over?.winner), EVIL, 'the poison really arrived');
+    await r.guest.waitForTimeout(4000); // chips fly, the result opens line by line
+    assert.deepEqual(await damage(r.guest), none);
+    assert.ok(await r.guest.evaluate(() => { const all = document.querySelectorAll('.g-metals *').length; return all > 100 && all < 6000; }), 'the table is still there, and no list was endless');
+    assert.deepEqual(r.errors.guest, []);
+    await r.close();
+  },
+  async 'a guest that sends junk of every kind (Metal Market)'() { await junk('metals'); },
+  async 'a host that sends every kind of wrong table (Word Spies)'() {
+    const r = await room('wordspies'), said = [];
+    r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
+    await r.host.evaluate((EVIL) => {
+      const t = window.__mp.transport, real = t.send.bind(t), many = (v, n = 500) => Array(n).fill(v);
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const evil = { type: 'guess', seat: EVIL, i: EVIL, kind: EVIL }, hit = (i) => ({ n: i + 1, type: 'guess', seat: 0, i, kind: 'agent' }), clue = { seat: 0, word: EVIL.repeat(9), count: EVIL };
+      const kinds = [(s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, words: many(EVIL), key: many(EVIL), last: { n, type: 'clue', seat: EVIL, word: EVIL, count: EVIL } }),
+        (s, n) => ({ ...s, clue, marks: [EVIL, -1, 1e9, 3, 3], last: { ...clue, type: 'clue', n } }), (s, n) => ({ ...s, clue: null, last: { n, type: 'guess', seat: 5, i: 1e9, kind: '__proto__' } }),
+        (s, n) => ({ ...s, found: many(EVIL), tried: EVIL, turns: 1e9, left: -5, done: null, log: many({ ...evil, n: 1 }, 20000), last: { ...evil, n } }), (s, n) => ({ ...s, found: many(0, 25), log: Array.from({ length: 25 }, (_, i) => hit(i)), last: { ...hit(24), n } }),
+        (s) => leaves(s), () => EVIL, () => [], () => ({}), (s, n) => ({ ...s, giver: EVIL, phase: 'guess', last: { n, type: '__proto__' } }),
+        (s, n) => ({ ...s, phase: 'over', keys: [EVIL, null], over: { won: EVIL, reason: EVIL, i: EVIL, spies: EVIL }, last: { ...evil, n } }), (s, n) => ({ ...s, phase: 'over', keys: [many(EVIL), many('agent')], over: { won: true, reason: '__proto__', i: -1, spies: 1e300 }, last: { ...hit(3), n } }),
+        (s, n) => ({ ...s, last: { n, type: 'stop', seat: 1 } })]; // the end, taken back before it is on screen
+      let good = null;
+      t.send = (m, o) => { if (m?.t === 'view') good = m; return real(m, o); };
+      window.forge = (k) => { if (!kinds[k]) return false; real({ ...good, v: 1e6 + k, state: kinds[k](good.state, 1000 + k) }); return true; };
+      window.goodAgain = () => real({ ...good, v: 2e6 });
+      window.__mp.api.dispatch({ type: 'clue', word: 'zigzag', count: 2 });
+    }, EVIL);
+    await r.guest.waitForFunction(() => window.__mp.state.last.n === 1);
+    for (let k = 0; await r.host.evaluate((k) => window.forge(k), k); k++) {
+      await r.host.evaluate((EVIL) => { for (const v of [EVIL, null, -1, 99, 2.5, [], {}, '3', [[EVIL]]]) { window.__mp.api.send('ws.at', v); window.__mp.api.send('ws.typing', v); } }, EVIL);
+      await r.guest.waitForTimeout(250);
+      assert.deepEqual(await damage(r.guest), none, `table ${k}`);
+    }
+    await r.guest.waitForTimeout(3500); // the result opens, lights fly
+    assert.deepEqual(await damage(r.guest), none);
+    await r.host.evaluate(() => window.goodAgain());
+    await r.guest.waitForFunction(() => document.querySelectorAll('.g-wordspies .ws-card[data-face="word"]').length === 25 && document.querySelector('[data-testid="clue"]').textContent === 'zigzag2');
+    assert.ok(await r.guest.evaluate(() => document.querySelectorAll('.g-wordspies *').length) < 4000, 'no list was endless');
+    assert.deepEqual([r.errors.guest, said], [[], []]);
+    await r.close();
+  },
+  async 'a guest that sends junk of every kind (Word Spies)'() { await junk('wordspies'); },
+  async 'a guest that makes moves that are not theirs (Word Spies)'() {
+    const r = await room('wordspies'), state = () => r.host.evaluate(() => JSON.stringify(window.__mp.state));
+    await r.host.evaluate(() => window.__mp.api.dispatch({ type: 'clue', word: 'zigzag', count: 2 }));
+    await r.guest.waitForFunction(() => window.__mp.state.last.n === 1);
+    const before = await state();
+    await r.guest.evaluate((EVIL) => {
+      const { api } = window.__mp;
+      for (const a of [{ type: 'clue', word: EVIL, count: 1 }, { type: 'clue', word: 'umbrella', count: 1 }, { type: 'stop' }, { type: 'guess', i: EVIL }, { type: 'guess', i: 99 }, { type: 'guess', i: '3' }, { type: 'guess', i: [3] }, { type: 'mark', i: 3, on: EVIL }, { type: 'mark', i: -1, on: true }, { type: '__proto__' }, { type: 'reveal' }]) api.dispatch(a);
+      for (const v of [EVIL, null, -1, 99, 2.5, [], {}, '3', [[EVIL]], { at: EVIL }]) { api.send('ws.at', v); api.send('ws.typing', v); }
+    }, EVIL);
+    await r.host.waitForTimeout(900);
+    assert.equal(await state(), before, 'none of it counts');
+    assert.deepEqual(await damage(r.host), none);
+    assert.deepEqual(await r.host.evaluate(() => ['partner-pointer', 'typing'].map((id) => document.querySelector(`[data-testid="${id}"]`).hidden)), [true, true]);
+    assert.equal(await r.guest.evaluate(() => window.__mp.state.keys), null, 'and the other key stays where it is');
+    assert.deepEqual(r.errors.host, []);
+    await r.close();
+  },
+  async 'a host that sends every kind of wrong state, and ink that is not ink (Draw and Guess)'() {
+    const r = await room('drawguess'), said = [];
+    r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
+    await r.host.evaluate((EVIL) => {
+      const t = window.__mp.transport, real = t.send.bind(t), many = (v, n = 500) => Array(n).fill(v);
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const g = { id: 1, text: EVIL, hot: true, hit: 0 }, w = { d: 1, artist: 0, twist: 'flip', kind: EVIL, lit: true, text: EVIL, best: many(EVIL) }, card = { kind: EVIL, text: EVIL };
+      const kinds = [(s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, total: 1e9, wall: many(w, 9000), guesses: many(g, 9000), last: { n, type: 'found', how: EVIL } }),
+        (s, n) => ({ ...s, phase: 'draw', artist: 0, d: 5, twist: EVIL, parts: many({ found: true, text: EVIL }), guesses: many(g), last: { n, type: 'guess', id: EVIL } }),
+        (s, n) => ({ ...s, phase: 'draw', artist: 1, d: 6, twist: '__proto__', word: EVIL, parts: [{ found: EVIL, text: EVIL }], endsAt: EVIL, last: { n, type: '__proto__' } }),
+        (s, n) => ({ ...s, phase: 'draw', artist: 0, d: 7, endsAt: 1e300, limit: EVIL, guesses: [{ ...g, id: 1e300 }, { ...g, id: -5 }, { ...g, text: [EVIL] }, EVIL, null], last: { n, type: 'pick' } }),
+        (s, n) => ({ ...s, phase: 'choose', artist: 1, deal: EVIL, cards: many(card), last: { n, type: 'cards' } }), (s, n) => ({ ...s, phase: 'choose', artist: 1, cards: [{ kind: '__proto__', text: EVIL }, { ...card, text: [EVIL] }, card], last: { n, type: 'back' } }),
+        (s, n) => ({ ...s, phase: 'choose', wall: [w, w, { ...w, d: 2, lit: EVIL, twist: '__proto__' }], last: { n, type: 'found', seat: EVIL } }), (s) => leaves(s), () => EVIL, () => [], () => ({}), () => null,
+        (s, n) => ({ ...s, phase: 'over', total: EVIL, wall: [w, { ...w, d: 2, artist: EVIL, best: [EVIL, {}, 5] }], last: { n, type: 'found' } })];
+      let good = null;
+      t.send = (m, o) => { if (m?.t === 'view') good = m; return real(m, o); };
+      window.forge = (k) => { if (!kinds[k]) return false; real({ ...good, v: 1e6 + k, state: kinds[k](good.state, 1000 + k) }); return true; };
+      window.badInk = () => {
+        const { api, state } = window.__mp, line = 'AAAA____'.repeat(1400);
+        for (const d of [state.d, 1, 5, 6, 7, EVIL]) {
+          for (const v of [1, 2, 3, 1e9, EVIL]) for (const k of ['b', 'p', 'e', 'f', 'u', 'c', 'have', 'want', 'snap', '__proto__', EVIL]) for (const x of [EVIL, null, -1, 1e9, {}, [EVIL], 'AAA', 'A'.repeat(30000)]) api.send('dg', { k, g: state.tag, d, v, c: x, s: x, f: x, p: x, l: x, q: 1, i: x, n: x });
+          for (let v = 1; v < 160; v++) api.send('dg', { k: v % 2 ? 'b' : 'e', g: state.tag, d, v, c: 1 + (v % 14), s: 3, f: 4, p: line }); // far more than a drawing may hold
+        }
+        for (const m of [EVIL, null, 5, [], {}]) api.send('dg', m);
+      };
+    }, EVIL);
+    await [r.host, r.guest][await r.host.evaluate(() => window.__mp.state.artist)].evaluate(() => window.__mp.api.dispatch({ type: 'cards', deal: window.__mp.state.deal }));
+    await r.guest.waitForFunction(() => window.__mp.state.last.n === 1);
+    for (let k = 0; await r.host.evaluate((k) => window.forge(k), k); k++) {
+      if (k === 2 || k === 4) await r.host.evaluate(() => window.badInk());
+      await r.guest.waitForTimeout(300);
+      const lag = await r.guest.evaluate(() => { const at = performance.now(); return new Promise((ok) => setTimeout(() => ok(performance.now() - at), 0)); });
+      assert.ok(lag < 2500, `the page still answers (${Math.round(lag)} ms)`);
+      assert.deepEqual(await damage(r.guest), none, `state ${k}`);
+    }
+    await r.guest.waitForTimeout(3500); // drawings fly, the exhibition opens
+    assert.deepEqual(await damage(r.guest), none);
+    assert.ok(await r.guest.evaluate(() => { const all = document.querySelectorAll('.g-drawguess *').length; return all > 60 && all < 4000; }), 'the room is still there, and no list was endless');
+    assert.deepEqual([r.errors.guest, said], [[], []]);
+    await r.close();
+  },
+  async 'a guest that sends junk of every kind (Draw and Guess)'() { await junk('drawguess'); },
+  async 'a guest that draws on my paper and makes moves that are not theirs (Draw and Guess)'() {
+    const r = await room('drawguess'), state = () => r.host.evaluate(() => JSON.stringify(window.__mp.state)), n = (k) => Promise.all([r.host, r.guest].map((p) => p.waitForFunction((k) => window.__mp.state.last.n >= k, k)));
+    if (await r.host.evaluate(() => window.__mp.state.artist) === 1) { await r.guest.evaluate(() => window.__mp.api.dispatch({ type: 'pick', deal: 1, card: 0 })); await n(1); await r.host.evaluate(() => window.__mp.api.dispatch({ type: 'giveup', d: window.__mp.state.d })); await n(2); }
+    await r.host.evaluate(() => window.__mp.api.dispatch({ type: 'pick', deal: window.__mp.state.deal, card: 0 }));
+    await r.guest.waitForFunction(() => window.__mp.state.phase === 'draw');
+    const before = await state();
+    await r.guest.evaluate((EVIL) => {
+      const { api, state: s } = window.__mp;
+      for (let v = 1; v < 9; v++) for (const k of ['b', 'p', 'e', 'f', 'u', 'c', 'snap']) api.send('dg', { k, g: s.tag, d: s.d, v, c: 4, s: 3, f: 0, p: 'JJJJTTTT', i: 0, n: 1 });
+      api.send('dg', { k: 'have', g: s.tag, l: [[s.d, 1e9]], q: 1 });
+      api.send('dg', { k: 'snap', g: s.tag, d: s.d, v: 1e9, i: 0, n: 1, s: 'sE30JJJJTTTT' });
+      for (const a of [{ type: 'cards', deal: 1 }, { type: 'pick', deal: 1, card: 0 }, { type: 'back', d: s.d }, { type: 'tick', d: s.d, id: 1, part: 0 }, { type: 'flame', d: s.d, id: 1 }, { type: 'time', d: s.d }, { type: 'guess', d: s.d, text: { EVIL } }, { type: 'guess', d: s.d, text: '\u202e \u0000' }, { type: '__proto__' }]) api.dispatch(a);
+    }, EVIL);
+    await r.host.waitForTimeout(700);
+    assert.equal(await state(), before, 'none of it counts');
+    assert.equal(await r.host.evaluate(() => { const c = document.querySelector('[data-testid="dg-ink"]'); return new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer).some((v) => v); }), false, 'the paper is still white');
+    await r.guest.evaluate((EVIL) => window.__mp.api.dispatch({ type: 'guess', d: window.__mp.state.d, text: EVIL.repeat(3) }), EVIL);
+    await r.host.waitForFunction(() => window.__mp.state.guesses.length === 1);
+    assert.deepEqual([await damage(r.host), await damage(r.guest)], [none, none]);
+    assert.ok(await r.host.evaluate(() => window.__mp.state.guesses[0].text.length <= 60));
+    assert.deepEqual(await r.guest.evaluate(() => [window.__mp.state.word, window.__mp.state.cards, window.__mp.state.parts.map((p) => p.text)]), [null, null, [null]], 'the word stays where it is');
+    assert.deepEqual(r.errors.host, []);
+    await r.close();
+  },
+  async 'a host that sends every kind of wrong cockpit (Land the Plane)'() {
+    const r = await room('landing'), said = [];
+    r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
+    await r.host.evaluate((EVIL) => {
+      const t = window.__mp.transport, real = t.send.bind(t), many = (v, n = 500) => Array(n).fill(v);
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const die = { id: EVIL, value: EVIL }, put = { seat: EVIL, die: EVIL, value: EVIL }, placed = Object.fromEntries(['axis-p', 'engine-c', 'coffee-2', 'gear-1', '__proto__', EVIL].map((slot) => [slot, put]));
+      const place = { type: 'place', seat: 0, die: 1, slot: 'engine-p', value: EVIL, speed: EVIL, tilt: EVIL, on: EVIL };
+      const kinds = [(s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, airport: EVIL, traffic: many(1e9), pos: 1e9, dice: [many(die), many({ id: 2, value: 1e9 })], again: EVIL, placed, last: { ...place, n } }),
+        (s, n) => ({ ...s, tilt: 1e300, speed: EVIL, gear: EVIL, flaps: EVIL, brakes: -5, coffee: EVIL, rerolls: EVIL, round: EVIL, phase: 'place', turn: 1, rolled: EVIL, last: { ...place, slot: EVIL, n } }),
+        (s, n) => ({ ...s, dice: { 0: EVIL, 1: EVIL }, last: { ...place, slot: '__proto__', die: EVIL, seat: EVIL, n } }), (s, n) => ({ ...s, last: { n, type: '__proto__', seat: EVIL } }), (s) => leaves(s), () => EVIL, () => [], () => ({}),
+        (s, n) => ({ ...s, over: { won: EVIL, reason: EVIL }, speed: EVIL, brakes: EVIL, last: { ...place, n } }), (s, n) => ({ ...s, over: { won: true, reason: '__proto__' }, last: { ...place, n } }), (s, n) => ({ ...s, over: EVIL, last: { n, type: EVIL } })];
+      let good = null;
+      t.send = (m, o) => { if (m?.t === 'view') good = m; return real(m, o); };
+      window.forge = (k) => { if (!kinds[k]) return false; real({ ...good, v: 1e6 + k, state: kinds[k](good.state, 1000 + k) }); return true; };
+      window.goodAgain = () => real({ ...good, v: 2e6 });
+      window.__mp.api.dispatch({ type: 'roll' });
+    }, EVIL);
+    await r.guest.waitForFunction(() => window.__mp.state.last.n === 1);
+    for (let k = 0; await r.host.evaluate((k) => window.forge(k), k); k++) { await r.guest.waitForTimeout(250); assert.deepEqual(await damage(r.guest), none, `cockpit ${k}`); }
+    await r.guest.locator('[data-testid="result"]').waitFor({ timeout: 15000 }); // the whole accident plays, sparks and all
+    assert.deepEqual(await damage(r.guest), none);
+    await r.host.evaluate(() => window.goodAgain());
+    await r.guest.waitForFunction(() => document.querySelectorAll('.g-landing .lp-slot').length === 20 && document.querySelector('[data-testid="roll"]').checkVisibility() && document.querySelector('.lp-rung.is-now').textContent === '6000');
+    assert.ok(await r.guest.evaluate(() => document.querySelectorAll('.g-landing *').length) < 3000, 'no list was endless');
+    assert.deepEqual([r.errors.guest, said], [[], []]);
+    await r.close();
+  },
+  async 'a guest that sends junk, and moves that are not theirs (Land the Plane)'() {
+    await junk('landing');
+    const r = await room('landing'), state = () => r.host.evaluate(() => JSON.stringify(window.__mp.state));
+    for (const p of [r.guest, r.host]) await p.evaluate(() => window.__mp.api.dispatch({ type: 'roll' }));
+    for (const p of [r.host, r.guest]) await p.waitForFunction(() => window.__mp.state.phase === 'place');
+    const before = await state();
+    await r.guest.evaluate((EVIL) => {
+      const { api, state: { dice } } = window.__mp, mine = dice[1][0], place = { type: 'place', die: 0, slot: 'coffee-1', value: mine.value };
+      for (const a of [place, { ...place, slot: 'axis-p' }, { ...place, slot: EVIL }, { ...place, slot: '__proto__' }, { ...place, die: EVIL }, { ...place, value: EVIL }, { ...place, seat: 0 }, { type: 'roll' }, { type: 'pass', die: 0 }, { type: 'reroll', die: EVIL }, { type: 'reroll', die: 9 }, { type: '__proto__' }, { type: 'reroll', die: { valueOf: 0 } }]) api.dispatch(a);
+    }, EVIL);
+    await r.host.waitForTimeout(900);
+    assert.equal(await state(), before, 'none of it counts: it is the pilot\'s turn');
+    assert.deepEqual(await damage(r.host), none);
+    assert.deepEqual(await r.guest.evaluate(() => window.__mp.state.dice[0]), [0, 1, 2, 3].map((id) => ({ id })), 'and the pilot\'s dice stay hidden');
+    assert.deepEqual(r.errors.host, []);
+    await r.close();
+  },
+  async 'a host that sends every kind of wrong battle (Monster Match)'() {
+    const r = await room('monsters'), said = [];
+    r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
+    await pickMonsters(r);
+    await r.guest.click('[data-testid="history"]'); // the past turns are open and show all of it
+    await r.host.evaluate((EVIL) => {
+      const { transport, state: good, session } = window.__mp, many = (v, n = 500) => Array(n).fill(v), id = good.players[0].team[0].id;
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const all = Object.fromEntries(['a', 'b', 'board', 'by', 'chain', 'berries', 'groups', 'gain', 'gem', 'cells', 'm', 'k', 'id', 'evolved', 'charge', 'seat', 'n', 'block', 'hp', 'max', 'shield', 'why', 'lost', 'key', 'left', 'swaps', 'again'].map((k) => [k, EVIL]));
+      const steps = ['swap', 'clear', 'paint', 'ice', 'thaw', 'shuffle', 'renew', 'fire', 'echo', 'hit', 'heal', 'max', 'shield', 'steal', 'drain', 'status', 'swaps', 'evolve', 'eat', 'fill', 'turn', '__proto__', EVIL].flatMap((t) => [{ ...all, t }, { t }]);
+      const acts = [{ kind: 'fire', id: EVIL, k: EVIL }, { kind: 'evolve', id: '__proto__' }, { kind: EVIL, id }, { kind: 'fire', id, k: 9, dmg: EVIL, heal: 1e300, signs: [[EVIL, 3], ['__proto__', 1], ['burning', EVIL], ['steal', 1e9], EVIL] }, { kind: 'match', dmg: 5 }, EVIL, null];
+      const monster = { id: EVIL, evolved: EVIL, used: EVIL, charge: { [EVIL]: 3, F: EVIL } }, more = { hp: 1e300, max: EVIL, shield: 1e9, berries: 99, burning: 1e9, burn: EVIL, held: EVIL, slow: -3, again: 1e9, past: many(EVIL) };
+      const kinds = [(s, n) => ({ ...s, last: { ...s.last, n, type: 'end', steps: [] } }), (s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, last: { n, type: 'fire', seat: 0, id: EVIL, steps } }),
+        (s, n) => ({ ...s, log: many({ n: EVIL, seat: EVIL, gems: { F: EVIL, [EVIL]: 3, '*': 1e9, W: 4 }, burn: EVIL, acts }, 3000), last: { n, type: 'end', seat: EVIL, steps: many(EVIL, 9000) } }), (s, n) => ({ ...s, log: many({ n: 1, seat: 1, gems: many(EVIL), acts: many(acts[3], 5000) }), last: { n, type: '__proto__', steps: EVIL } }),
+        (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, ...more })), swaps: 1e9, turns: EVIL, lastMove: { id: EVIL, k: EVIL }, last: { n, type: 'swap', seat: 0, steps: many(steps[2], 40) } }),
+        (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, team: [monster, { ...monster, id: '__proto__' }, ...p.team] })), board: EVIL.repeat(9), last: { n, type: 'swap', seat: 0, steps: [] } }), (s, n) => ({ ...s, phase: 'pick', offer: many(EVIL), players: EVIL, last: { n, type: 'pick', id: EVIL, seat: 0, steps: EVIL } }),
+        (s, n) => ({ ...s, phase: EVIL, turn: EVIL, board: EVIL, last: { n, type: 'fire', seat: 1, steps: steps.toReversed() } }), () => ({}), () => ({ last: null, players: [], log: {} }), (s) => leaves(s), (s, n) => ({ ...s, phase: 'over', winner: EVIL, last: { n, type: 'fire', seat: 0, steps: [] } })];
+      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'monsters', options: { health: EVIL }, round: 1, startingSeat: 0, v, n: 0, over: false, state });
+      window.forge = (k, t) => { if (!kinds[k]) return false; send(t, (t === 'view' ? 1e6 : 2e6) + k, kinds[k](structuredClone(good), 1000 + k)); return true; };
+      window.goodAgain = () => send('match', 3e6, good);
+    }, EVIL);
+    // As something that has just happened, which is played, and as a snapshot, which is shown at once.
+    for (const way of ['view', 'match']) for (let k = 0; await r.host.evaluate(([k, way]) => window.forge(k, way), [k, way]); k++) { await r.guest.waitForTimeout(250); assert.deepEqual(await damage(r.guest), none, `${way} ${k}`); }
+    await r.guest.waitForTimeout(3000);
+    assert.deepEqual(await damage(r.guest), none);
+    await r.host.evaluate(() => window.goodAgain());
+    await r.guest.waitForFunction(() => document.querySelectorAll('.g-monsters [data-cell]').length === 42 && document.querySelectorAll('.g-monsters .mm-mon').length === 4 && document.querySelector('[data-testid="hp-mine"]').textContent > 100);
+    assert.ok(await r.guest.evaluate(() => document.querySelectorAll('.g-monsters *').length) < 9000, 'no list was endless');
+    assert.deepEqual([r.errors.guest, said], [[], []]);
+    await r.close();
+  },
+  async 'a guest that sends junk, and moves that are not theirs (Monster Match)'() {
+    await junk('monsters');
+    const r = await room('monsters'), state = () => r.host.evaluate(() => JSON.stringify(window.__mp.state));
+    await pickMonsters(r);
+    if (await r.host.evaluate(() => window.__mp.state.turn)) { await r.guest.evaluate(() => window.__mp.api.dispatch({ type: 'end' })); await r.host.waitForFunction(() => window.__mp.state.turn === 0); }
+    const before = await state();
+    await r.guest.evaluate(async (EVIL) => {
+      const { api, state } = window.__mp, { legal } = await import(new URL('js/games/monsters/logic.js', document.baseURI));
+      for (const a of [...legal(state), { type: 'pick', id: state.offer[5] }, { type: 'pick', id: EVIL }, { type: 'swap', a: EVIL, b: 1 }, { type: 'swap', a: -1, b: 1e9 }, { type: 'swap', a: [3], b: '4' }, { type: 'fire', m: EVIL, k: 0 }, { type: 'fire', m: 0, k: '__proto__' }, { type: 'evolve', m: EVIL }, { type: 'evolve', m: { EVIL } }, { type: '__proto__' }, { type: EVIL }, EVIL, null, 5]) api.dispatch(a);
+    }, EVIL);
+    await r.host.waitForTimeout(900);
+    assert.equal(await state(), before, 'none of it counts: it is the host\'s turn');
+    assert.deepEqual(await damage(r.host), none);
+    assert.deepEqual(r.errors.host, []);
+    await r.close();
+  },
   async 'the page refuses inline code even if markup got in'() {
     const p = await browser.newPage();
     await p.goto(base);
@@ -53,6 +295,17 @@ const checks = {
     await p.close();
   },
 };
+
+/** Four honest picks, and the battle is on the screen of both. */
+async function pickMonsters({ host, guest }) {
+  for (const p of [host, guest]) await p.evaluate(() => { window.__mp.speed = 8; }); // the playback, see pace.js
+  for (let n = 0; n < 4; n++) {
+    const { turn, offer } = await host.evaluate(() => window.__mp.state);
+    await [host, guest][turn].evaluate((id) => window.__mp.api.dispatch({ type: 'pick', id }), offer[n]);
+    for (const p of [host, guest]) await p.waitForFunction((n) => window.__mp.state.last.n === n, n + 1);
+  }
+  for (const p of [host, guest]) await p.waitForSelector('.g-monsters[data-phase="battle"][data-awake="true"]');
+}
 
 async function junk(game) {
   const r = await room(game);

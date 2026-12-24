@@ -2,7 +2,8 @@
 // The view only ever knows what view(state, seat) reveals. Every control stays where it is and one click is one move.
 import { clamp, el, render } from '../../core/dom.js';
 import { COPIES, FUSES, MAX_CLUES, RANKS, SUITS, legal, suitMax, touched } from './logic.js';
-import { burstSVG, fuseSVG, lanternSVG, symbolSVG } from './art.js';
+import { burstSVG, fuseSVG, lampSVG, lanternSVG, symbolSVG } from './art.js';
+import { createFireworks } from './fireworks.js';
 
 /** My controls wake up this long after the turn becomes mine: a click aimed at the moment before must not cost a card. */
 const WAKE_MS = 300;
@@ -34,8 +35,13 @@ export function mount(root, api) {
     return node;
   };
 
-  const whoPartner = el('span', { class: 'hb-who__name' }), turnPartner = el('span', { class: 'hb-turn' });
-  const turnMine = el('span', { class: 'hb-turn' });
+  /** A paper lantern hangs at each hand. The one of whoever is to move burns and says so. */
+  const lamp = (whose) => {
+    const words = el('span', { class: 'hb-turn' });
+    return { words, node: el('div', { class: `hb-lamp hb-lamp--${whose}`, 'data-testid': `lantern-${whose}` }, el('span', { class: 'hb-lamp__art', html: lampSVG(`hb-lamp-${whose}`) }), words) };
+  };
+  const lampMine = lamp('mine'), lampPartner = lamp('partner'), light = () => el('i', { class: 'hb-light' });
+  const whoPartner = el('span', { class: 'hb-who__name' });
   const handPartner = el('div', { class: 'hb-hand', role: 'group' });
   const handMine = el('div', { class: 'hb-hand', role: 'group', 'aria-label': 'Your hand' });
   const pad = el('div', { class: 'hb-pad', role: 'group', 'aria-label': 'Hints', 'data-testid': 'hint-pad' },
@@ -58,16 +64,17 @@ export function mount(root, api) {
   const wrap = el('div', { class: 'g-hanabi hb' },
     el('div', { class: 'hb-layout' },
       el('section', { class: 'hb-zone hb-zone--partner' },
-        el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner), turnPartner),
-        handPartner, pad),
+        el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner, el('span', { class: 'hb-who__rest' }, "'s hand"))),
+        light(), handPartner, pad, lampPartner.node),
       el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky),
       news,
       el('section', { class: 'hb-zone hb-zone--mine' },
-        el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--me' }), el('span', { class: 'hb-who__name' }, 'Your hand')), turnMine, historyButton),
-        handMine, pass),
+        el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--me' }), el('span', { class: 'hb-who__name' }, 'Your hand')), historyButton),
+        handMine, pass, light(), lampMine.node),
       el('div', { class: 'hb-dock', 'data-result-dock': '' })), // at the end the result goes where the buttons were, so both hands stay in view
     history, fx);
   root.append(wrap);
+  const works = createFireworks(fx, () => calm.matches);
 
   const columns = Object.fromEntries(SUITS.map((suit) => {
     const burst = el('div', { class: 'hb-fw__burst' }), label = el('div', { class: 'hb-fw__label' }), tally = el('div', { class: 'hb-tally' });
@@ -186,27 +193,22 @@ export function mount(root, api) {
         label('deck', state.deck, 'card')));
   }
 
-  function paintSky() {
+  /** @param {string|null} due  colour whose newest ring stays dark until its card has landed, see land() */
+  function paintSky(due) {
     for (const suit of SUITS) {
       const upTo5 = (n) => clamp(Math.trunc(Number(n)) || 0, 0, 5); // goes into markup below, see vetted()
       const col = columns[suit], height = upTo5(state.fireworks[suit]), top = upTo5(suitMax(state, suit));
-      const gone = RANKS.map((r) => state.discard.filter((c) => c.suit === suit && c.rank === r).length);
-      const key = JSON.stringify([height, top, gone]);
+      const used = RANKS.map((r) => state.discard.filter((c) => c.suit === suit && c.rank === r).length + Number(r <= height));
+      const key = JSON.stringify([height, top, used]);
       if (key === col.key) continue;
       col.key = key;
-      col.node.dataset.height = height;
       col.node.classList.toggle('is-complete', height === 5);
-      col.node.classList.toggle('is-capped', top < 5);
       col.burst.innerHTML = burstSVG(suit, height, top);
+      if (suit === due) col.burst.querySelectorAll('.hb-ring')[height - 1]?.classList.add('is-new');
       col.label.innerHTML = `${symbolSVG(suit)}<b>${height}</b>`;
-      col.tally.innerHTML = RANKS.map((r, i) => {
-        // One cell per copy: filled = discarded, outlined = played, plain = still around.
-        const cells = Array.from({ length: COPIES[r] }, (_, k) => (k < gone[i] ? `<i class="is-gone">${r}</i>`
-          : k === gone[i] && r <= height ? `<i class="is-played">${r}</i>` : `<i class="is-left">${k ? '' : r}</i>`)).join('');
-        return `<span class="${gone[i] === COPIES[r] ? 'is-dead' : ''}">${cells}</span>`;
-      }).join('');
-      const lost = RANKS.flatMap((r, i) => (gone[i] ? [`${gone[i]} of ${COPIES[r]} ${r}s`] : []));
-      col.node.setAttribute('aria-label', `${capital(suit)}: ${height} of ${top}. Discarded: ${lost.length ? lost.join(', ') : 'none'}.`);
+      // One box per card. It fills when that card is played or discarded; the empty ones are still in the deck or in a hand.
+      col.tally.innerHTML = RANKS.map((r, i) => `<span>${Array.from({ length: COPIES[r] }, (_, k) => `<i${k < used[i] ? ' class="is-used"' : ''}>${r}</i>`).join('')}</span>`).join('');
+      col.node.setAttribute('aria-label', `${capital(suit)}: ${height} of ${top}. ${RANKS.map((r, i) => `${r}: ${used[i]} of ${COPIES[r]} used`).join(', ')}.`);
     }
   }
 
@@ -218,14 +220,16 @@ export function mount(root, api) {
   function paintTurns() {
     const mine = state.turn === me && !state.over;
     wrap.dataset.turn = state.over ? 'over' : mine ? 'me' : 'partner';
-    whoPartner.textContent = `${partner()}'s hand`;
+    whoPartner.textContent = partner();
     handPartner.setAttribute('aria-label', `${partner()}'s hand`);
     for (const seat of [0, 1]) {
       const on = !state.over && state.turn === seat;
       root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: on ? 'turn' : null, label: on ? (seat === me ? 'your turn' : 'their turn') : '' } }));
     }
-    turnMine.textContent = mine ? 'Your turn' : '';
-    turnPartner.textContent = state.over || mine ? '' : partner().length > 10 ? 'Their turn' : `${partner()}'s turn`;
+    lampMine.words.textContent = mine ? 'Your turn' : '';
+    const theirs = `${partner().length > 8 ? 'Their' : `${partner()}'s`} turn`;
+    lampPartner.words.textContent = state.over || mine ? '' : theirs;
+    lampPartner.words.style.cssText = `--line:${theirs.length};--word:${theirs.length - 5}`; // so that it fits on the paper
     news.textContent = words(state.last);
     news.dataset.kind = state.last.type === 'play' && !state.last.ok ? 'bad' : state.last.type === 'play' ? 'good' : state.last.type;
   }
@@ -263,6 +267,7 @@ export function mount(root, api) {
   function hint(ev, kind, value, node) {
     if (!taken(ev) || !legal(state, me).clue) return;
     if (touched(state.hands[other], kind, value).length) return send(ev, { type: 'clue', kind, value });
+    api.sound('error');
     node.classList.remove('is-no'); void node.offsetWidth; node.classList.add('is-no'); // no such card: a shake of the head
     later(() => node.classList.remove('is-no'), 420);
   }
@@ -279,25 +284,27 @@ export function mount(root, api) {
     a.onfinish = a.oncancel = () => node.remove();
   }
 
-  /** scale 1 for a card, about 2 for a finished suit. */
-  function burst(suit, scale = 1) {
-    const col = columns[suit];
+  /** A card that fits has landed: its bell rings and its ring of the firework lights up. */
+  function land(suit, rank) {
+    const col = columns[suit], ring = col.burst.querySelector('.hb-ring.is-new');
+    ring?.classList.remove('is-new');
+    api.sound(`ding${rank}`);
     col.node.classList.remove('is-pop'); void col.node.offsetWidth; col.node.classList.add('is-pop');
-    if (calm.matches) return;
-    const r = rectOf(col.burst), [x, y] = centre(r), reach = Math.max(34, Math.min(r.width, r.height) * 0.62) * scale;
-    for (let wave = 0; wave < Math.ceil(scale); wave++) {
-      const count = 14 + wave * 10;
-      for (let i = 0; i < count; i++) {
-        const angle = (i / count) * Math.PI * 2 + wave * 0.2, d = reach * (1 - wave * 0.32) * (0.8 + Math.random() * 0.3);
-        const dx = Math.cos(angle) * d, dy = Math.sin(angle) * d;
-        spark(x, y, `suit-${suit}`, [
-          { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 },
-          { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.9)`, opacity: 1, offset: 0.55 },
-          { transform: `translate(calc(-50% + ${dx * 1.08}px), calc(-50% + ${dy + 22 * scale}px)) scale(.1)`, opacity: 0 },
-        ], { duration: 700 + 350 * scale, delay: wave * 140, easing: 'cubic-bezier(.1,.7,.3,1)' }, 5 + scale * 1.5);
-      }
-    }
+    const r = rectOf(col.burst), [x, y] = centre(r);
+    works.sparkle(suit, { x, y }, Math.max(90, Math.min(r.width, r.height) * 1.5), rank);
   }
+
+  /** A finished colour: a rocket climbs from its column and opens over the table. `spot` is one of the smaller places of the finale. */
+  function launch(suit, spot = -1) {
+    const box = rectOf(fx), col = rectOf(columns[suit].node), size = Math.min(box.width * 0.92, box.height * 0.72) * (spot < 0 ? 1 : 0.6);
+    const x = col.left + col.width / 2 - box.left, middle = box.width / 2, high = spot < 0 ? 0.38 : [0.28, 0.47][spot % 2];
+    const started = works.launch(suit, { x, y: col.bottom - box.top }, { x: clamp(x + (middle - x) * (spot < 0 ? 0.45 : 0.1), size / 2, box.width - size / 2), y: Math.max(size * 0.52, box.height * high) }, size);
+    started.then(() => dead || api.sound(`burst${capital(suit)}`)); // both begin at the same moment, however busy the browser is
+    return started;
+  }
+
+  /** After a perfect show the other colours go up once more, two a second. Each waits for the one before it: a browser that falls behind must not flash them all at once. */
+  const finale = ([suit, ...rest], i = 0) => suit && launch(suit, i).then(() => later(() => finale(rest, i + 1), 450));
 
   function fizzle(suit) {
     const col = columns[suit];
@@ -328,18 +335,17 @@ export function mount(root, api) {
   }
 
   function effects(e, from) {
+    const { suit, rank } = vetted(e.card), col = columns[suit];
     if (e.type === 'clue') api.sound('clue');
-    if (e.type === 'discard') { api.sound('card'); fly(from, e.card, columns[e.card.suit].tally, () => {}); }
-    if (e.type === 'play' && e.ok) fly(from, e.card, columns[e.card.suit].burst, () => { api.sound(e.complete ? 'win' : 'pop'); burst(e.card.suit, e.complete ? 2.2 : 1); });
-    if (e.type === 'play' && !e.ok) fly(from, e.card, columns[e.card.suit].burst, () => { api.sound('error'); fizzle(e.card.suit); });
-    if (state.turn === me && !state.over) later(() => api.sound('turn'), 650);
-  }
-
-  function finale() {
-    const lit = SUITS.filter((s) => state.fireworks[s] > 0);
-    if (!lit.length || state.over.reason === 'fuses') return;
-    const shots = state.over.reason === 'perfect' ? 12 : 5;
-    for (let i = 0; i < shots; i++) later(() => burst(lit[i % lit.length], 1.3 + (i % 3) * 0.5), 500 + i * 230);
+    if (!col || !rank) return;
+    if (e.type === 'discard') { api.sound('card'); fly(from, e.card, col.tally, () => {}); }
+    if (e.type === 'play' && !e.ok) fly(from, e.card, col.burst, () => { api.sound('error'); fizzle(suit); });
+    if (e.type === 'play' && e.ok) {
+      fly(from, e.card, col.burst, () => {
+        land(suit, rank);
+        if (rank === 5) later(() => launch(suit).then(() => { if (state.over?.reason === 'perfect') later(() => finale(SUITS.filter((s) => s !== suit)), 1280); }), 170);
+      });
+    }
   }
 
   function result(aloud) {
@@ -363,14 +369,11 @@ export function mount(root, api) {
     state = next;
     if (moved) { sent = false; rest(state.turn === me && !state.over ? WAKE_MS : undefined); }
     else if (sent) rest(info.pending ? undefined : 0);
-    paintTurns(); paintStats(); paintSky();
+    paintTurns(); paintStats(); paintSky(from && !calm.matches && e.type === 'play' && e.ok ? e.card.suit : null);
     paintHand(handPartner, other, fresh); paintHand(handMine, me, fresh);
     paintHistory(); paintControls();
     if (fresh) effects(e, from);
-    if (state.over) {
-      if (fresh) finale();
-      later(() => result(fresh), fresh ? (state.over.reason === 'perfect' ? 2600 : 1700) : 0);
-    }
+    if (state.over) later(() => result(fresh), !fresh ? 0 : state.over.reason === 'perfect' ? 4300 : e.type === 'play' && e.ok && e.complete ? 3000 : 1700); // after the last firework
   }
 
   const onKey = (ev) => { if (ev.key === 'Escape' && !ev.defaultPrevented && !history.hidden) toggleHistory(false); };

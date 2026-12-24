@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
 import { botAction, slowAction } from './hanabi-bot.mjs';
+import { botMove } from '../unit/metals-bot.mjs';
+import { createCrew } from '../unit/landing-bot.mjs';
+import { decide } from '../../dev/monsters-balance.mjs';
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const filters = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -276,6 +279,233 @@ const scenarios = {
     assert.notEqual(JSON.stringify(s.hands), firstHands, 'a new deal');
     s = await playHanabi(g, { until: 6 });
     assert.equal(s.last.n, 6);
+  },
+
+  async 'main path: a whole Word Spies game with typed clues, and a second one'(t) {
+    const g = await twoPlayers(t), clues = 'zigzag umbrella velvet kangaroo thunder jigsaw waffle yoghurt quartz mystery'.split(' ');
+    await startGame(g, 'wordspies', g.guest);
+    const views = async (atLeast = 0) => {
+      for (const end = Date.now() + 20000; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state()));
+        if (a?.found && b?.found && a.last.n === b.last.n && a.last.n >= atLeast) return [a, b];
+        if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    let v = await views();
+    const first = v[0].words.join();
+    while (!v[0].over) {
+      const giver = v[0].giver ?? 1, seat = 1 - giver, me = g.both[giver], partner = g.both[seat], { n } = v[0].last;
+      assert.deepEqual([v[0].keys, v[1].keys], [null, null], 'nobody has the other key');
+      const word = clues.find((w) => !v[0].log.some((e) => e.word === w) && !v[0].words.some((x) => x.includes(w) || w.includes(x)));
+      await me.id('clue-input').fill(`${word} 2`);
+      await me.id('clue-input').press('Enter');
+      v = await views(n + 1);
+      assert.deepEqual(v[1].clue, { seat: giver, word, count: 2 });
+      await partner.until((w) => document.querySelector('[data-testid="clue"]').textContent.includes(w), word);
+      await sleep(340); // a click in the first moments of a turn does not count
+      const spies = v[giver].key.flatMap((kind, i) => (kind === 'agent' && v[0].found[i] === null ? [i] : []));
+      await partner.page.hover(`[data-testid="word-${spies[0]}"]`);
+      await me.until((i) => document.querySelector('[data-testid="partner-pointer"]:not([hidden])')?.dataset.at === String(i), spies[0]);
+      for (const i of spies.slice(0, 2)) { await partner.click(`word-${i}`); v = await views(v[0].last.n + 1); assert.deepEqual([v[0].last.i, v[0].last.kind], [i, 'agent']); }
+      if (v[0].phase === 'guess') { await partner.click('stop'); v = await views(v[0].last.n + 1); }
+    }
+    assert.deepEqual([v[0].over.won, v[0].over.spies], [true, 15]);
+    t.note(`won with ${v[0].left} turns left after ${v[0].last.n} actions`);
+    for (const p of g.both) { await p.see('result'); assert.match(await p.text('result'), /All 15 spies found/); }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0 && !window.__mp.state.over)));
+    v = await views();
+    assert.notEqual(v[0].words.join(), first, 'a new table');
+    assert.deepEqual(v[0].words, v[1].words);
+  },
+
+  async 'main path: a round of Metal Market with real clicks, and a second one'(t) {
+    const g = await twoPlayers(t);
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await g.guest.click('game-metals');
+    await g.guest.click('opt-match-one');
+    for (const p of g.both) await p.until(() => ['game-metals', 'opt-match-one'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await startGame(g, 'metals', g.guest);
+    const views = async (atLeast = 0) => {
+      for (const end = Date.now() + 20000; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state()));
+        if (a?.market && b?.market && a.last.n === b.last.n && a.last.n >= atLeast) return [a, b];
+        if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    const seen = [new Set(), new Set()];
+    let v = await views();
+    const first = v[0].turn;
+    while (!v[0].over) {
+      const seat = v[0].turn, me = g.both[seat], { kind, action } = botMove(v[seat], seen[seat]), hand = [...v[seat].hand], pets = Array.from({ length: v[seat].jellies }, (_, i) => i);
+      seen[seat].add(kind);
+      await me.until(() => document.querySelector('.g-metals').dataset.turn === 'me');
+      await sleep(330); // a click in the first moments of a turn does not count
+      const raise = async (card) => { if (card === 'jelly') return me.click(`jelly-${pets.shift()}`); const i = hand.indexOf(card); hand[i] = null; return me.click(`hand-${i}`); };
+      if (kind === 'take') await me.click(`market-${action.slot}`);
+      else if (kind === 'gather') await me.click(`market-${v[seat].market.indexOf('jelly')}`);
+      else if (kind === 'swap') { for (const c of action.give) await raise(c); for (const i of action.slots) await me.click(`market-${i}`); }
+      else { if (kind === 'part') for (let k = 0; k < action.count; k++) await raise(action.metal); await me.click(`sell-${action.metal}`); }
+      v = await views(v[0].last.n + 1);
+      assert.deepEqual([v[0].last.type, v[0].last.seat], [action.type, seat]);
+    }
+    const { totals, winner } = v[0].tally;
+    t.note(`${totals.join(' to ')} after ${v[0].last.n} moves`);
+    for (const [seat, p] of g.both.entries()) {
+      await p.see('result');
+      assert.deepEqual([await p.text('total-me'), await p.text('total-partner')], [totals[seat], totals[1 - seat]].map(String));
+      assert.equal(/^You win/.test(await p.text('result')), winner === seat);
+    }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0 && !window.__mp.state.over)));
+    v = await views();
+    assert.deepEqual([v[0].credits, v[1].credits, v[0].turn], [0, 0, 1 - first], 'a new deal, and the other player starts');
+  },
+
+  async 'main path: a whole flight in Land the Plane with a reload in mid-round, and swapped seats'(t) {
+    const g = await twoPlayers(t);
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await startGame(g, 'landing', g.guest);
+    /** Both views laid over each other: together they show every die. */
+    const cockpit = async (atLeast = 0) => {
+      for (const end = Date.now() + 20000; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state()));
+        if (a?.traffic && b?.traffic && a.last.n === b.last.n && a.last.n >= atLeast) return { ...a, dice: [a.dice[0], b.dice[1]] };
+        if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    const crew = createCrew(), awake = (p) => p.until(() => document.querySelector('.g-landing')?.dataset.awake === 'true'); // clicks in the first moments of a turn do not count
+    let s = await cockpit(), reloads = 0;
+    const { pilot } = s;
+    while (!s.over) {
+      const { seat, action } = crew(s), me = g.both[seat], { n } = s.last;
+      await awake(g.both[s.phase === 'roll' ? seat : s.turn]);
+      if (action.type !== 'roll') await me.click(`die-${action.die}`);
+      if (action.type === 'place') {
+        const { value } = s.dice[seat].find((d) => d.id === action.die);
+        for (let i = Math.abs(action.value - value); i > 0; i--) await me.click(action.value > value ? 'more' : 'less');
+      }
+      await me.click(action.type === 'place' ? `slot-${action.slot}` : action.type);
+      s = await cockpit(n + 1);
+      assert.deepEqual([s.last.type, s.last.seat, s.last.n], [action.type, seat, n + 1]);
+      if (reloads < 2 && s.phase === 'place' && s.dice.flat().length === 5) {
+        await g.both[reloads++].page.reload();
+        const after = await cockpit(s.last.n);
+        assert.deepEqual([after.dice, after.placed, after.turn], [s.dice, s.placed, s.turn], 'the same dice after a reload');
+      }
+    }
+    t.note(`${s.over.reason} at ${(6 - s.round) * 1000} ft after ${s.last.n} actions`);
+    for (const p of g.both) { await p.see('result'); assert.equal(/^Landed/.test(await p.text('result')), s.over.won); }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0 && !window.__mp.state.over)));
+    s = await cockpit();
+    assert.deepEqual([s.pilot, s.turn, s.round], [1 - pilot, 1 - pilot, 0], 'the seats swap');
+    for (const p of g.both) { await awake(p); await p.click('roll'); }
+    s = await cockpit(2);
+    assert.deepEqual(s.dice.map((d) => d.length), [4, 4]);
+  },
+
+  async 'main path: a whole Draw and Guess match with real mouse strokes and reloads in mid-drawing, and a second one'(t) {
+    const g = await twoPlayers(t);
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await g.guest.click('game-drawguess');
+    await g.guest.click('opt-drawings-6');
+    for (const p of g.both) await p.until(() => ['game-drawguess', 'opt-drawings-6'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await startGame(g, 'drawguess', g.guest);
+    const views = async (atLeast = 0) => {
+      for (const end = Date.now() + 20000; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state()));
+        if (a?.wall && b?.wall && a.last.n === b.last.n && a.last.n >= atLeast) return [a, b];
+        if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    /** How much ink is on the paper, as soon as both papers show the same and more than before. */
+    const paper = async (before = 0) => {
+      const look = () => { const c = document.querySelector('[data-testid="dg-ink"]'), copy = new OffscreenCanvas(c.width, c.height).getContext('2d', { willReadFrequently: true }); copy.drawImage(c, 0, 0); const d = copy.getImageData(0, 0, c.width, c.height).data; let sum = 7, ink = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) { ink++; sum = Math.imul(sum ^ (i + d[i]), 16777619); } return [ink, sum]; };
+      for (const end = Date.now() + 20000; ; await sleep(50)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.page.evaluate(look)));
+        if (a[0] > before && String(a) === String(b)) return a[0];
+        if (Date.now() > end) assert.fail(`the papers never agreed: ${a} and ${b}, ${before} before`);
+      }
+    };
+    /** One line through these points, in hundredths of the paper. */
+    const draw = async (me, ...points) => {
+      const b = await me.id('dg-paper').boundingBox(), { mouse } = me.page;
+      for (const [i, [x, y]] of points.entries()) { await mouse.move(b.x + b.width * x / 100, b.y + b.height * y / 100, { steps: i ? 8 : 1 }); if (!i) await mouse.down(); }
+      await mouse.up();
+    };
+    let v = await views();
+    const { artist: first } = v[0];
+    for (let i = 0; i < 6; i++) {
+      const seat = v[0].artist, me = g.both[seat], partner = g.both[1 - seat];
+      assert.deepEqual([v[seat].cards.length, v[1 - seat].cards], [3, null], 'only the artist sees the cards');
+      await sleep(400); // a click on a card that has just appeared does not count
+      await me.click(`dg-card-${i % 3}`);
+      v = await views(v[0].last.n + 1);
+      assert.equal(v[1 - seat].word, null);
+      await draw(me, [20, 70], [45, 20], [70, 72]);
+      let ink = await paper();
+      if (i === 1 || i === 2) { // the guesser reloads, then the artist
+        await (i === 1 ? partner : me).page.reload();
+        await views(v[0].last.n);
+        assert.equal(await paper(), ink, 'the drawing is still there after a reload');
+        await me.until(() => document.querySelector('.g-drawguess .dg-paper').classList.contains('is-mine'));
+        await sleep(1700); // the artist waits for the partner's copy, which may be the longer one
+      }
+      if (v[0].twist !== 'ink') { await draw(me, [25, 85], [75, 88]); ink = await paper(ink); }
+      await partner.id('dg-input').fill(`is it ${v[seat].word}?`);
+      await partner.id('dg-input').press('Enter');
+      v = await views(v[0].last.n + 1);
+      assert.deepEqual([v[0].last.type, v[0].wall.length, v[0].wall[i].lit], ['found', i + 1, true]);
+    }
+    for (const p of g.both) { await p.see('dg-save'); assert.match(await p.text('result'), /The exhibition\s*6 of 6 found/); }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0)));
+    v = await views();
+    assert.deepEqual([v[0].wall.length, v[0].artist], [0, 1 - first], 'an empty wall, and the other player begins');
+  },
+
+  async 'main path: a whole Monster Match with real clicks and a reload on each side, and a second one'(t) {
+    const g = await twoPlayers(t), fast = (p) => p.page.evaluate(() => { window.__mp.speed = 12; }); // the playback, see js/games/monsters/pace.js
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await g.guest.click('game-monsters');
+    await g.guest.click('opt-health-short');
+    for (const p of g.both) await p.until(() => ['game-monsters', 'opt-health-short'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await startGame(g, 'monsters', g.guest);
+    const arena = async (atLeast = 0) => {
+      for (const end = Date.now() + 20000; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state()));
+        if (a?.offer && a.last.n >= atLeast && JSON.stringify(a) === JSON.stringify(b)) return a;
+        if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    const style = {}, bot = (s) => decide(s, (id) => (style[id] ??= Math.random() < 0.5 ? 'quick' : 'big'), Math.random);
+    let s = await arena(), reloads = 0;
+    const { offer, first } = s;
+    for (const p of g.both) await fast(p);
+    while (s.phase !== 'over') {
+      const a = bot(s), me = g.both[s.turn];
+      await me.until(() => document.querySelector('.g-monsters')?.dataset.awake === 'true'); // clicks in the first moments of a turn do not count
+      if (a.type === 'swap') for (const i of [a.a, a.b]) await me.open(i);
+      else await me.click({ pick: `pick-${a.id}`, fire: `move-${a.m}-${a.k}`, evolve: `evolve-${a.m}`, end: 'end-turn' }[a.type]);
+      const next = await arena(s.last.n + 1);
+      assert.deepEqual([next.last.type, next.last.seat, next.last.n], [a.type, s.turn, s.last.n + 1]);
+      s = next;
+      if (reloads < 2 && s.phase === 'battle' && s.turns === 4 + reloads * 3) {
+        const p = g.both[reloads++];
+        await p.page.reload();
+        assert.deepEqual(await arena(s.last.n), s, 'the same battle after a reload');
+        await p.until(() => document.querySelector('.g-monsters')?.dataset.phase === 'battle');
+        await fast(p);
+      }
+    }
+    t.note(`${s.turns} turns, ${s.last.n} actions, ${s.players[s.winner].hp} health left`);
+    for (const [seat, p] of g.both.entries()) { await p.see('result'); assert.equal(/^You win/.test(await p.text('result')), s.winner === seat); }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0)));
+    s = await arena();
+    assert.deepEqual([s.phase, s.first], ['pick', 1 - first], 'the other player picks first');
+    assert.notDeepEqual(s.offer, offer, 'from six new monsters');
   },
 
   async 'reloading and reopening in the middle of both games'(t) {

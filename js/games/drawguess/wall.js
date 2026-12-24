@@ -1,0 +1,251 @@
+// The wall of frames: empty at first, one drawing after the other flies in, and at the end the same frames become the
+// exhibition. Click one to see it large, drawn again stroke by stroke.
+import { clamp, el, render } from '../../core/dom.js';
+import { ICONS } from './art.js';
+import { H, W, sheet, count } from './ink.js';
+import { Painter, wayOf } from './raster.js';
+
+export const THUMB = { w: 480, h: 360 };
+const TILT = [-1.1, 0.7, -0.4, 1.2, -0.8, 0.5, 1, -1.3, 0.3, -0.6, 0.9, -0.9, 0.6, -0.3, 1.1, -0.7];
+const CROOKED = [5.5, -6, 6.5, -5, 7, -6.5];
+export const tiltOf = (i, lit) => (lit ? TILT[i % TILT.length] : CROOKED[i % CROOKED.length]);
+
+/** A sheet of W x H pixels that is never on screen, and a painter for it. Works in short slices, so that nothing stutters. */
+export function createStudio() {
+  let painter = null, canvas = null, ctx = null, image = null, words = null;
+  const open = () => {
+    if (painter) return;
+    painter = new Painter();
+    canvas = el('canvas', { width: W, height: H });
+    ctx = canvas.getContext('2d');
+    image = ctx.createImageData(W, H);
+    words = new Uint32Array(image.data.buffer);
+  };
+  return {
+    get canvas() { open(); return canvas; },
+    get painter() { open(); return painter; },
+    start(drawing) { open(); painter.open(drawing); },
+    /** True once everything is painted. The canvas is only up to date then, or after show(). */
+    step(points, ms) { return painter.step(points, ms); },
+    show(target = ctx) {
+      const b = painter.raster.takeBox();
+      if (!b) return;
+      painter.raster.copyTo(words, b);
+      target.putImageData(image, 0, 0, b[0], b[1], b[2] - b[0] + 1, b[3] - b[1] + 1);
+    },
+  };
+}
+
+/** Largest frames that fit n cells into a box. `head` and `ratio`: height of a cell = head + width * ratio. `room` and `below`: width and height left for the words under a frame. */
+export function fit(n, { x, y, w, h }, { head, ratio, gapX, gapY, max = Infinity, most = n }) {
+  let best = null;
+  for (let cols = 1; cols <= most; cols++) {
+    const rows = Math.ceil(n / cols), size = Math.min(max, (w - (cols - 1) * gapX) / cols, ((h - (rows - 1) * gapY) / rows - head) / ratio);
+    if (!best || size > best.size + 0.5) best = { cols, rows, size };
+  }
+  const { cols, rows } = best, size = Math.max(12, Math.floor(best.size)), cellH = head + size * ratio;
+  const spareX = Math.max(0, w - cols * size) / Math.max(1, cols - 1), spareY = Math.max(0, h - rows * cellH) / (rows + 1);
+  const stepX = size + Math.max(gapX, Math.min(spareX, Math.max(size * 0.4, 36))), stepY = cellH + Math.max(gapY, Math.min(spareY, size * 0.35));
+  const top = y + (h - (rows - 1) * stepY - cellH) / 2;
+  return { size, room: Math.round(stepX - 6), below: stepY - size * ratio, cells: Array.from({ length: n }, (_, i) => {
+    const row = Math.floor(i / cols), inRow = row === rows - 1 ? n - row * cols : cols;
+    return { x: Math.round(x + (w - (inRow - 1) * stepX - size) / 2 + (i % cols) * stepX), y: Math.round(top + row * stepY) };
+  }) };
+}
+
+/**
+ * @param {object} o
+ * @param {(d: number) => object | null} o.get        the ink of a drawing
+ * @param {(d: number) => number} o.version
+ * @param {(seat: number) => string} o.name
+ * @param {(name: string) => void} o.sound
+ * @param {MediaQueryList} o.calm                     prefers-reduced-motion
+ */
+export function createWall({ get, version, name, sound, calm }) {
+  const node = el('div', { class: 'dg-wall', 'data-testid': 'dg-wall' });
+  const studio = createStudio();
+  let frames = [], entries = [], flying = new Set(), waiting = null, timer = 0, dead = false;
+
+  // ---------------------------------------------------------------- frames
+
+  function build(total) {
+    frames = Array.from({ length: total }, (_, i) => {
+      const thumb = el('canvas', { width: THUMB.w, height: THUMB.h });
+      const plate = el('span', { class: 'dg-plate' }), said = el('span', { class: 'dg-said' });
+      const button = el('button', { type: 'button', class: 'dg-frame', 'data-testid': `dg-frame-${i}`, 'data-wood': i % 4, 'data-state': 'empty', disabled: true, onclick: () => viewer.open(i) },
+        el('span', { class: 'dg-picture' }, el('i', { class: 'dg-lamp' }), el('i', { class: 'dg-shine' }), thumb), plate, said);
+      return { button, thumb, plate, said, painted: null, state: 'empty' };
+    });
+    render(node, frames.map((f) => f.button));
+  }
+
+  /** Call with every state. `hold`: the number of a drawing that is still being celebrated. */
+  function sync(list, total, hold = null) {
+    if (frames.length !== total) build(total);
+    entries = list;
+    frames.forEach((f, i) => {
+      const e = entries[i], away = !e || e.d === hold || flying.has(e.d), state = away ? 'empty' : e.lit ? 'lit' : 'dull';
+      if (e) {
+        const label = `${e.text}, drawn by ${name(e.artist)}`;
+        if (f.button.title !== label) { f.button.title = label; f.button.setAttribute('aria-label', label); }
+        const words = e.best.join('\n');
+        if (f.words !== `${e.text}\n${words}`) {
+          f.words = `${e.text}\n${words}`;
+          render(f.plate, e.text);
+          render(f.said, e.best.map((t) => el('i', {}, t)));
+        }
+        f.button.dataset.by = e.artist;
+        if (!away && f.painted !== version(e.d)) queue();
+      }
+      if (f.state !== state) { f.state = state; f.button.dataset.state = state; f.button.disabled = state === 'empty'; f.button.style.setProperty('--tilt', `${state === 'empty' ? 0 : tiltOf(i, e.lit)}deg`); }
+    });
+  }
+
+  /** Thumbnails of drawings that changed or that this page has not painted yet, one short slice at a time. */
+  function queue() { if (!timer && !dead) timer = setTimeout(work, 16); }
+  function work() {
+    timer = 0;
+    if (viewer.isOpen || dead) return;
+    if (!waiting) {
+      const i = frames.findIndex((f, k) => f.state !== 'empty' && f.painted !== version(entries[k].d) && get(entries[k].d));
+      if (i < 0) return;
+      waiting = { i, d: entries[i].d, v: version(entries[i].d) };
+      studio.start(get(waiting.d));
+    }
+    if (studio.step(Infinity, 7)) {
+      const { i, d, v } = waiting;
+      waiting = null;
+      studio.show();
+      if (entries[i]?.d === d) copy(studio.canvas, frames[i].thumb);
+      if (frames[i]) frames[i].painted = v;
+    }
+    queue();
+  }
+  function copy(from, to) {
+    const c = to.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.clearRect(0, 0, to.width, to.height);
+    c.drawImage(from, 0, 0, to.width, to.height);
+  }
+
+  /**
+   * A finished drawing leaves the easel for its frame.
+   * @param {{ d: number, lit: boolean }} entry
+   * @param {HTMLCanvasElement} from    the easel's canvas
+   * @param {DOMRect} box               where the paper is, relative to `layer`
+   */
+  function hang(entry, from, box, layer, onDone) {
+    const i = entries.findIndex((e) => e.d === entry.d), f = frames[i];
+    if (!f) return onDone();
+    copy(from, f.thumb);
+    f.painted = version(entry.d);
+    const land = () => {
+      flying.delete(entry.d);
+      if (dead) return;
+      sync(entries, frames.length);
+      if (!calm.matches) f.button.classList.add('is-new');
+      sound(entry.lit ? 'lamp' : 'toggle'); // the switch works, the light does not
+      onDone();
+    };
+    const target = f.button.querySelector('canvas').getBoundingClientRect(), home = layer.getBoundingClientRect();
+    if (calm.matches || document.hidden || !target.width) return land();
+    flying.add(entry.d);
+    const copyOf = el('canvas', { width: 640, height: 480 });
+    copy(from, copyOf);
+    const sheetOf = el('div', { class: 'dg-flying', style: { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` } }, copyOf);
+    layer.append(sheetOf);
+    const k = target.width / box.width, tilt = tiltOf(i, entry.lit); // from middle to middle
+    const dx = target.x + target.width / 2 - home.x - box.x - box.width / 2, dy = target.y + target.height / 2 - home.y - box.y - box.height / 2;
+    sheetOf.animate([
+      { transform: 'none', easing: 'cubic-bezier(.3,0,.6,1)' },
+      { transform: `translate(${dx * 0.12}px, ${dy * 0.12 - 26}px) scale(${1 - (1 - k) * 0.2}) rotate(${dx > 0 ? 5 : -5}deg)`, offset: 0.28, easing: 'cubic-bezier(.5,0,.2,1)' },
+      { transform: `translate(${dx}px, ${dy}px) scale(${k}) rotate(${tilt}deg)` },
+    ], { duration: 950, fill: 'forwards' });
+    setTimeout(() => { sheetOf.remove(); land(); }, 950);
+  }
+
+  // ---------------------------------------------------------------- one drawing, large
+
+  const viewer = (() => {
+    const canvas = el('canvas', { width: W, height: H }), ctx = canvas.getContext('2d');
+    const title = el('b'), said = el('span', { class: 'dg-said' });
+    const arrow = (by, label) => el('button', { type: 'button', class: `dg-turn dg-turn--${by < 0 ? 'back' : 'on'}`, 'aria-label': label, 'data-testid': by < 0 ? 'dg-viewer-back' : 'dg-viewer-next', onclick: (e) => { e.stopPropagation(); step(by); } }, el('span', { html: ICONS.send }));
+    const back = arrow(-1, 'Previous drawing'), on = arrow(1, 'Next drawing');
+    const layer = el('div', { class: 'dg-viewer', role: 'dialog', 'aria-label': 'Drawing', tabindex: '-1', hidden: true, 'data-testid': 'dg-viewer', onclick: () => close() },
+      el('div', { class: 'dg-large' }, el('div', { class: 'dg-large-art' }, canvas), el('div', { class: 'dg-large-text' }, title, said)), back, on,
+      el('button', { type: 'button', class: 'dg-close', 'aria-label': 'Close', 'data-testid': 'dg-viewer-close', html: ICONS.close }));
+    let at = -1, raf = 0, returnTo = null;
+
+    const near = (by) => { for (let i = at + by; i >= 0 && i < frames.length; i += by) if (frames[i].state !== 'empty') return i; return -1; };
+    function step(by) { const i = near(by); if (i >= 0) open(i); }
+    function open(i) {
+      const e = entries[i], drawing = e && get(e.d);
+      if (!drawing || frames[i].state === 'empty') return;
+      if (layer.hidden) returnTo = document.activeElement;
+      at = i;
+      waiting = null; // the studio is mine now
+      layer.hidden = false;
+      layer.dataset.lit = e.lit ? '1' : '';
+      layer.dataset.by = e.artist;
+      layer.focus({ preventScroll: true });
+      render(title, e.text);
+      render(said, e.best.map((t) => el('i', {}, t)));
+      back.disabled = near(-1) < 0;
+      on.disabled = near(1) < 0;
+      play({ ops: sheet(drawing) });
+    }
+    /** All its lines again, one after the other, in a few seconds. */
+    function play(drawing) {
+      cancelAnimationFrame(raf);
+      ctx.clearRect(0, 0, W, H);
+      studio.start(drawing);
+      const points = drawing.ops.reduce((n, op) => n + 1 + (op.k === 's' ? count(op.p) : 0), 0);
+      const ms = calm.matches ? 1 : clamp(wayOf(drawing) / 1.5, 2000, 8000);
+      let before = performance.now(), owed = 0, done = 0;
+      const tick = (now) => {
+        const dt = Math.min(100, now - before);
+        before = now;
+        owed += points * dt / ms;
+        const n = Math.floor(owed);
+        owed -= n;
+        done += n;
+        const ready = n > 0 && studio.step(n, 14);
+        studio.show(ctx);
+        if (!ready && !dead) raf = requestAnimationFrame(tick); else layer.dataset.done = '1';
+      };
+      layer.dataset.done = '';
+      raf = requestAnimationFrame(tick);
+    }
+    function close() {
+      if (layer.hidden) return;
+      layer.hidden = true;
+      cancelAnimationFrame(raf);
+      returnTo?.focus?.({ preventScroll: true });
+      queue();
+    }
+    const onKey = (e) => {
+      if (layer.hidden) return;
+      if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); else return;
+      e.preventDefault();
+    };
+    document.addEventListener('keydown', onKey);
+    return { layer, open, close, get isOpen() { return !layer.hidden; }, canvas, destroy() { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); } };
+  })();
+
+  return {
+    node, viewer: viewer.layer, studio, sync, hang, queue,
+    openViewer: viewer.open, closeViewer: viewer.close,
+    get isViewing() { return viewer.isOpen; },
+    /** Nothing in the air and every thumbnail painted. */
+    get isSettled() { return !flying.size && !waiting && !timer; },
+    /** `still`: they are there at once and do not travel. */
+    place({ size, room, cells }, still) {
+      node.classList.toggle('is-still', still);
+      node.style.setProperty('--f', `${size}px`);
+      node.style.setProperty('--room', `${room}px`);
+      frames.forEach((f, i) => { const c = cells[i]; if (c) { f.button.style.left = `${c.x}px`; f.button.style.top = `${c.y}px`; } });
+      if (still) { void node.offsetWidth; node.classList.remove('is-still'); }
+    },
+    destroy() { dead = true; clearTimeout(timer); viewer.destroy(); },
+  };
+}

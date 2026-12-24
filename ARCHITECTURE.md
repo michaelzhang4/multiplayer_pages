@@ -15,8 +15,10 @@ js/main.js                 boot
 js/config.js               APP_NAME, player colour palette, PROTOCOL (see "Versions")
 js/core/rng.js             seeded RNG (deterministic)            createRng(seed), randomId()
 js/core/dom.js             el(), render(), clamp()
-js/core/ui.js              toast(), modal(), result panel
-js/core/sound.js           synthesised sound effects (WebAudio, no files)
+js/core/ui.js              toast(), modal(), openDialog(), result panel
+js/core/guide-art.js       signs for the pictures in "How to play"
+js/core/sound.js           sound effects: made with WebAudio, or a recording where one fits better
+js/core/clips.js           which effect plays which recording in sounds/*.wav (sources: sounds/SOURCES.md)
 js/core/session.js         host-authoritative game sync over a transport
 js/core/overlay.js         shared drawing + live partner cursor over any board
 js/core/flags.js           player flag/emblem artwork
@@ -30,11 +32,14 @@ js/games/_template/        smallest complete game, copy it to start a new one (l
 js/games/<id>/index.js     game definition (default export)
 js/games/<id>/logic.js     pure rules: no DOM, no Date, no Math.random; runs in Node
 js/games/<id>/view.js      rendering + input
+js/games/<id>/guide.js     the pages of "How to play"
 js/games/<id>/style.css    styles, every selector scoped under .g-<id>
 dev/serve.mjs              static dev server        node dev/serve.mjs 5173 [--prefix=/multiplayer_pages]
 dev/harness.html           both players side by side in one page (two iframes, local transport)
 tests/unit/*.test.mjs      node --test
-tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site
+tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site,
+                           guide.mjs reads every guide, sound.mjs measures how loud every effect is, hover.mjs and comeback.mjs check
+                           what is said about hovering and about a partner who comes back below, in every game
 ```
 
 ## Adding a game
@@ -62,11 +67,38 @@ export default {
     { key: 'w', label: 'Width', type: 'range', min: 8, max: 40, step: 1, default: 20, showIf: (o) => o.size === 'custom' },
     { key: 'x', label: 'Something', type: 'toggle', default: false, hint: 'one short sentence' },
   ],
-  rules: ['Each string is one short bullet.', 'Shown by the "How to play" button.'],
+  guide: () => import('./guide.js'),   // the pages of "How to play", see "Guide"
   logic: { setup, reduce, view, isOver },
   mount(root, api) { return { update(state, info) {}, destroy() {} }; },
 };
 ```
+
+### Guide ("How to play")
+
+`js/games/<id>/guide.js` default-exports 5 to 9 pages. The shell (`js/core/shell/guide.js`) loads them when somebody opens "How to play", in the
+lobby or in a match, and shows them one at a time: the picture as large as the window allows, the words below it or, in a low window, beside it.
+Buttons, dots, arrow keys and swipes turn the pages. A game without a guide lists its `rules`, an array of sentences.
+
+```js
+import { arrow, picture, pointer } from '../../core/guide-art.js';
+export default [
+  { title: 'Give a clue', text: 'Name one colour or one number. Every card in your partner\'s hand that matches is marked.', art: () => picture(`…`) },
+];
+```
+
+- One page explains one thing, in the order a new player needs it: the goal, a turn, the special cases, how it ends.
+- The picture explains and the text confirms. `art` returns an SVG string of 480 × 270, made from the game's real pieces (reuse its art functions),
+  few and large. Show an action as before → after, or with the pointer on the thing to click.
+- Title: at most 4 words. Text: at most 2 short sentences and 30 words. Say exactly what happens, in the words the screen uses.
+- Inside a picture: numbers and a few labels, never below 18 units, because a phone shows it about 320 px wide.
+- `js/core/guide-art.js` has the signs every guide uses: `picture`, `arrow`, `ring`, `frame`, `pointer`, `tick`, `cross`, `label`.
+- The picture sits in an element with the class `g-<id>`, so the game's own CSS applies, except for the layout of that element itself. It may loop a
+  short CSS animation, but it has to make sense while it stands still (`prefers-reduced-motion`).
+- During a match the game's own drawings are on the same page. An `id` in a picture must be unique in it, and either new or exactly what the game
+  means by it. Everything a picture refers to has to be inside it. Leave the outer 4 units free of text.
+- The drawing code also runs in Node, for the tests: no `document` without a fallback.
+- `tests/unit/guide.test.mjs` checks these limits. `tests/e2e/guide.mjs` opens every page on four screens, in the lobby and in a match, and leaves
+  its pictures in `.tmp/guide/`.
 
 ### Logic (pure, synchronous, deterministic)
 
@@ -98,7 +130,7 @@ api.send(type, payload, { volatile = false } = {})   // side-channel to the part
 api.on(type, (payload) => {}): off                   // receive it (payload only; it always comes from the partner)
 api.onPlayers((players) => {}): off                  // name/colour/connection changed
 api.toast(text, { tone: 'info' | 'good' | 'bad', ms })
-api.sound(name)                 // click pop flag unflag boom win lose card clue error turn ghost ping
+api.sound(name)                 // win lose card error … and the sounds of each game's own world (EFFECTS in js/core/sound.js). See "Sound"
 api.result({ tone: 'win' | 'lose' | 'neutral', title, subtitle }) // standard end panel: Play again / Change game / View board
 api.rematch()                   // game over: restarts for both at once. Mid-game: asks the partner first
 api.lobby()                     // back to game selection for both (confirms if mid-game)
@@ -106,15 +138,39 @@ api.lobby()                     // back to game selection for both (confirms if 
 
 `volatile` messages may be dropped or thinned; use them for cursors and hover. Everything else is reliable and ordered.
 
+**Sound.** The shell clicks for every button (`js/core/shell/sound.js`), in the games too, unless it is `aria-disabled` or a sound of the game follows
+at once. So a game plays only what belongs to its own world, and `error` for a move that is not possible. It never plays `click` itself.
+
+**Whose turn it is.** A game with turns shows it in its own world, not in a small label:
+1. You see it without reading. On your turn the light of the scene is on your side; on your partner's turn it is on theirs, and your controls go
+   quiet. Both states look finished.
+2. The words "Your turn" stand on an object of that world (a lantern, a neon sign, a cockpit light), in the display font, at least 26 px on a desktop
+   and 19 px on a phone, close to where you act and always in the same place. On your partner's turn it says "Ben's turn", in their colour and quieter.
+3. When the turn comes to you, that object wakes up once, within 700 ms. It covers nothing and delays no click. With reduced motion it only changes.
+4. No other text, no advice, and nothing that keeps blinking.
+
+**Hovering.** What moves under the mouse has to stay under it: a card that rises away from a pointer at its lower edge drops back, rises again,
+and trembles. Either let it grow (`scale`), or let the place it rose from still belong to it (`:hover::after` below it).
+
 ### Lifecycle
 
 - `mount(root, api)` runs once per match. `root` is a positioned element filling everything under the top bar; `root` never causes
-  page scroll. Support 360×640 through 2560×1440; size from `root` (ResizeObserver), not `window`.
+  page scroll. Support 360×640 through 2560×1440; size from `root` (ResizeObserver or container queries), not `window`.
+- **Phone keyboard.** While it is open, the shell shrinks `root` to the part of the page that can still be seen (`js/core/shell/keyboard.js`,
+  visualViewport), about half of its height. A game that follows the size of `root` needs nothing else: make its layout work down to about
+  360×300. Text fields need a font size of at least 16 px, or iPhones zoom in. A button that belongs to a field keeps the keyboard open by
+  calling `preventDefault()` on `mousedown`. CSS can ask for `:root[data-keyboard]`.
 - `update(state, info)` follows immediately, then after every change. `info = { initial, pending }`: `initial` is true on first paint and
-  after a resync (render, but play no effects); `pending` is the number of my actions the host has not confirmed yet.
+  after a resync (render, but play no effects); `pending` is the number of my actions the host has not confirmed yet. A resync also comes when
+  the partner's page has reloaded, usually with what is already on screen. Then nothing of mine may be lost: a raised card stays raised, a line
+  I am drawing goes on, and clicks keep counting.
 - `state` is the full state if `predict`, otherwise `view(state, api.seat)`.
 - Optional: show a player's situation in the top bar by dispatching, from inside `root`,
   `new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: 'alive' | 'ghost' | 'turn' | null, label } })`.
+- **Whose turn it is.** Dispatch that event with `mark: 'turn'` for whoever may act (both, if both may) and `null` for whoever may not, after
+  every change. When my own seat gets it, the shell plays the `turn` chime 0.6 s later, after your own effects, and while the tab is hidden
+  its title says "Your turn" (`js/core/shell/attention.js`). The first paint is silent. A game never plays `turn` itself. To call somebody
+  whose mark already was `turn` once more, dispatch `null` first.
 - Optional: give one element the attribute `data-result-dock` and the result panel appears there, beside the final position, instead of
   over it.
 - A rematch calls `destroy()` and mounts a fresh instance. `destroy()` must remove every global listener, timer and observer.

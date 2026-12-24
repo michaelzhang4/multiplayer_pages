@@ -332,7 +332,7 @@ export function mount(root, api) {
       const opened = diff.open[seat], boom = diff.boom[seat];
       if (opened.length) {
         openedFx(opened, seat, origin(seat, opened));
-        if (!boom.length) sound(opened.length > 4 ? 'pop' : 'click');
+        if (!boom.length) sound('click');
       }
       if (boom.length) {
         boom.forEach((i) => explode(i, seat));

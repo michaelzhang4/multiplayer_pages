@@ -1,0 +1,572 @@
+// Plays Draw and Guess through the real UI on both seats: node tests/e2e/drawguess.mjs [--only=name,name] [--shots=dir] [--headed]
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+import { startServer } from '../../dev/serve.mjs';
+import { TWISTS, setup } from '../../js/games/drawguess/logic.js';
+import { lookup } from '../../js/games/drawguess/words.js';
+
+const PORT = Number(process.env.DRAWGUESS_PORT ?? 5110);
+const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
+const shots = flag('shots')?.split('=')[1] ?? null, only = flag('only')?.split('=')[1].split(',') ?? null;
+if (shots) await mkdir(shots, { recursive: true });
+
+const server = await startServer(PORT);
+const browser = await chromium.launch({ channel: 'chrome', headless: !flag('headed') });
+const problems = [], began = Date.now();
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const id = (t) => `.g-drawguess [data-testid="${t}"]`;
+
+// ---------------------------------------------------------------- pages
+
+async function context(options = {}) {
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...options });
+  await c.addInitScript(() => {
+    // The size of every message, a clock that can be moved forward, and how busy the page is.
+    window.__largest = 0;
+    const post = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (m) { window.__largest = Math.max(window.__largest, JSON.stringify(m).length); return post.call(this, m); };
+    const now = Date.now.bind(Date), raf = window.requestAnimationFrame.bind(window);
+    window.__skip = 0;
+    window.__frames = 0;
+    Date.now = () => now() + window.__skip;
+    window.requestAnimationFrame = (fn) => { window.__frames++; return raf(fn); };
+  });
+  return c;
+}
+function watch(page) {
+  page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) problems.push(`console: ${m.text()}`); });
+}
+const ready = (f) => f.waitForSelector('.g-drawguess[data-phase]', { timeout: 20000 });
+
+/** Both players in the harness, side by side. */
+async function harness(query, options) {
+  const c = await context(options), page = await c.newPage(), seats = [];
+  watch(page);
+  await page.goto(`http://localhost:${PORT}/dev/harness.html?game=drawguess${query}`);
+  const grab = async (i) => { const f = await (await page.waitForSelector(['#host', '#guest'][i])).contentFrame(); await ready(f); seats[i] = f; };
+  await grab(0); await grab(1);
+  return {
+    page, seats, close: () => c.close(),
+    async refresh(...which) {
+      const last = await state(seats[0]);
+      for (const i of which) await seats[i].evaluate(() => { document.querySelector('.g-drawguess').dataset.old = '1'; });
+      for (const i of which) await page.click(['#rh', '#rg'][i]);
+      for (const i of which) { await page.waitForFunction((i) => { const d = document.querySelector(['#host', '#guest'][i]).contentDocument?.querySelector('.g-drawguess[data-phase]'); return d && !d.dataset.old; }, i, { timeout: 20000 }); await grab(i); }
+      await agree(seats, last.last.n);
+    },
+  };
+}
+/** Both players on full screens of their own. */
+async function pair(size, query, more = {}) {
+  const c = await context({ viewport: { width: size.width, height: size.height }, hasTouch: !!size.touch, isMobile: !!size.touch, deviceScaleFactor: size.touch ? 2 : 1, ...more }), seats = [];
+  for (const [role, cid, name] of [['host', 'A', 'Ana'], ['guest', 'B', 'Maximiliana-Bernadette']]) {
+    const page = await c.newPage();
+    watch(page);
+    await page.goto(`http://localhost:${PORT}/index.html?net=local&debug=1&auto=drawguess&role=${role}&cid=${cid}&name=${name}${query}#r=pair${size.width}x${size.height}abcd`);
+    seats.push(page);
+  }
+  for (const p of seats) await ready(p);
+  return { c, seats, close: () => c.close() };
+}
+const query = (opts, seed) => `&seed=${seed}&opts=${encodeURIComponent(JSON.stringify({ drawings: '6', twists: 'off', timer: 'off', ...opts }))}`;
+
+const state = (f) => f.evaluate(() => window.__mp?.state ?? null);
+/** Waits until both pages show the same action, at least number `n`. */
+async function agree(seats, n = 0) {
+  for (let i = 0; i < 400; i++) { const [a, b] = await Promise.all(seats.map(state)); if (a && b && a.last.n === b.last.n && a.last.n >= n) return a; await pause(25); }
+  throw new Error(`the two pages never agreed on action ${n}`);
+}
+const click = (f, t) => f.click(id(t), { timeout: 8000 });
+/** Until everything has stopped moving. */
+const still = (f) => f.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running'), null, { timeout: 8000 });
+async function snap(page, name) { if (shots) { await page.bringToFront(); await page.waitForTimeout(500); await page.screenshot({ path: `${shots}/${name}.png` }); } }
+
+// ---------------------------------------------------------------- the pen
+
+/** Pointer events straight on the paper, in paper pixels. */
+const pen = (f, ...strokes) => f.evaluate((strokes) => {
+  const paper = document.querySelector('[data-testid="dg-paper"]'), b = paper.getBoundingClientRect();
+  const fire = (type, [x, y]) => paper.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 77, button: type === 'pointermove' ? -1 : 0, buttons: 1, clientX: b.x + x / 1200 * b.width, clientY: b.y + y / 900 * b.height }));
+  for (const pts of strokes) { fire('pointerdown', pts[0]); for (const p of pts.slice(1)) fire('pointermove', p); fire('pointerup', pts.at(-1)); }
+}, strokes);
+const row = (x0, y0, x1, y1, n = 24) => Array.from({ length: n + 1 }, (_, i) => [x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n]);
+const ring = (x, y, r, n = 36) => Array.from({ length: n + 1 }, (_, i) => [x + r * Math.cos(i / n * 6.4), y + r * Math.sin(i / n * 6.4)]);
+
+/**
+ * A fingerprint of the paper: how many pixels carry ink, and all of them in one number. A blank paper is '0:0'.
+ * At the soft edges only the opacity counts: Chrome rounds see-through colours differently once a canvas has been read a few times.
+ */
+const print = (f, selector = id('dg-ink')) => f.evaluate((selector) => {
+  const c = document.querySelector(selector), words = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer);
+  let sum = 0, inked = 0;
+  words.forEach((w, i) => { if (w) { inked++; sum = Math.imul(sum ^ i, 16777619) ^ (w >>> 24 === 255 ? w : w >>> 24); } });
+  return `${inked}:${sum >>> 0}`;
+}, selector);
+const inked = (p) => Number(p.split(':')[0]);
+/** Both papers have to end up with exactly the same pixels. */
+async function samePaper(seats, note, before = null) {
+  let a, b;
+  for (let i = 0; i < 160; i++) { [a, b] = await Promise.all(seats.map((f) => print(f))); if (a === b && a !== before) return a; await pause(30); }
+  throw new Error(`${note}: ${a === b ? `nothing changed (${a})` : `the papers differ, ${a} and ${b}`}`);
+}
+/** [r, g, b, a] at some places of the paper. */
+const colours = (f, ...at) => f.evaluate((at) => { const c = document.querySelector('.g-drawguess [data-testid="dg-ink"]').getContext('2d'); return at.map(([x, y]) => [...c.getImageData(x, y, 1, 1).data]); }, at);
+const isInk = ([, , , a]) => a > 127;
+
+// ---------------------------------------------------------------- playing
+
+const parts = (card) => lookup(card).parts.map((p) => p.name);
+async function pick(seats, card = 0) {
+  const s = await agree(seats), artist = seats[s.artist];
+  await artist.waitForSelector(id(`dg-card-${card}`));
+  await pause(400); // a card that has just appeared does not count yet
+  await click(artist, `dg-card-${card}`);
+  const now = await agree(seats, s.last.n + 1);
+  assert.equal(now.phase, 'draw');
+  return { artist, guesser: seats[1 - s.artist], word: (await state(artist)).word, parts: (await state(artist)).parts.map((p) => p.text), d: now.d };
+}
+async function guess(f, text, how = 'Enter') { await f.fill(id('dg-input'), text); if (how === 'Enter') await f.press(id('dg-input'), 'Enter'); else await click(f, 'dg-send'); }
+async function find(seats, { guesser, parts }) { const s = await agree(seats); for (const [i, p] of parts.entries()) { await guess(guesser, p); await agree(seats, s.last.n + 1 + i); } return agree(seats); }
+const hung = (f, i, how) => f.waitForSelector(`${id(`dg-frame-${i}`)}[data-state="${how}"]`, { timeout: 8000 });
+
+/** The sign over the paper, where the light is, and whether the sign has just been hung up. */
+const turn = (f) => f.evaluate(() => { const root = document.querySelector('.g-drawguess'), sign = root.querySelector('.dg-status .dg-sign'), light = root.dataset.light; return sign ? `${sign.textContent}, ${light}, ${sign.classList.contains('is-new') ? 'swings' : 'still'}` : `no sign, ${light}`; });
+
+// Everything that may stand on the screen. Anything else would be advice, a caption or a note.
+const NAME = '(?:You|Ana|Ben|Maximiliana-Bernadette)', SAID = /^(?:(?:New cards|Give up|Your turn|Time is up|\d+|\d:\d\d)|One line|Blindfold|Mirror|Big brush|Straight lines|Little ink|Upside down|Dots|Wobbly pen|Rainbow)$/;
+const NEWS = new RegExp(`^(?:${NAME}|is choosing|is drawing|${NAME} gave up)$`);
+async function vocabulary(f) {
+  const s = await state(f), known = new Set([...(s.cards ?? []).map((c) => c.text), s.word, ...s.parts.map((p) => p.text), ...s.guesses.map((g) => g.text), ...s.wall.flatMap((w) => [w.text, ...w.best])]);
+  const words = await f.evaluate(() => { const out = [], walk = document.createTreeWalker(document.querySelector('.g-drawguess'), NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) if (n.data.trim() && n.parentElement.checkVisibility() && !n.parentElement.closest('.dg-dock')) out.push(n.data.trim()); return out; });
+  for (const w of words) assert.ok(known.has(w) || SAID.test(w) || NEWS.test(w), `not part of the game: "${w}"`);
+}
+
+const scenarios = {
+  async 'every tool, guesses, ticks, flames, a silly word, giving up, going back'() {
+    const h = await harness(query({}, 'tools')), { page, seats } = h;
+    let s = await agree(seats);
+    const first = seats[s.artist], other = seats[1 - s.artist];
+    assert.equal(await other.locator('.g-drawguess .dg-card').count(), 0, 'the guesser sees no cards');
+    assert.equal(await other.isDisabled(id('dg-input')), true);
+    for (const f of seats) await vocabulary(f);
+    assert.deepEqual([await turn(first), await turn(other)], ['Your turn, mine, still', `${s.artist ? 'Ben' : 'Ana'} is choosing, theirs, still`]);
+    const deal = (await state(first)).cards.map((c) => c.text);
+    await pause(400);
+    await click(first, 'dg-new-cards');
+    await agree(seats, s.last.n + 1);
+    assert.ok((await state(first)).cards.every((c) => !deal.includes(c.text)));
+
+    let now = await pick(seats, 0);
+    const { artist, guesser } = now;
+    assert.deepEqual([await turn(artist), await turn(guesser), await guesser.isDisabled(id('dg-input'))], ['no sign, paper', `${s.artist ? 'Ben' : 'Ana'} is drawing, paper, still`, false]);
+    assert.ok(!(await guesser.content()).includes(`>${now.word}<`), 'the word is nowhere in the guesser\'s page');
+    // The real mouse first: the line is there at once, and soon on the other side.
+    const box = await (await artist.waitForSelector(id('dg-paper'))).boundingBox(), at = (x, y) => [box.x + x / 1200 * box.width, box.y + y / 900 * box.height];
+    await page.mouse.move(...at(200, 200)); await page.mouse.down(); await page.mouse.move(...at(500, 300), { steps: 12 });
+    assert.ok(inked(await print(artist)) > 1500, 'ink under the pen while it moves');
+    const seen = guesser.evaluate(() => new Promise((ok) => { const c = document.querySelector('[data-testid="dg-ink"]').getContext('2d'), look = () => (c.getImageData(800, 223, 1, 8).data.some((v) => v) ? ok(Date.now()) : setTimeout(look, 5)); look(); }));
+    const sent = artist.evaluate(() => new Promise((ok) => { const p = document.querySelector('[data-testid="dg-paper"]'), b = p.getBoundingClientRect(); p.addEventListener('pointermove', (e) => { if (e.clientX - b.x > b.width * 0.68) ok(Date.now()); }); }));
+    await page.mouse.move(...at(900, 200), { steps: 6 });
+    console.log(`      the partner sees the line after ${await seen - await sent} ms`);
+    await page.mouse.up();
+    let paper = await samePaper(seats, 'mouse');
+
+    for (let c = 1; c <= 14; c++) { await click(artist, `dg-colour-${c}`); await click(artist, `dg-size-${c % 4}`); await pen(artist, row(60 + c * 70, 420, 60 + c * 70, 640, 10)); }
+    paper = await samePaper(seats, 'colours and sizes', paper);
+    await click(artist, 'dg-colour-1'); await click(artist, 'dg-size-1'); await pen(artist, ring(600, 760, 90));
+    paper = await samePaper(seats, 'ring', paper);
+    await click(artist, 'dg-fill'); await click(artist, 'dg-colour-6'); await pen(artist, [[600, 760]]);
+    const filled = await samePaper(seats, 'fill', paper);
+    assert.deepEqual((await colours(guesser, [600, 760], [600, 650], [30, 30])).map((c) => c.join()), ['255,207,51,255', '0,0,0,0', '0,0,0,0'], 'the fill stays inside the ring');
+    await click(artist, 'dg-undo');
+    assert.equal(await samePaper(seats, 'undo', filled), paper);
+    await click(artist, 'dg-eraser'); await click(artist, 'dg-size-3'); await pen(artist, row(100, 520, 1100, 520));
+    const rubbed = await samePaper(seats, 'eraser', paper);
+    assert.ok(inked(rubbed) < inked(paper) - 20000);
+    await artist.press('body', 'Control+z');
+    assert.equal(await samePaper(seats, 'Ctrl+Z', rubbed), paper);
+    await click(artist, 'dg-clear');
+    assert.equal(inked(await samePaper(seats, 'clear', paper)), 0);
+    await click(artist, 'dg-undo');
+    assert.equal(await samePaper(seats, 'undo clear', '0:0'), paper);
+    // The guesser cannot draw.
+    await pen(guesser, row(100, 100, 900, 800));
+    await pause(150);
+    assert.equal(await samePaper(seats, 'only the artist draws'), paper);
+
+    // Guesses.
+    s = await agree(seats);
+    await guesser.click('.g-drawguess .dg-talk');
+    await guesser.press('body', 'x'); // typing goes to the line, wherever the focus is
+    assert.equal(await guesser.inputValue(id('dg-input')), 'x');
+    await guess(guesser, 'a talking sandwich');
+    await guess(guesser, 'my uncle', 'button');
+    await agree(seats, s.last.n + 2);
+    await guess(guesser, 'My Uncle!');
+    await pause(150);
+    for (const f of seats) assert.deepEqual(await f.$$eval('.g-drawguess .dg-bubble b', (n) => n.map((x) => x.textContent)), ['a talking sandwich', 'my uncle']);
+    assert.equal(await guesser.locator('.g-drawguess .dg-mini').count(), 0, 'only the artist has the buttons');
+    await click(artist, 'dg-flame-2');
+    for (const f of seats) await f.waitForSelector(`${id('dg-guess-2')}[data-hot="1"]`);
+    for (const f of seats) await vocabulary(f);
+    await pause(1300);
+    for (const f of seats) assert.deepEqual(await f.evaluate(async () => { window.__frames = 0; await new Promise((r) => setTimeout(r, 700)); return [window.__frames, document.getAnimations().filter((a) => a.playState === 'running').length]; }), [0, 0], 'an idle page does not repaint');
+    await snap(page, 'tools');
+    await click(artist, 'dg-tick-1');
+    s = await agree(seats, s.last.n + 4);
+    assert.deepEqual([s.phase, s.last.how, s.artist, s.wall[0].best], ['choose', 'tick', 1 - s.wall[0].artist, ['my uncle']]);
+    assert.ok(await guesser.isVisible(id('dg-card-0')), 'the next cards are there right away');
+    assert.equal(await artist.textContent(id('dg-stamp')), now.word);
+    const next = s.artist ? 'Ben' : 'Ana';
+    assert.deepEqual([await turn(guesser), await turn(artist)], ['Your turn, mine, swings', `${next} is choosing, paper, still`]);
+    for (const f of seats) await hung(f, 0, 'lit');
+    assert.equal(await turn(artist), `${next} is choosing, theirs, still`); // the light goes down once the drawing hangs
+    for (const f of seats) await vocabulary(f);
+
+    // Two parts: one by a guess, one by a tick.
+    now = await pick(seats, 2);
+    await pen(now.artist, ring(500, 400, 150));
+    s = await agree(seats);
+    await guess(now.guesser, `is it ${now.parts[1]}`);
+    for (const f of seats) await f.waitForSelector(`${id('dg-part-1')}[data-found="1"]`);
+    assert.equal(await now.guesser.locator(id('dg-part-0')).count(), 0);
+    await guess(now.guesser, 'some kind of blob');
+    await agree(seats, s.last.n + 2);
+    await click(now.artist, `dg-tick-${(await state(now.artist)).guesses.at(-1).id}-0`);
+    s = await agree(seats, s.last.n + 3);
+    assert.deepEqual([s.phase, s.wall.length, s.wall[1].lit], ['choose', 2, true]);
+
+    // New cards in the middle of a drawing: it is dropped. Then the guesser gives up.
+    now = await pick(seats, 1);
+    await pen(now.artist, ring(600, 450, 200));
+    await pause(400);
+    await click(now.artist, 'dg-new-cards');
+    await now.artist.waitForSelector(id('dg-card-0'));
+    assert.equal(await turn(now.artist), 'Your turn, mine, still'); // it was my turn all along
+    s = await agree(seats, s.last.n + 2);
+    assert.deepEqual([s.phase, s.wall.length, s.artist], ['choose', 2, 0]);
+    now = await pick(seats, 1);
+    await pen(now.artist, ring(300, 450, 200), row(100, 800, 1100, 800));
+    await guess(now.guesser, 'a cloud?');
+    await pause(400);
+    await click(now.guesser, 'dg-give-up');
+    s = await agree(seats, s.last.n + 3);
+    assert.deepEqual([s.wall[2].lit, s.last.how], [false, 'giveup']);
+    for (const f of seats) { await vocabulary(f); await hung(f, 2, 'dull'); }
+
+    // Finish the match, with the pen still down when the word is found.
+    const prints = [];
+    for (let i = 3; i < 6; i++) {
+      now = await pick(seats, i % 2);
+      await pen(now.artist, ring(600, 450, 100 + i * 40), row(200, 100 + i * 30, 1000, 100 + i * 30));
+      prints.push(await samePaper(seats, `drawing ${i + 1}`, '0:0'));
+      await find(seats, now);
+    }
+    for (const f of seats) await f.waitForSelector(id('dg-save'), { timeout: 12000 });
+    assert.match(await seats[1].textContent('[data-testid="result"]'), /The exhibition5 of 6 found/);
+
+    // The exhibition: refresh both, every drawing is still there. Large, drawn again, it ends with the same pixels.
+    const wall = (f) => f.$$eval('.g-drawguess .dg-frame', (n) => n.map((x) => [x.dataset.state, x.title.split(',')[0]]));
+    const before = await wall(seats[0]);
+    assert.deepEqual(before.map(([how]) => how), ['lit', 'lit', 'dull', 'lit', 'lit', 'lit']);
+    await h.refresh(0, 1);
+    for (const f of seats) {
+      await f.waitForSelector(id('dg-save'), { timeout: 12000 });
+      assert.deepEqual((await wall(f)).map(([how]) => how), before.map(([how]) => how));
+      await f.waitForFunction(() => [...document.querySelectorAll('.g-drawguess .dg-frame canvas')].every((c) => new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer).some((v) => v)), null, { timeout: 12000 });
+    }
+    await pause(1100);
+    await snap(page, 'exhibition');
+    await click(seats[1], 'dg-frame-5');
+    await seats[1].waitForSelector(`${id('dg-viewer')}[data-done="1"]`, { timeout: 12000 });
+    assert.equal(await print(seats[1], '.g-drawguess .dg-large-art canvas'), prints[2]);
+    await seats[1].press('body', 'ArrowLeft');
+    await seats[1].waitForFunction(() => document.querySelector('.g-drawguess .dg-viewer').dataset.done === '');
+    await seats[1].press('body', 'Escape');
+    assert.equal(await seats[1].isVisible(id('dg-viewer')), false);
+
+    const [file] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), click(seats[0], 'dg-save')]);
+    const png = await readFile(await file.path());
+    assert.equal(file.suggestedFilename(), 'draw-and-guess.png');
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.ok(png.readUInt32BE(16) > 1500 && png.readUInt32BE(20) > 1000 && png.length > 60_000, `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}, ${png.length} bytes`);
+    if (shots) await file.saveAs(`${shots}/poster.png`);
+
+    await seats[1].click('[data-testid="play-again"]');
+    for (const f of seats) await f.waitForFunction(() => window.__mp.api.round === 2 && document.querySelectorAll('.g-drawguess .dg-frame[data-state="empty"]').length === 6, null, { timeout: 12000 });
+    now = await pick(seats, 0);
+    await pen(now.artist, ring(600, 450, 150));
+    await samePaper(seats, 'second match', '0:0');
+    await h.close();
+  },
+
+  async 'a refresh of either side and of both, in the middle of a line'() {
+    const h = await harness(query({}, 'refresh')), { seats } = h;
+    const now = await pick(seats, 0), a = (await agree(seats)).artist, g = 1 - a;
+    const draw = (...strokes) => pen(seats[a], ...strokes);
+    const down = (pts) => seats[a].evaluate((pts) => { const p = document.querySelector('[data-testid="dg-paper"]'), b = p.getBoundingClientRect(); pts.forEach(([x, y], i) => p.dispatchEvent(new PointerEvent(i ? 'pointermove' : 'pointerdown', { bubbles: true, cancelable: true, pointerId: 5, button: i ? -1 : 0, buttons: 1, clientX: b.x + x / 1200 * b.width, clientY: b.y + y / 900 * b.height }))); }, pts);
+    const settled = () => seats[a].waitForFunction(() => document.querySelector('.g-drawguess .dg-paper').classList.contains('is-mine'));
+    await draw(ring(400, 400, 150), row(100, 700, 1000, 760));
+    let paper = await samePaper(seats, 'before');
+    await guess(seats[g], 'before the refresh');
+    await h.refresh(g);
+    assert.equal(await samePaper(seats, 'guesser refreshed'), paper);
+    await seats[g].waitForSelector(id('dg-guess-1'));
+    await down(row(500, 100, 900, 300));                      // the artist's page goes away with the pen down
+    await pause(120);
+    await h.refresh(a);
+    paper = await samePaper(seats, 'artist refreshed', paper);
+    await settled();
+    await pause(1700);
+    await draw(row(100, 100, 300, 300));
+    paper = await samePaper(seats, 'artist goes on', paper);
+    await down(row(700, 500, 900, 700));
+    await pause(900);
+    await h.refresh(0, 1);
+    paper = await samePaper(seats, 'both refreshed', '0:0');
+    assert.ok(inked(paper) > 15000, `${paper} is most of the drawing`);
+    await settled();
+    await pause(1700);
+    await click(seats[a], 'dg-undo');
+    paper = await samePaper(seats, 'undo after a refresh', paper);
+    await draw(row(900, 100, 1000, 300));
+    await samePaper(seats, 'and on', paper);
+    await find(seats, { guesser: seats[g], parts: now.parts });
+    for (const f of seats) await hung(f, 0, 'lit');
+    await h.close();
+  },
+
+  async 'every twist'() {
+    const h = await harness(query({ drawings: '16', twists: 'always' }, 'twists'), { reducedMotion: 'reduce' }), { seats } = h, seen = new Set();
+    const off = (f, t) => f.getAttribute(id(t), 'aria-disabled').then((v) => v === 'true');
+    for (let i = 0; i < 10; i++) {
+      const s = await agree(seats), { twist } = s, now = await pick(seats, i % 3), { artist, guesser } = now;
+      seen.add(twist);
+      assert.ok(await guesser.isVisible(id('dg-twist')) && await artist.isVisible(id('dg-twist')));
+      const forbidden = { line: ['dg-fill', 'dg-eraser'], blind: ['dg-fill', 'dg-eraser'], ink: ['dg-fill'], dots: ['dg-fill'], big: ['dg-size-0', 'dg-size-1', 'dg-size-2'], rainbow: ['dg-colour-1', 'dg-colour-14'] }[twist] ?? [];
+      for (const t of ['dg-fill', 'dg-eraser', 'dg-size-0', 'dg-size-3', 'dg-colour-1', 'dg-colour-14', 'dg-undo', 'dg-clear']) assert.equal(await off(artist, t), forbidden.includes(t), `${twist}: ${t}`);
+      const ink = async (note) => samePaper(seats, `${twist}: ${note}`, '0:0');
+      if (twist === 'line') {
+        await pen(artist, row(200, 200, 400, 200), row(800, 600, 1000, 600));
+        await ink('two strokes');
+        assert.ok((await colours(guesser, [600, 400])).every(isInk), 'the pen never left the paper');
+      } else if (twist === 'blind') {
+        await pen(artist, ring(600, 450, 200));
+        await ink('blind');
+        assert.equal(await artist.$eval('.g-drawguess .dg-blind', (n) => getComputedStyle(n).visibility), 'visible');
+        assert.equal(await guesser.$eval('.g-drawguess .dg-blind', (n) => getComputedStyle(n).visibility), 'hidden');
+      } else if (twist === 'mirror') {
+        await pen(artist, ring(250, 400, 120));
+        await click(artist, 'dg-fill'); await click(artist, 'dg-colour-4'); await pen(artist, [[250, 400]]);
+        const full = await ink('mirrored');
+        assert.ok(await guesser.evaluate(() => { const c = document.querySelector('[data-testid="dg-ink"]'), d = new Uint32Array(c.getContext('2d').getImageData(0, 0, 1200, 900).data.buffer); let odd = 0; for (let y = 0; y < 900; y++) for (let x = 0; x < 600; x++) if ((d[y * 1200 + x] >>> 24 > 127) !== (d[y * 1200 + 1199 - x] >>> 24 > 127)) odd++; return odd < 60; }), 'both halves are the same');
+        await click(artist, 'dg-undo');
+        assert.deepEqual((await samePaper(seats, 'both fills undone', full), await colours(guesser, [250, 400], [950, 400])).map(isInk), [false, false]);
+      } else if (twist === 'big') {
+        await pen(artist, row(200, 450, 1000, 450));
+        await ink('big');
+        assert.ok((await colours(guesser, [600, 418], [600, 482])).every(isInk));
+      } else if (twist === 'straight') {
+        await pen(artist, [...row(200, 700, 600, 100), ...row(600, 100, 1000, 700)]);
+        await ink('straight');
+        assert.deepEqual((await colours(guesser, [600, 700], [600, 120])).map(isInk), [true, false]);
+      } else if (twist === 'ink') {
+        const level = (f) => f.$eval(id('dg-twist'), (n) => Number(getComputedStyle(n).getPropertyValue('--level')));
+        await click(artist, 'dg-size-2');
+        await pen(artist, [...row(100, 200, 1100, 200), ...row(1100, 400, 100, 400)]);
+        await ink('until the bottle is empty');
+        assert.deepEqual((await colours(guesser, [500, 200], [500, 400])).map(isInk), [true, false]);
+        for (const f of seats) await f.waitForFunction(() => Number(getComputedStyle(document.querySelector('[data-testid="dg-twist"]')).getPropertyValue('--level')) < 0.03);
+        await click(artist, 'dg-undo');
+        await guesser.waitForFunction(() => Number(getComputedStyle(document.querySelector('[data-testid="dg-twist"]')).getPropertyValue('--level')) === 1);
+        assert.equal(await level(artist), 1);
+        await pen(artist, row(100, 200, 300, 200)); await ink('a little');
+      } else if (twist === 'flip') {
+        await pen(artist, ring(300, 300, 100));
+        await ink('upside down');
+        assert.deepEqual(await Promise.all([artist, guesser].map((f) => f.$eval('.g-drawguess .dg-sheet', (n) => getComputedStyle(n).rotate))), ['none', '180deg']);
+      } else if (twist === 'dots') {
+        await pen(artist, row(100, 450, 1100, 450, 60));
+        await ink('dots');
+        const line = (await colours(guesser, ...Array.from({ length: 200 }, (_, k) => [200 + k * 3, 450]))).map(isInk);
+        assert.ok(line.filter((v, k) => v !== line[k - 1]).length > 20, 'dots, not a line');
+      } else if (twist === 'wobble') {
+        await pen(artist, row(100, 450, 1100, 450, 60));
+        await ink('wobbly');
+        const high = await guesser.evaluate(() => { const d = document.querySelector('[data-testid="dg-ink"]').getContext('2d').getImageData(300, 400, 600, 100).data; const rows = new Set(); for (let k = 3; k < d.length; k += 4) if (d[k] > 127) rows.add(Math.floor(k / 4 / 600)); return rows.size; });
+        assert.ok(high > 26 && high < 48, `${high} rows`);
+      } else if (twist === 'rainbow') {
+        await pen(artist, row(100, 450, 1100, 450, 60));
+        await ink('rainbow');
+        assert.ok(new Set((await colours(guesser, ...Array.from({ length: 50 }, (_, k) => [150 + k * 18, 450]))).map((c) => c.join())).size >= 6);
+      }
+      await vocabulary(guesser);
+      await snap(h.page, `twist-${twist}`);
+      await find(seats, now);
+      for (const f of [artist, guesser]) { assert.equal(await f.$eval('.g-drawguess .dg-sheet', (n) => getComputedStyle(n).rotate), 'none'); assert.equal(await f.$eval('.g-drawguess .dg-blind', (n) => getComputedStyle(n).visibility), 'hidden'); }
+    }
+    assert.deepEqual([...seen].sort(), [...TWISTS].sort());
+    await h.close();
+  },
+
+  'every size of a desk: nothing overlaps, nothing is cut off': () => everySize([[1440, 900], [2560, 1440], [1280, 720], [1024, 768], [900, 620]], [[1280, 720]], []),
+  'every size of a phone: nothing overlaps, nothing is cut off, the paper stays in view above the keyboard': () => everySize([[717, 854], [768, 1024], [390, 844], [360, 640], [844, 390], [667, 375]], [[390, 844], [360, 640]], [[390, 468], [360, 388], [360, 347]]),
+
+  async 'fingers on a phone: the paper is drawn on, not scrolled'() {
+    const p = await pair({ width: 390, height: 844, touch: true }, query({}, 'touch')), { seats } = p, now = await pick(seats, 0), { artist } = now;
+    await artist.bringToFront();
+    const cdp = await p.c.newCDPSession(artist), b = await (await artist.waitForSelector(id('dg-paper'))).boundingBox(), at = (x, y) => ({ x: b.x + x / 1200 * b.width, y: b.y + y / 900 * b.height });
+    const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], i) => ({ ...at(x, y), id: i })) });
+    await touch('touchStart', [300, 100]);
+    for (let i = 1; i <= 20; i++) await touch('touchMove', [300, 100 + i * 38]);
+    await touch('touchMove', [300, 860], [900, 200]); // a second finger does nothing
+    await touch('touchMove', [300, 860], [900, 700]);
+    await touch('touchEnd');
+    await seats[1].bringToFront();
+    await samePaper(seats, 'touch', '0:0');
+    assert.deepEqual((await colours(artist, [300, 200], [300, 800], [900, 450])).map(isInk), [true, true, false]);
+    assert.deepEqual(await artist.evaluate(() => [scrollY, visualViewport.scale, document.scrollingElement.scrollTop]), [0, 1, 0]);
+    await now.guesser.bringToFront();
+    await now.guesser.tap(id('dg-input'));
+    await now.guesser.keyboard.type(now.word);
+    await now.guesser.tap(id('dg-send'));
+    const s = await agree(seats);
+    assert.equal(s.wall.length, 1);
+    assert.equal(await now.guesser.evaluate(() => document.activeElement === document.querySelector('[data-testid="dg-input"]')), false, 'the keyboard goes away for the next artist');
+    await p.close();
+  },
+
+  async 'a slow connection and a very long drawing: small messages, equal papers'() {
+    const h = await harness(`${query({}, 'long')}&lag=150`), { seats } = h, now = await pick(seats, 1);
+    for (let k = 0; k < 12; k++) await pen(now.artist, Array.from({ length: 900 }, (_, i) => [600 + (80 + k * 40 + 30 * Math.sin(i / 7)) * Math.cos(i / 60), 450 + (60 + k * 30 + 20 * Math.sin(i / 5)) * Math.sin(i / 60)]));
+    const paper = await samePaper(seats, 'long drawing', '0:0');
+    const g = 1 - (await agree(seats)).artist;
+    await pause(900);
+    await seats[g].evaluate((g) => { for (const k of Object.keys(sessionStorage)) if (k.startsWith(`mp:draw:${g}:`)) sessionStorage.removeItem(k); }, g); // the whole drawing has to come from the partner
+    await h.refresh(g);
+    assert.equal(await samePaper(seats, 'after a refresh', '0:0'), paper);
+    const largest = await Promise.all(seats.map((f) => f.evaluate(() => window.__largest)));
+    console.log(`      largest message: ${Math.max(...largest)} characters`);
+    assert.ok(Math.max(...largest) > 9000 && Math.max(...largest) < 40_000);
+    await find(seats, { ...now, guesser: seats[g] });
+    for (const f of seats) await hung(f, 0, 'lit');
+    await h.close();
+  },
+
+  async 'the timer ends a drawing'() {
+    const h = await harness(query({ timer: '60' }, 'timer')), { seats } = h, now = await pick(seats, 0);
+    await pen(now.artist, ring(600, 450, 200));
+    for (const f of seats) assert.match(await f.textContent(id('dg-clock')), /^(1:00|5\d)$/);
+    for (const f of seats) await f.evaluate(() => { window.__skip = 56_500; });
+    const s = await agree(seats, 2);
+    assert.deepEqual([s.last.type, s.last.how, s.wall[0].lit], ['missed', 'time', false]);
+    for (const f of seats) { assert.match(await f.textContent(id('dg-stamp')), /Time is up/); await vocabulary(f); }
+    await h.close();
+  },
+};
+
+/** A match with the longest words, looked at from both seats: `sizes` in every phase, `found` with one part of two found, `keyboard` with half a phone. */
+async function everySize(sizes, found, keyboard) {
+  // The longest silly card there is among the first ones, with the longest twist name.
+  let seed = '', longest = 0;
+  for (let i = 0; i < 3000; i++) { const s = setup({ seed: `size${i}`, options: { drawings: '16', twists: 'always' }, startingSeat: 0 }), n = lookup(s.cards[2]).text.length; if (s.twists[0] === 'straight' && n > longest) { longest = n; seed = `size${i}`; } }
+  const p = await pair({ width: 1440, height: 900 }, query({ drawings: '16', twists: 'always', timer: '90' }, seed)), { seats } = p;
+  const check = async (f, label) => {
+    const r = await f.evaluate(() => {
+      const root = document.querySelector('.g-drawguess'), home = root.getBoundingClientRect(), $ = (q) => root.querySelector(q), out = [];
+      const shown = (n) => n && n.checkVisibility() && n.getBoundingClientRect().width > 0, name = (n) => n.dataset.testid ?? n.className, box = (n) => n.getBoundingClientRect();
+      const inside = (n, slack = 1) => { const b = box(n); if (b.left < home.left - slack || b.right > home.right + slack || b.top < home.top - slack || b.bottom > home.bottom + slack) out.push(`${name(n)} leaves the screen: ${[b.left, b.top, b.right, b.bottom].map(Math.round)}`); };
+      const apart = (a, b) => { if (!shown(a) || !shown(b)) return; const p = box(a), q = box(b), x = Math.min(p.right, q.right) - Math.max(p.left, q.left), y = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top); if (x > 3 && y > 3) out.push(`${name(a)} covers ${name(b)} by ${Math.round(x)} x ${Math.round(y)}`); };
+      const whole = (n) => { if (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 2) out.push(`${name(n)} is cut off: ${n.scrollWidth}x${n.scrollHeight} in ${n.clientWidth}x${n.clientHeight}`); };
+      if (document.scrollingElement.scrollHeight > innerHeight + 1 || document.scrollingElement.scrollWidth > innerWidth + 1) out.push('the page scrolls');
+      const show = root.dataset.phase === 'show', paper = $('.dg-paper'), tray = $('.dg-tray'), head = $('.dg-head'), talk = $('.dg-talk'), low = home.height < 400;
+      const buttons = [...root.querySelectorAll('button, input')].filter((n) => shown(n) && !n.closest('.dg-talk'));
+      buttons.forEach((n) => inside(n));
+      for (let i = 0; i < buttons.length; i++) for (let j = i + 1; j < buttons.length; j++) if (!buttons[i].closest('.dg-form') || !buttons[j].closest('.dg-form')) apart(buttons[i], buttons[j]);
+      root.querySelectorAll('.dg-card b, .dg-act, .dg-twist b, .dg-part b, .dg-who, .dg-sign b').forEach((n) => { if (shown(n)) whole(n); });
+      root.querySelectorAll('.dg-bubble').forEach((n) => { if (shown(n) && n.clientHeight > n.clientWidth * 1.4) out.push(`"${n.textContent}" is ${n.clientWidth}x${n.clientHeight}`); });
+      if (show) {
+        const frames = [...root.querySelectorAll('.dg-frame')], words = frames.flatMap((n) => [...n.querySelectorAll('.dg-plate, .dg-said')]).filter(shown);
+        frames.forEach((n) => { inside(n, 3); apart(n, $('[data-testid="result"]')); if (Math.abs(n.querySelector('canvas').offsetWidth - frames[0].querySelector('canvas').offsetWidth) > 1) out.push(`${name(n)} has another size`); });
+        words.forEach((n) => { inside(n); if (n.scrollWidth > n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 2) out.push(`"${n.textContent}" is cut off`); });
+        for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) apart(words[i], words[j]);
+        root.querySelectorAll('.dg-said i:not(:first-child)').forEach((n) => { if (shown(n) && box(n).top < box(n.parentElement).bottom - 2) whole(n); }); // only the first one may be too long
+        return { out, paper: 0 };
+      }
+      const sign = $('.dg-sign');
+      if (sign) {
+        const text = sign.querySelector('b'), size = parseFloat(getComputedStyle(text).fontSize), off = box(sign).left + box(sign).width / 2 - box(paper).left - box(paper).width / 2;
+        inside(sign); [...root.querySelectorAll('.dg-frame'), ...head.querySelectorAll('.dg-act')].forEach((n) => apart(sign, n)); if (!low) apart(sign, paper);
+        if (root.dataset.phase === 'choose' && size < (home.width >= 900 && home.height > 470 ? 26 : 19)) out.push(`"${sign.textContent}" is only ${size} px high`);
+        if (text.offsetTop < 0 || text.offsetTop + text.offsetHeight > sign.clientHeight || text.offsetLeft < 9 || text.offsetLeft + text.offsetWidth > sign.clientWidth - 9) out.push(`"${sign.textContent}" leaves its sign`);
+        if (root.dataset.phase === 'choose' && !root.dataset.tight && Math.abs(off) > 2) out.push(`the sign hangs ${off} px beside the middle`);
+      }
+      [paper, tray, talk].forEach((n) => inside(n)); apart(paper, tray); apart(paper, talk); apart(tray, talk); if (!low) apart(head, paper);
+      const line = [...head.querySelectorAll('.dg-twist, .dg-status > *, .dg-clock, .dg-act')].filter(shown);
+      line.forEach((n) => inside(n)); for (let i = 0; i < line.length; i++) for (let j = i + 1; j < line.length; j++) if (!line[i].contains(line[j])) apart(line[i], line[j]);
+      const b = box(paper);
+      if (Math.abs(b.width / b.height - 4 / 3) > 0.02) out.push(`the paper is ${b.width}x${b.height}`);
+      return { out, paper: Math.round(b.width * b.height / home.width / home.height * 100), wide: Math.round(b.width), talk: Math.round(box(talk).height) };
+    });
+    assert.deepEqual(r.out, [], label);
+    return r;
+  };
+  const all = async (label, list = sizes) => { for (const [w, h] of list) for (const [i, f] of seats.entries()) { await f.setViewportSize({ width: w, height: h }); await f.waitForFunction(([w]) => Math.round(document.querySelector('.g-drawguess').getBoundingClientRect().width) === w, [w]); await f.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })); await still(f); const r = await check(f, `${w}x${h}, ${i ? 'guest' : 'host'}, ${label}`); if (label === 'drawing' && !i) console.log(`      ${w}x${h}: paper ${r.wide} px wide, ${r.paper}% of the screen`); if (shots) await snap(f, `${w}x${h}-${label.replace(/\W+/g, '-')}-${i}`); } };
+  for (const f of seats) await still(f);
+  await all('choosing');
+  const now = await pick(seats, 2);
+  await pen(now.artist, ring(600, 450, 200));
+  for (const text of ['is that a very angry sandwich with extremely long legs, or not', 'moon', 'two words']) { await guess(now.guesser, text); }
+  await agree(seats, 4);
+  for (const f of seats) await still(f);
+  await all('drawing');
+  await guess(now.guesser, now.parts[0]);
+  await agree(seats, 5);
+  for (const f of seats) await still(f);
+  await all('one part found', found);
+  // While typing on a phone the paper, the line and the last guess are visible together.
+  await all('low', keyboard);
+  for (const [w, h] of keyboard) { await now.guesser.setViewportSize({ width: w, height: h }); await now.guesser.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })); const r = await check(now.guesser, `${w}x${h} with a keyboard`); console.log(`      ${w}x${h} with a keyboard: paper ${r.wide} px wide`); assert.ok(r.wide >= 240 && r.talk >= 30, JSON.stringify(r)); await snap(now.guesser, `${w}x${h}-keyboard`); }
+  // Then the one with the long name chooses and draws.
+  for (const f of seats) await f.setViewportSize({ width: 1440, height: 900 });
+  await guess(now.guesser, now.parts[1]);
+  for (const f of seats) await hung(f, 0, 'lit');
+  await all('the other one chooses', found);
+  await pick(seats, 2);
+  await all('the other one draws', found);
+  for (const f of seats) await f.setViewportSize({ width: 1440, height: 900 });
+  // The rest of the match without the UI.
+  for (let i = 0; i < 40; i++) {
+    const s = await agree(seats);
+    if (s.phase === 'over') break;
+    const artist = await state(seats[s.artist]), [f, a] = s.phase === 'choose' ? [seats[s.artist], { type: 'pick', deal: artist.deal, card: i % 3 }] : [seats[1 - s.artist], { type: i % 5 ? 'guess' : 'giveup', d: s.d, text: artist.word }];
+    if (s.phase === 'draw' && s.guesses.length === 0) await f.evaluate((d) => { for (const text of ['a completely wrong idea', 'maybe a boat', 'zebra crossing']) window.__mp.api.dispatch({ type: 'guess', d, text }); }, s.d);
+    await f.evaluate((a) => window.__mp.api.dispatch(a), a);
+    await agree(seats, s.last.n + 1);
+  }
+  for (const f of seats) { await f.bringToFront(); await f.waitForSelector(id('dg-save'), { timeout: 15000 }); }
+  await pause(1000);
+  for (const [w, h] of sizes) { await seats[0].setViewportSize({ width: w, height: h }); await seats[0].bringToFront(); await pause(1000); await check(seats[0], `${w}x${h}, exhibition`); await snap(seats[0], `${w}x${h}-exhibition`); }
+  await p.close();
+}
+
+let failed = 0;
+const todo = Object.entries(scenarios).filter(([name]) => !only || only.some((part) => name.includes(part)));
+async function worker() {
+  for (let next; (next = todo.shift());) {
+    const [name, run] = next, at = Date.now();
+    try { await run(); console.log(`ok  ${name}  (${((Date.now() - at) / 1000).toFixed(1)} s)`); } catch (err) {
+      failed++;
+      console.log(`FAIL  ${name}\n      ${String(err.stack ?? err).split('\n').slice(0, 16).join('\n      ')}`);
+      if (shots) for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await p.screenshot({ path: `${shots}/fail-${i}.png` }).catch(() => {});
+    }
+  }
+}
+await Promise.all([worker(), worker(), worker()]);
+for (const p of new Set(problems)) console.log(`problem: ${p}`);
+await browser.close();
+server.close();
+console.log(failed || problems.length ? `drawguess e2e FAILED` : `drawguess e2e passed in ${Math.round((Date.now() - began) / 1000)} s`);
+process.exit(failed || problems.length ? 1 : 0);

@@ -6,3 +6,11 @@ export const play = (name) => { try { sound?.play(name); } catch (err) { console
 export const isMuted = () => !!sound?.muted;
 export const setMuted = (on) => { sound?.setMuted(on); };
 export const whenSoundReady = (fn) => ready.then((s) => { if (s) fn(s); });
+
+// Every button on the site, in every game, answers with the same quiet click. If it causes a sound of its own right away, that one is enough.
+document.addEventListener('click', (e) => {
+  const button = e.target.closest?.('button, [role="button"], a[href], summary, select');
+  if (!button || button.getAttribute('aria-disabled') === 'true') return;
+  const before = sound?.asked;
+  setTimeout(() => { if (sound?.asked === before) play('click'); }, 25);
+}, true);

@@ -17,33 +17,41 @@ export function toast(text, { tone = 'info', ms = 2800 } = {}) {
 }
 
 /**
- * Dialog built on <dialog>. Resolves with the chosen action's value, or null when dismissed.
+ * Puts a <dialog> on the page. Esc and a click beside it close it with null.
+ * While it is open, neither a key nor that click reaches the game behind it.
+ * @returns {{ closed: Promise, close(value): void }}
+ */
+export function openDialog(dialog) {
+  let close = null, pressed = false; // pressed: the current press began beside the dialog
+  const closed = new Promise((resolve) => { close = (value = null) => { resolve(value); if (dialog.open) dialog.close(); dialog.remove(); }; });
+  const beside = (e) => { const r = dialog.getBoundingClientRect(); return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dialog.addEventListener('close', () => close()); // a browser may close it without asking
+  dialog.addEventListener('pointerdown', (e) => { pressed = beside(e); });
+  dialog.addEventListener('click', (e) => { if (pressed && beside(e)) close(); });
+  dialog.addEventListener('keydown', (e) => e.stopPropagation());
+  document.body.append(dialog);
+  dialog.showModal();
+  return { closed, close };
+}
+
+/**
+ * A question or a short text. Resolves with the chosen action's value, or null when dismissed.
  * modal({ title, body: string | Node | Node[], actions: [{ label, value, primary, danger, testid }] })
  */
-export function modal({ title, body = null, actions = [{ label: 'Close', value: null, primary: true }], testid = 'modal', wide = false }) {
+export function modal({ title, body = null, actions = [{ label: 'Close', value: null, primary: true }], testid = 'modal' }) {
   const parts = [body].flat().filter(Boolean).map((b) => (b instanceof Node ? b : el('p', {}, b)));
   const titleId = `dlg-${Math.round(performance.now() * 1000)}`;
-  const dialog = el('dialog', { class: `dialog${wide ? ' dialog--wide' : ''}`, 'data-testid': testid, 'aria-labelledby': titleId },
+  const dialog = el('dialog', { class: 'dialog', 'data-testid': testid, 'aria-labelledby': titleId },
     el('h2', { id: titleId }, title),
     el('div', { class: 'dialog-body' }, parts),
     el('div', { class: 'dialog-actions' }, actions.map((a) => el('button', {
       type: 'button', class: `btn${a.primary ? ' btn--primary' : ''}${a.danger ? ' btn--danger' : ''}`,
-      'data-testid': a.testid, autofocus: a.primary, onclick: () => finish(a.value),
+      'data-testid': a.testid, autofocus: a.primary, onclick: () => close(a.value),
     }, a.label))));
-  let finish = () => {};
-  const done = new Promise((resolve) => {
-    finish = (value) => { resolve(value); if (dialog.open) dialog.close(); dialog.remove(); };
-  });
-  dialog.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
-  dialog.addEventListener('pointerdown', (e) => { if (e.target === dialog) finish(null); }); // click on the backdrop
-  document.body.append(dialog);
-  dialog.showModal();
-  done.close = () => finish(null);
-  return done;
+  const { closed, close } = openDialog(dialog);
+  return closed;
 }
-
-/** "How to play" for a game definition. */
-export const rulesList = (rules = []) => el('ul', { class: 'rules' }, rules.map((r) => el('li', {}, r)));
 
 /**
  * End-of-game panel. A game that has an element with `data-result-dock` gets the panel in there, next to its final board,

@@ -3,7 +3,15 @@
 Two-player games in the browser. One player makes a room, sends the link, and both play.
 No accounts, no stats, no backend: static files on GitHub Pages, and the two browsers talk to each other.
 
-Games so far: Minesweeper and Hanabi.
+Games so far:
+
+- **Minesweeper**: clear the field together, one life each, and draw on the board to show what you mean.
+- **Hanabi**: you see only your partner's cards. Give hints and build all five fireworks.
+- **Word Spies**: 25 words and a different key for each of you. One-word clues, sent in the game.
+- **Land the Plane**: two pilots, eight dice, no talking once they are rolled.
+- **Metal Market**: collect six metals and sell them before the price drops.
+- **Draw and Guess**: take turns drawing and hang ten pictures together.
+- **Monster Match**: match gems to power your two monsters, evolve them and win the battle.
 
 ## Run it locally
 
@@ -56,4 +64,7 @@ Everything in this repository is public, so use credentials that are limited or 
 
 The name and the player colours are in `js/config.js`. Colours, fonts and radii are in `css/tokens.css`.
 
-Display font: Bricolage Grotesque, SIL Open Font License (`assets/fonts/OFL-bricolage-grotesque.txt`).
+## Credits
+
+- Display font: Bricolage Grotesque, SIL Open Font License (`assets/fonts/OFL-bricolage-grotesque.txt`).
+- Recorded sounds: Kenney, Creative Commons Zero (`sounds/SOURCES.md`). The other sounds are made in the browser.

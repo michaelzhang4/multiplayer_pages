@@ -5,6 +5,7 @@ import { roomFromHash } from './core/shell/env.js';
 import { flagsReady } from './core/shell/flags.js';
 import { renderHome } from './core/shell/home.js';
 import { purgeIdentities } from './core/shell/identity.js';
+import { followKeyboard } from './core/shell/keyboard.js';
 import { openRoom } from './core/shell/room.js';
 import { local } from './core/shell/storage.js';
 
@@ -29,6 +30,7 @@ async function route({ force = false } = {}) {
 addEventListener('hashchange', () => route());
 addEventListener('popstate', () => route());
 addEventListener('mp:navigate', () => route());
+followKeyboard();
 purgeSnapshots(local);
 purgeIdentities();
 route();

@@ -10,11 +10,7 @@ export default {
     { key: 'marks', label: 'Marks', type: 'select', default: 'classic',
       choices: [{ value: 'classic', label: 'Classic', hint: 'Crosses and circles' }] },
   ],
-  rules: [
-    'Take turns claiming a square.',
-    'Three in a row wins: across, down or diagonal.',
-    'The other player starts the next round.',
-  ],
+  guide: () => import('./guide.js'),
   logic,
   mount,
 };

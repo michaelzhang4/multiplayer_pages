@@ -1,0 +1,301 @@
+/* Word Spies: paper cards on a dark table, a canal street at night above them. Sizes come from the game's own box (cqw/cqh). */
+.g-wordspies.ws {
+  position: absolute; inset: 0; overflow: hidden; overflow: clip; container: ws / size;
+  color: var(--text); font-family: var(--font-body); user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  --turn: #39436b; /* the colour of whoever may act now */
+  background: radial-gradient(90% 60% at 50% 100%, #2a2018 0%, transparent 70%), linear-gradient(#0e1637, #111524 48%, #15110f);
+  --spy: #ffc65c; --spy-ink: #2a1b00; --paper: #efe5d0; --ink: #24202b;
+}
+.g-wordspies .ws-layout {
+  --pad: 8px; --gap: 5px; --cols: calc(100cqw - 2 * var(--pad));
+  --cw: calc((var(--cols) - 4 * var(--gap)) / 5); --ch: clamp(38px, 8.2cqh, 72px);
+  --fs: 17px; --inset: 8px; --num: 44px; --sign: 27px; --low: 5px; --say: 20px; --room: 78px; --sides: 152px;
+  height: 100%; display: grid; gap: 6px; padding-bottom: max(8px, env(safe-area-inset-bottom));
+  grid-template: "city" minmax(0, 1fr) "sign" auto "board" auto "desk" auto / minmax(0, 1fr); justify-items: center;
+}
+.g-wordspies p, .g-wordspies h2, .g-wordspies ol { margin: 0; padding: 0; list-style: none; }
+.g-wordspies svg { display: block; }
+:where(.g-wordspies button) { font: inherit; color: inherit; touch-action: manipulation; } /* weightless: the end panel brings its own buttons */
+.g-wordspies button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.g-wordspies .ws-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* ---------------------------------------------------------------- the city */
+.g-wordspies .ws-city { grid-area: city; position: relative; width: 100%; min-height: 0; overflow: hidden; }
+.g-wordspies .ws-city::after { content: ''; position: absolute; inset: auto 0 0; height: 24px; background: linear-gradient(transparent, #10152b); } /* the canal runs into the dark */
+.g-wordspies .ws-sky { position: absolute; inset: 0; background: linear-gradient(#0a0f2c, #1b2658 62%, #3a4686); }
+.g-wordspies .ws-sky--dawn { opacity: var(--dawn); background: linear-gradient(#3a3f7d, #8f4f86 40%, #ec7a5c 68%, #ffc271 88%); transition: opacity 2.4s; }
+.g-wordspies .ws-sky--blood { opacity: 0; background: linear-gradient(#160509, #5c0f16 60%, #a4201f); transition: opacity 1.2s .4s; }
+.g-wordspies .ws-scene { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.g-wordspies .ws-stars {
+  position: absolute; inset: 0; opacity: calc(1 - var(--dawn) * 1.1); transition: opacity 2.4s; --l: 66px 42px at 46px 30px; --r: 44px 38px at calc(100% - 28px) 27px; /* no star between the numbers in the corners */
+  -webkit-mask: radial-gradient(var(--l), transparent 82%, #000) 0 0 / 50.1% 100% no-repeat, radial-gradient(var(--r), transparent 82%, #000) 100% 0 / 50% 100% no-repeat;
+  mask: radial-gradient(var(--l), transparent 82%, #000) 0 0 / 50.1% 100% no-repeat, radial-gradient(var(--r), transparent 82%, #000) 100% 0 / 50% 100% no-repeat;
+}
+.g-wordspies .ws-stars > :nth-child(n + 2) { animation: ws-twinkle 3.4s ease-in-out infinite alternate; }
+.g-wordspies .ws-stars > :nth-child(3) { animation-duration: 4.7s; animation-delay: -2s; } .g-wordspies .ws-stars > :nth-child(4) { animation-duration: 6.1s; animation-delay: -4s; }
+.g-wordspies .ws-moon { transform: translate(calc(84px + var(--t) * 76px), calc(27px + var(--t) * var(--t) * 40px)); transition: transform 2.4s var(--ease); }
+.g-wordspies .ws-sun { transform: translate(312px, calc(100px - var(--dawn) * 52px)); opacity: var(--dawn); transition: transform 2.4s var(--ease), opacity 2.4s; }
+.g-wordspies .ws-hand { transform-origin: 207px 33px; transition: transform 1.5s cubic-bezier(.5,.05,.3,1); }
+.g-wordspies .ws-hand--hour { transform: rotate(var(--hour)); }
+.g-wordspies .ws-hand--minute { transform: rotate(var(--min)); }
+.g-wordspies .ws-win .halo, .g-wordspies .ws-win .room { opacity: 0; transition: opacity .3s; }
+.g-wordspies .ws-win .glass { fill: #121936; transition: fill .3s; }
+.g-wordspies .ws-win .bars { fill: none; stroke: #efe0c2; stroke-width: 1.3; opacity: .8; transition: opacity .3s; }
+.g-wordspies .ws-win .frame { fill: none; stroke: #efe0c2; stroke-width: 2; }
+.g-wordspies .ws-win.is-lit .halo, .g-wordspies .ws-win.is-lit .room { opacity: 1; }
+.g-wordspies .ws-win.is-lit .glass { fill: #ffc65c; }
+.g-wordspies .ws-win.is-lit .bars { opacity: 0; }
+.g-wordspies .ws-win.is-new { animation: ws-lamp .8s linear; }
+.g-wordspies .shade * { fill: #2b1626; }
+.g-wordspies .shade [fill="none"] { fill: none; stroke: #2b1626; }
+.g-wordspies .ws-shine { transition: opacity .8s; opacity: 0; }
+.g-wordspies .ws-others rect { fill: #33417a; }
+.g-wordspies .ws-cat .tail { transform-origin: 8.5px 9px; }
+.g-wordspies .is-won .ws-others rect { fill: #f6bd5a; transition: fill .4s var(--d); }
+.g-wordspies .is-dark .ws-sky--blood { opacity: 1; }
+.g-wordspies .is-dark .ws-stars, .g-wordspies .is-dark .halo { opacity: 0; }
+.g-wordspies .is-dark .ws-win.is-lit .glass { fill: #4a0f16; transition: fill .5s .5s; }
+.g-wordspies .is-dark .ws-win .room { opacity: .5; transition: opacity .5s .5s; }
+.g-wordspies .is-dark .ws-shine { opacity: 0 !important; }
+
+.g-wordspies .ws-stat { position: absolute; top: 7px; left: 10px; display: grid; font-size: 12px; line-height: 1.25; color: #c9cfe6; text-shadow: 0 1px 4px #0a0f2c, 0 0 10px #0a0f2c; }
+.g-wordspies .ws-stat--turns { left: auto; right: 10px; justify-items: end; }
+.g-wordspies .ws-stat__n { font: 600 14px/1 var(--font-display); color: var(--text); }
+.g-wordspies .ws-stat__n b { font-size: 22px; font-weight: 800; }
+.g-wordspies .ws-stat--spies .ws-stat__n b { color: var(--accent); }
+.g-wordspies .ws-stat__word { display: none; } /* on a phone the houses begin right below, so the symbol says it */
+.g-wordspies .ws-stat__sym { display: inline-block; width: 15px; height: 15px; margin-left: 5px; vertical-align: -1px; color: #c9cfe6; }
+.g-wordspies .ws-team { justify-self: start; display: flex; gap: .6em; margin: 2px 0 0 -5px; padding: 3px 7px 3px 5px; border-radius: 99px; background: rgb(10 15 44 / .62); font: 750 15px/1 var(--font-display); }
+.g-wordspies .ws-by { display: inline-flex; align-items: center; gap: .2em; color: var(--p0); }
+.g-wordspies .ws-by--1 { color: var(--p1); }
+.g-wordspies .ws-by__flag { width: 1.15em; height: 1.15em; filter: drop-shadow(0 1px 2px #0a0f2c); }
+
+/* ---------------------------------------------------------------- the neon sign */
+/* It says whose turn it is: the words on its left end, the tube around it and its light on the canal take that player's colour. */
+.g-wordspies[data-turn="me"] { --turn: var(--me, var(--p0)); }
+.g-wordspies[data-turn="partner"] { --turn: var(--partner, var(--p1)); }
+.g-wordspies .ws-sign {
+  grid-area: sign; position: relative; z-index: 2; width: var(--wide, var(--cols)); height: calc(var(--sign) + var(--air, 24px)); margin-top: calc(var(--sign) * -.42);
+  display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 8px; padding: 0 11px;
+  border-radius: 12px; background: #0a0d1b; box-shadow: inset 0 0 0 1.5px #39436b, 0 6px 18px rgb(0 0 0 / .45);
+}
+.g-wordspies .ws-sign::before, .g-wordspies .ws-sign::after { content: ''; position: absolute; z-index: -1; pointer-events: none; }
+.g-wordspies .ws-sign::before { inset: 0; border: 2px solid; border-radius: inherit; transition: border-color .3s, box-shadow .3s; }
+.g-wordspies .ws-sign::after {
+  inset: auto 1.5% 100%; height: 22px; transition: opacity .3s; -webkit-mask: radial-gradient(56% 120% at 50% 100%, #000 35%, transparent); mask: radial-gradient(56% 120% at 50% 100%, #000 35%, transparent);
+  background:
+    repeating-linear-gradient(90deg, var(--turn) 0 58px, transparent 58px 71px) 0 100% / 100% 2px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 17px, var(--turn) 17px 52px, transparent 52px 83px) 0 calc(100% - 6px) / 100% 2px no-repeat,
+    repeating-linear-gradient(90deg, var(--turn) 0 24px, transparent 24px 97px) 0 calc(100% - 12px) / 100% 1.5px no-repeat,
+    linear-gradient(transparent, color-mix(in srgb, var(--turn) 48%, transparent));
+}
+.g-wordspies .ws-turn { justify-self: start; white-space: nowrap; font: 700 min(var(--say), calc(var(--room) / var(--line, 5)))/1 var(--font-display); }
+.g-wordspies[data-turn="me"] .ws-turn { color: color-mix(in srgb, var(--turn) 42%, white); text-shadow: 0 0 .1em color-mix(in srgb, var(--turn) 80%, transparent), 0 0 .4em var(--turn), 0 0 .9em var(--turn); }
+.g-wordspies[data-turn="me"] .ws-sign::before { border-color: color-mix(in srgb, var(--turn) 55%, white); box-shadow: 0 0 5px var(--turn), 0 0 26px color-mix(in srgb, var(--turn) 65%, transparent), inset 0 0 5px var(--turn), inset 0 0 30px color-mix(in srgb, var(--turn) 26%, transparent); }
+.g-wordspies[data-turn="me"] .ws-sign.is-new :is(.ws-turn, .ws-emblem), .g-wordspies[data-turn="me"] .ws-sign.is-new::before, .g-wordspies[data-turn="me"] .ws-sign.is-new::after { animation: ws-wake .62s linear; }
+/* on the other side of the table it burns low */
+.g-wordspies[data-turn="partner"] .ws-turn { color: color-mix(in srgb, var(--turn) 80%, #39436b); text-shadow: 0 0 .5em color-mix(in srgb, var(--turn) 40%, transparent); }
+.g-wordspies[data-turn="partner"] .ws-sign::before { border-color: color-mix(in srgb, var(--turn) 48%, #39436b); box-shadow: 0 0 14px color-mix(in srgb, var(--turn) 22%, transparent), inset 0 0 24px color-mix(in srgb, var(--turn) 10%, transparent); }
+.g-wordspies[data-turn="partner"] .ws-sign::after { opacity: .3; }
+.g-wordspies[data-turn="over"] .ws-sign::before, .g-wordspies[data-turn="over"] .ws-sign::after { opacity: 0; }
+.g-wordspies .ws-say { display: grid; justify-items: center; min-width: 0; line-height: 1; }
+.g-wordspies .ws-clue {
+  --hue: var(--accent); display: flex; align-items: baseline; gap: .3em; white-space: nowrap; text-transform: uppercase;
+  font: 760 min(var(--sign), calc((var(--wide, var(--cols)) - var(--sides)) / var(--r, 6)))/1.05 var(--font-display);
+  color: color-mix(in srgb, var(--hue) 55%, white); text-shadow: 0 0 .1em color-mix(in srgb, var(--hue) 80%, transparent), 0 0 .5em var(--hue);
+}
+.g-wordspies .ws-clue[data-by="me"] { --hue: var(--me, var(--p0)); }
+.g-wordspies .ws-clue[data-by="partner"] { --hue: var(--partner, var(--p1)); }
+.g-wordspies[data-phase="sudden"] .ws-clue { --hue: #ff6a4d; }
+.g-wordspies .ws-emblem { width: calc(var(--sign) * 1.35); height: calc(var(--sign) * 1.35); color: color-mix(in srgb, var(--turn) 42%, white); filter: drop-shadow(0 0 3px var(--turn)) drop-shadow(0 0 9px var(--turn)); }
+.g-wordspies .ws-clue.is-new { animation: ws-neon .75s linear; }
+.g-wordspies .ws-clue__n:empty { display: none; }
+.g-wordspies .ws-news { display: flex; max-width: 100%; white-space: pre; font-weight: 600; font-size: 13px; line-height: 17px; color: #b9c0d8; }
+.g-wordspies .ws-news:empty { display: none; }
+.g-wordspies .ws-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* a long name gives way, the word never does */
+.g-wordspies .ws-what { flex: none; }
+.g-wordspies .ws-news[data-kind="agent"] { color: var(--accent); }
+.g-wordspies .ws-news[data-kind="assassin"] { color: #ff9c90; }
+.g-wordspies .ws-clue[hidden] ~ .ws-news { font-size: 16px; line-height: 22px; color: var(--text); }
+.g-wordspies .ws-dots { display: flex; gap: 7px; padding: 7px 0 6px; }
+.g-wordspies .ws-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--partner, var(--p1)); box-shadow: 0 0 10px var(--partner, var(--p1)); animation: ws-dot 1s infinite; }
+.g-wordspies .ws-dots i:nth-child(2) { animation-delay: .16s; } .g-wordspies .ws-dots i:nth-child(3) { animation-delay: .32s; }
+.g-wordspies .ws-log-btn { justify-self: end; position: relative; padding: 4px 2px; border: 0; background: none; color: #b9c0d8 !important; font-weight: 600 !important; font-size: 12.5px !important; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #59648f; cursor: pointer; }
+.g-wordspies .ws-log-btn::after { content: ''; position: absolute; inset: -12px -10px; } /* a finger-sized target */
+
+/* ---------------------------------------------------------------- the words */
+.g-wordspies .ws-board { grid-area: board; position: relative; width: var(--cols); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: var(--ch); gap: var(--gap); }
+.g-wordspies .ws-card { position: relative; padding: 0; border: 0; border-radius: var(--round, 8px); background: none; cursor: default; perspective: 700px; transition: translate .14s var(--ease); -webkit-touch-callout: none; }
+.g-wordspies .ws-flip { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .52s cubic-bezier(.4,.1,.25,1); }
+.g-wordspies .ws-card:not([data-face="word"]) .ws-flip { transform: rotateX(180deg); }
+.g-wordspies .ws-face { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.g-wordspies .ws-front { display: grid; place-items: center; padding-top: var(--low, 0); border-radius: var(--round, 8px); background: var(--paper); color: var(--ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / .5), inset 0 -2px 0 rgb(60 40 20 / .16), 0 3px 7px rgb(0 0 0 / .42); transition: background .35s, color .35s, opacity .35s; }
+.g-wordspies .ws-word { font: 760 min(var(--fs), calc((var(--cw) - var(--inset)) / var(--r, 5)))/1 var(--font-display); text-transform: uppercase; white-space: nowrap; }
+.g-wordspies .ws-sym { width: 100%; height: 100%; }
+.g-wordspies .ws-key { position: absolute; left: 4px; top: 3px; width: var(--mark, 13px); height: var(--mark, 13px); transition: opacity .35s; }
+.g-wordspies .ws-key--theirs { left: auto; right: 4px; }
+.g-wordspies .ws-key[data-kind="agent"] { color: #a86a00; }
+.g-wordspies .ws-key[data-kind="assassin"] { color: #b3231d; }
+
+/* My key glows: spies in lamplight, assassins black, passers-by plain. It goes dark while I am the one who guesses. */
+.g-wordspies[data-lamp="on"] [data-key="agent"] .ws-front { background: var(--spy); color: var(--spy-ink); }
+.g-wordspies[data-lamp="on"] [data-key="agent"] .ws-key[data-kind="agent"] { color: var(--spy-ink); }
+.g-wordspies[data-lamp="on"] [data-key="bystander"] .ws-front { background: #b9b4aa; color: #2b2a33; }
+.g-wordspies[data-lamp="on"] [data-key="assassin"] .ws-front { background: #170d14; color: #ff9a8c; box-shadow: inset 0 0 0 2px #c5362c, 0 3px 7px rgb(0 0 0 / .42); }
+.g-wordspies[data-lamp="on"] [data-key="assassin"] .ws-key { color: #ff5a4a; }
+.g-wordspies[data-lamp="off"] .ws-key { opacity: .75; }
+
+.g-wordspies .ws-card[data-pick="yes"] { cursor: pointer; }
+.g-wordspies .ws-card[data-pick="no"] .ws-front { opacity: .42; }
+@media (hover: hover) {
+  .g-wordspies .ws-card[data-pick="yes"]:hover { translate: 0 -3px; z-index: 3; }
+  .g-wordspies .ws-card[data-pick="yes"]:hover::after { content: ''; position: absolute; inset: -5px 0; } /* where it rose from is still the card, or it would tremble at its edge */
+  .g-wordspies .ws-card[data-pick="yes"]:hover .ws-front { background: #fffaf0; box-shadow: 0 0 0 2.5px var(--turn), 0 0 18px var(--turn), 0 6px 16px rgb(0 0 0 / .5); }
+}
+.g-wordspies .ws-card[data-pick="yes"]:active { translate: 0 1px; }
+
+.g-wordspies .ws-tokens { position: absolute; right: 4px; bottom: 3px; display: flex; gap: 3px; }
+.g-wordspies .ws-token { width: var(--token, 11px); height: var(--token, 11px); padding: 1.5px; background: var(--me, var(--p0)); color: #14161c; border-radius: 50%; box-shadow: 0 0 0 1.5px #14161c; }
+.g-wordspies .ws-token--partner { background: var(--partner, var(--p1)); border-radius: 3px; }
+.g-wordspies .ws-mark { position: absolute; z-index: 2; right: -1px; top: -6px; width: var(--flag, 23px); height: var(--flag, 23px); opacity: 0; transform: translateY(-9px) rotate(14deg); transition: opacity .12s, transform .25s var(--ease); pointer-events: none; filter: drop-shadow(0 2px 2px rgb(0 0 0 / .5)); }
+.g-wordspies .ws-mark.is-on { opacity: 1; transform: none; }
+
+/* the other side: who it was */
+.g-wordspies .ws-back { transform: rotateX(180deg); border-radius: var(--round, 8px); background: var(--bg, #77797b); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .16), 0 3px 7px rgb(0 0 0 / .42); }
+.g-wordspies .ws-back[data-who="passer"] { background: #84857f; }
+.g-wordspies .ws-back[data-who="passer"] .ws-portrait { filter: saturate(.6); }
+.g-wordspies .ws-back[data-who="assassin"] { background: #20090e; }
+.g-wordspies .ws-portrait { position: absolute; inset: 0 0 var(--name, 0); display: block; }
+.g-wordspies .ws-bust { width: 100%; height: 100%; }
+.g-wordspies .ws-name { position: absolute; inset: auto 0 0; padding: 1px 3px 2px; background: rgb(12 12 22 / .62); color: #fff6e4; font: 700 min(10.5px, calc((var(--cw) - 8px) / var(--r, 5)))/1.15 var(--font-display); text-align: center; text-transform: uppercase; white-space: nowrap; overflow: hidden; }
+
+/* where the partner points */
+.g-wordspies .ws-lens { position: absolute; left: 0; top: 0; z-index: 4; border-radius: calc(var(--round, 8px) + 2px); color: var(--partner, var(--p1)); box-shadow: 0 0 0 3px currentColor, 0 0 18px 2px currentColor; pointer-events: none; transition: transform .17s var(--ease); }
+.g-wordspies .ws-lens__glass { position: absolute; right: -9px; bottom: -11px; width: var(--flag, 23px); height: var(--flag, 23px); filter: drop-shadow(0 1px 1px #000); }
+
+/* ---------------------------------------------------------------- the desk */
+.g-wordspies .ws-desk { grid-area: desk; width: var(--cols); display: grid; gap: 6px; grid-template: "field field" var(--num) "numbers stop" auto / minmax(0, 1fr) 72px; }
+.g-wordspies .ws-field { grid-area: field; position: relative; min-width: 0; }
+.g-wordspies .ws-input { width: 100%; height: 100%; padding: 0 14px; border: 1.5px solid #59648f; border-radius: 10px; background: #0c1020; color: var(--text); font: 700 18px/1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; user-select: text; -webkit-user-select: text; }
+.g-wordspies .ws-input::placeholder { color: #7580a8; opacity: 1; text-transform: none; font-weight: 600; letter-spacing: 0; }
+.g-wordspies .ws-field.is-no .ws-input { border-color: var(--danger); }
+.g-wordspies .ws-why { position: absolute; z-index: 5; left: 10px; bottom: calc(100% + 5px); padding: 4px 11px; border-radius: 8px; background: #ff8375; color: #26070a; font-weight: 700; font-size: 14px; line-height: 1.35; white-space: nowrap; box-shadow: 0 4px 12px rgb(0 0 0 / .5); }
+.g-wordspies .ws-why:empty { display: none; }
+.g-wordspies .ws-numbers { grid-area: numbers; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: var(--num); gap: 6px; }
+.g-wordspies .ws-number, .g-wordspies .ws-stop { padding: 0; border: 1.5px solid #6f7aa5; border-radius: 10px; background: var(--surface-2); color: var(--text); font: 800 20px/1 var(--font-display) !important; cursor: pointer; transition: opacity .2s, scale .12s, background .12s; }
+.g-wordspies .ws-stop { grid-area: stop; font: 700 16px/1 var(--font-body) !important; }
+.g-wordspies .ws-desk button:not([aria-disabled="true"]) { border-color: color-mix(in srgb, var(--turn) 78%, white); background: color-mix(in srgb, var(--turn) 15%, #12172b); box-shadow: 0 0 12px -2px color-mix(in srgb, var(--turn) 70%, transparent); }
+.g-wordspies[data-turn="me"][data-phase="clue"] .ws-input { border-color: color-mix(in srgb, var(--turn) 78%, white); box-shadow: 0 0 14px -1px color-mix(in srgb, var(--turn) 75%, transparent), inset 0 0 16px color-mix(in srgb, var(--turn) 14%, transparent); }
+.g-wordspies .ws-desk [aria-disabled="true"] { opacity: .32; cursor: default; }
+@media (hover: hover) {
+  .g-wordspies .ws-number:hover:not([aria-disabled="true"]), .g-wordspies .ws-stop:hover:not([aria-disabled="true"]) { background: var(--turn); color: #14161c; }
+}
+.g-wordspies .ws-desk button:active:not([aria-disabled="true"]) { scale: .94; }
+.g-wordspies .is-shaking { animation: ws-no .4s linear; }
+
+.g-wordspies .ws-dock { display: none; grid-area: desk; width: var(--cols); }
+.g-wordspies[data-phase="over"] .ws-desk { display: none; }
+.g-wordspies[data-phase="over"] .ws-dock { display: block; min-height: 92px; }
+
+/* ---------------------------------------------------------------- all clues so far */
+.g-wordspies .ws-log { position: absolute; z-index: 12; top: 0; right: 0; bottom: 0; width: min(330px, 100%); display: none; flex-direction: column; background: var(--bg-raised); border-left: 1px solid var(--line); box-shadow: var(--shadow); }
+.g-wordspies.has-log .ws-log { display: flex; animation: ws-slide .22s var(--ease); }
+.g-wordspies .ws-log header { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 4px 16px; }
+.g-wordspies .ws-log h2 { font: 700 17px var(--font-display); }
+.g-wordspies .ws-close { width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+.g-wordspies .ws-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 14px; scrollbar-width: thin; scrollbar-color: #4a557e transparent; user-select: text; -webkit-user-select: text; }
+.g-wordspies .ws-list li { --hue: var(--accent); padding: 7px 0 8px 10px; border-left: 3px solid var(--hue); margin-bottom: 8px; }
+.g-wordspies .by-me { --hue: var(--me, var(--p0)) !important; } .g-wordspies .by-partner { --hue: var(--partner, var(--p1)) !important; border-left-style: double !important; border-left-width: 5px !important; }
+.g-wordspies .ws-said { display: flex; gap: 8px; font: 760 17px/1.1 var(--font-display); text-transform: uppercase; color: color-mix(in srgb, var(--hue) 70%, white); overflow-wrap: anywhere; }
+.g-wordspies .ws-guesses { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 5px !important; font-size: 13.5px; line-height: 1.3; text-transform: capitalize; }
+.g-wordspies .ws-guesses > span { display: inline-flex; align-items: center; gap: 5px; color: #b7bccb; }
+.g-wordspies .ws-guesses [data-kind="agent"] { color: var(--accent); } .g-wordspies .ws-guesses [data-kind="assassin"] { color: #ff8375; }
+.g-wordspies .ws-mini { width: 14px; height: 14px; }
+
+/* ---------------------------------------------------------------- effects */
+.g-wordspies .ws-fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 8; }
+.g-wordspies .ws-spark { position: absolute; width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(#fff6dc 18%, #ffc65c 48%, transparent 70%); box-shadow: 0 0 22px 7px rgb(255 198 92 / .55); }
+@keyframes ws-twinkle { to { opacity: .2; } }
+@keyframes ws-lamp { 0%, 18%, 34% { opacity: .55; } 9%, 26%, 45% { opacity: 1; } }
+@keyframes ws-wake { 0% { opacity: .1; } 12% { opacity: 1; } 22%, 40% { opacity: .2; } 50% { opacity: 1; } 60% { opacity: .55; } 76%, 100% { opacity: 1; } }
+@keyframes ws-dot { 0%, 60%, 100% { opacity: .25; } 25% { opacity: 1; } }
+@keyframes ws-neon { 0%, 14%, 30%, 46% { opacity: .12; } 7%, 22%, 38%, 60%, 100% { opacity: 1; } }
+@keyframes ws-no { 20%, 60% { translate: -6px; } 40%, 80% { translate: 6px; } }
+@keyframes ws-slide { from { transform: translateX(30px); opacity: 0; } }
+
+/* ---------------------------------------------------------------- other sizes */
+/* tall phones have room for larger cards */
+@container ws (min-height: 700px) and (max-width: 559px) { .g-wordspies .ws-layout { --ch: 8.3cqh; --mark: 16px; --token: 15px; --sign: 30px; --air: 28px; --say: 22px; } }
+/* a small phone shows no water above the sign, only the quay */
+@container ws (max-height: 699px) and (max-width: 559px) { .g-wordspies .ws-sign::after { height: 13px; background: linear-gradient(transparent, color-mix(in srgb, var(--turn) 60%, transparent)); } }
+/* a phone has more height than width for the words on the sign */
+@container ws (min-height: 501px) and (max-width: 559px) {
+  .g-wordspies .ws-turn { display: grid; font-size: min(var(--say), calc(var(--room) / var(--word, 3))); }
+}
+/* a phone with its keyboard open, or a very low window: no city, one row of numbers */
+@container ws (max-height: 500px) {
+  .g-wordspies .ws-layout { --ch: clamp(26px, calc((100cqh - 170px) / 5), 60px); --gap: 4px; --num: 42px; --sign: 22px; --mark: 9px; --token: 8px; --low: 6px; --say: 20px; --room: 108px; --sides: 182px; --fs: min(15px, calc(var(--ch) * .5)); gap: 5px; padding-top: 5px; grid-template-rows: 0 auto auto auto; row-gap: 5px; }
+  .g-wordspies .ws-city, .g-wordspies .ws-sign::after { visibility: hidden; }
+  .g-wordspies .ws-sign { margin-top: -5px; height: 40px; }
+  .g-wordspies .ws-numbers { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
+  .g-wordspies .ws-desk { grid-template: "field stop" var(--num) "numbers numbers" auto / minmax(0, 1fr) 72px; gap: 5px; }
+  .g-wordspies .ws-clue:not([hidden]) ~ .ws-news { display: none; }
+  .g-wordspies .ws-key { top: 2px; } .g-wordspies .ws-tokens { bottom: 2px; }
+}
+/* lower still: words, field and numbers, nothing else */
+@container ws (max-height: 297px) {
+  .g-wordspies .ws-layout { --ch: clamp(17px, calc((100cqh - 139px) / 5), 27px); --gap: 3px; --num: 36px; --sign: 17px; --low: 0px; --fs: 14px; gap: 4px; row-gap: 4px; padding: 4px 0; }
+  .g-wordspies .ws-sign { margin-top: -4px; height: 30px; }
+  .g-wordspies .ws-desk { gap: 4px; }
+  .g-wordspies .ws-key, .g-wordspies .ws-tokens { display: none; }
+}
+/* tablets, and one half of a screen */
+@container ws (min-width: 560px) and (min-height: 501px) {
+  .g-wordspies .ws-layout { --pad: 14px; --gap: 8px; --cols: min(calc(100cqw - 2 * var(--pad)), 118cqh); --ch: 8.7cqh; --fs: min(24px, 3.2cqh); --inset: 34px; --num: 44px; --sign: min(40px, 5cqh); --mark: min(20px, 2.6cqh); --token: min(19px, 2.4cqh); --low: 9px; --flag: 28px; --round: 10px; --say: 28px; --room: 190px; --sides: 272px; gap: 9px; padding-bottom: 12px; }
+  .g-wordspies .ws-sign { padding: 0 20px; }
+  .g-wordspies .ws-news { font-size: 15px; line-height: 19px; }
+  .g-wordspies .ws-clue[hidden] ~ .ws-news { font-size: 21px; line-height: 28px; }
+  .g-wordspies .ws-log-btn { font-size: 14px !important; }
+  .g-wordspies .ws-stars { --l: 88px 66px at 62px 52px; --r: 54px 48px at calc(100% - 34px) 35px; }
+  .g-wordspies .ws-stat { top: 11px; left: 16px; font-size: 13.5px; } .g-wordspies .ws-stat--turns { left: auto; right: 16px; }
+  .g-wordspies .ws-stat__n { font-size: 18px; } .g-wordspies .ws-stat__n b { font-size: 30px; }
+  .g-wordspies .ws-stat__word { display: inline; } .g-wordspies .ws-stat__sym { display: none; }
+  .g-wordspies .ws-team { margin: 5px 0 0; padding: 0; background: none; font-size: 20px; }
+  .g-wordspies .ws-key { left: 8px; top: min(7px, .8cqh); } .g-wordspies .ws-key--theirs { left: auto; right: 8px; }
+  .g-wordspies .ws-tokens { right: 7px; bottom: 6px; }
+  .g-wordspies .ws-desk { grid-template: "field numbers stop" auto / minmax(0, 1fr) calc(5 * var(--num) + 24px) 84px; }
+  .g-wordspies .ws-input { font-size: 27px; }
+  /* an ID card: portrait on the left, name on the right */
+  .g-wordspies .ws-portrait { inset: 0 auto 0 0; width: calc(var(--ch) * 1.02); }
+  .g-wordspies .ws-name { inset: 0 0 0 calc(var(--ch) * 1.02 - 4px); display: grid; place-items: center; padding: 0 8px 0 0; background: none; opacity: .92; font-size: min(17px, calc((var(--cw) - var(--ch) * 1.02 - 6px) / var(--r, 5))); }
+}
+/* wide: every clue stays in view beside the board, and the numbers fit in one row */
+@container ws (min-width: 1000px) and (min-height: 501px) {
+  .g-wordspies .ws-layout {
+    --pad: 20px; --log: clamp(220px, 20cqw, 330px); --cols: min(calc(100cqw - 2 * var(--pad) - var(--log) - 22px), 152cqh); --ch: 8.7cqh; --fs: clamp(20px, 3.1cqh, 32px); --inset: 62px; --num: clamp(42px, 6.4cqh, 62px); --sign: clamp(38px, 6cqh, 60px); --mark: clamp(18px, 2.7cqh, 26px); --token: var(--mark); --low: 0px; --wide: min(var(--cols), 860px); --say: clamp(28px, 4.3cqh, 42px); --room: 250px; --sides: 310px;
+    column-gap: 22px; grid-template: "city city city city" minmax(0, 1fr) ". sign sign ." auto ". board log ." auto ". desk log ." auto / minmax(0, 1fr) var(--cols) var(--log) minmax(0, 1fr);
+  }
+  .g-wordspies .ws-log-btn, .g-wordspies .ws-close { display: none; }
+  .g-wordspies .ws-log { grid-area: log; position: relative; display: flex; animation: none !important; width: 100%; height: 100%; min-height: 0; border: 1px solid #333d63; border-radius: 12px; background: rgb(10 13 27 / .72); box-shadow: none; contain: size; }
+  .g-wordspies .ws-log header { padding: 11px 16px 7px; }
+  .g-wordspies .ws-desk { grid-template: "field numbers stop" var(--num) / minmax(0, 1fr) calc(10 * var(--num) + 54px) 108px; gap: 12px; }
+  .g-wordspies .ws-numbers { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+}
+/* a very large screen is far away */
+@container ws (min-width: 1800px) and (min-height: 1000px) {
+  .g-wordspies .ws-layout { --log: clamp(330px, 17cqw, 460px); --fs: 3.1cqh; --num: 6cqh; --wide: min(var(--cols), 1100px); --say: 50px; --room: 330px; --sides: 420px; }
+  .g-wordspies .ws-sign { height: calc(var(--sign) + 34px); }
+  .g-wordspies .ws-sign { padding: 0 24px; } .g-wordspies .ws-sign::after { height: 34px; }
+  .g-wordspies .ws-news { font-size: 20px; line-height: 26px; }
+  .g-wordspies .ws-clue[hidden] ~ .ws-news { font-size: 29px; line-height: 38px; }
+  .g-wordspies .ws-stars { --l: 122px 94px at 90px 72px; --r: 70px 64px at calc(100% - 44px) 48px; }
+  .g-wordspies .ws-stat { top: 16px; left: 24px; font-size: 19px; } .g-wordspies .ws-stat--turns { left: auto; right: 24px; }
+  .g-wordspies .ws-stat__n { font-size: 26px; } .g-wordspies .ws-stat__n b { font-size: 44px; }
+  .g-wordspies .ws-team { margin-top: 8px; font-size: 28px; }
+  .g-wordspies .ws-log h2 { font-size: 24px; } .g-wordspies .ws-said { font-size: 24px; } .g-wordspies .ws-guesses { font-size: 19px; } .g-wordspies .ws-mini { width: 19px; height: 19px; }
+  .g-wordspies .ws-input { font-size: 34px; padding: 0 20px; } .g-wordspies .ws-number { font-size: 27px !important; } .g-wordspies .ws-stop { font-size: 21px !important; }
+  .g-wordspies .ws-name { font-size: min(27px, calc((var(--cw) - var(--ch) * 1.02 - 10px) / var(--r, 5))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-wordspies *, .g-wordspies *::before, .g-wordspies *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+}

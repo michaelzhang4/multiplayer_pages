@@ -1,12 +1,15 @@
-// Synthesised sound effects: no files, nothing to download. Short, soft, and a little different every time.
+// Sound effects. The everyday ones are recordings (clips.js), everything else is made here from tones and noise.
+import { clipFor } from './clips.js';
+
 const STORE = 'mp.muted';
-const THROTTLE = { pop: 42, click: 25, ping: 90, card: 40 }; // ms between two of the same
+const THROTTLE = { pop: 42, click: 25, ping: 90, card: 40, turn: 400, coin: 60 }; // ms between two of the same
 
 let ctx = null, out = null, hiss = null;
 let muted = false;
 try { muted = localStorage.getItem(STORE) === '1'; } catch { /* storage blocked, or not in a browser */ }
 const last = {};
-let run = 0; // pops in quick succession climb a scale
+let purse = 0; // coins in quick succession climb a scale
+let asked = 0;
 
 /** The context is only created once the page has seen a gesture; before that browsers block audio anyway. */
 function wakeAudio() {
@@ -15,22 +18,35 @@ function wakeAudio() {
   if (!ctx) {
     if (globalThis.navigator?.userActivation?.hasBeenActive === false) return false;
     ctx = new Ctx({ latencyHint: 'interactive' });
-    const soft = ctx.createDynamicsCompressor(); // keeps overlapping effects from adding up
+    const limit = ctx.createDynamicsCompressor(); // keeps overlapping effects from adding up to a crackle
+    limit.threshold.value = -9; limit.knee.value = 6; limit.ratio.value = 14; limit.attack.value = .002; limit.release.value = .12;
+    const half = ctx.createGain(), round = ctx.createWaveShaper(); // rounds off what is too sudden for the limiter, instead of clipping it
+    half.gain.value = .5;
+    round.curve = Float32Array.from({ length: 2049 }, (_, i) => { const x = (i - 1024) / 512, a = Math.abs(x); return a < .6 ? x : Math.sign(x) * (.6 + .34 * Math.tanh((a - .6) / .34)); });
     out = ctx.createGain();
-    out.gain.value = .55;
-    out.connect(soft).connect(ctx.destination);
+    out.connect(limit).connect(half).connect(round).connect(ctx.destination);
   }
   return true;
 }
 
-const vary = (v, by = .03) => v * (1 + (Math.random() * 2 - 1) * by);
+/** Chance only where the real thing is irregular too, like dice or crackling. Everything else sounds the same every time. */
+const vary = (v, by = 0) => v * (1 + (Math.random() * 2 - 1) * by);
 
+let level = 1; // of the effect that is being built
+function recording(buffer) {
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buffer; g.gain.value = level;
+  src.connect(g).connect(out);
+  src.start();
+}
 function shape(gain, t, dur, peak, attack) {
   gain.setValueAtTime(.0001, t);
-  gain.exponentialRampToValueAtTime(peak, t + attack);
+  gain.exponentialRampToValueAtTime(peak * level, t + attack);
   gain.exponentialRampToValueAtTime(.0001, t + dur);
 }
 function tone(f, { to = f, type = 'sine', at = 0, dur = .1, gain = .2, attack = .005, wobble = 0 } = {}) {
+  // Laptops and phones cannot play a deep sine. An overtone lets the ear fill it in.
+  if (type === 'sine' && Math.min(f, to) < 260) tone(f * 3, { to: to * 3, type: 'triangle', at, dur: dur * .8, gain: gain * .3, attack });
   const t = ctx.currentTime + at, osc = ctx.createOscillator(), g = ctx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(f, t);
@@ -45,11 +61,12 @@ function tone(f, { to = f, type = 'sine', at = 0, dur = .1, gain = .2, attack = 
   }
   osc.start(t); osc.stop(t + dur + .02);
 }
-function noise({ from = 1000, to = from, type = 'bandpass', q = 1, at = 0, dur = .08, gain = .1, attack = .004 } = {}) {
+function noise({ from = 1000, to = from, type = 'bandpass', q = 1, at = 0, dur = .08, gain = .1, attack = .004, same = false } = {}) {
   if (!hiss) {
     hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const data = hiss.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    let seed = 1; // the same noise on every visit
+    for (let i = 0; i < data.length; i++) { seed = Math.imul(seed, 48271) % 2147483647; data[i] = seed / 1073741824 - Math.sign(seed); }
   }
   const t = ctx.currentTime + at, src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), g = ctx.createGain();
   src.buffer = hiss; src.loop = true;
@@ -58,19 +75,25 @@ function noise({ from = 1000, to = from, type = 'bandpass', q = 1, at = 0, dur =
   if (to !== from) filter.frequency.exponentialRampToValueAtTime(to, t + dur);
   shape(g.gain, t, dur, gain, attack);
   src.connect(filter).connect(g).connect(out);
-  src.start(t, Math.random() * .5); src.stop(t + dur + .02);
+  src.start(t, same ? .1 : Math.random() * .5); src.stop(t + dur + .02);
 }
+
+/** "Done": a soft key press. No note in it and exactly the same every time, because you hear it all the time. */
+const tap = () => { noise({ type: 'lowpass', from: 950, q: .5, dur: .034, gain: .5, attack: .002, same: true }); noise({ from: 1900, q: .8, dur: .012, gain: .1, attack: .001, same: true }); };
+/** A small metal bar, struck: the overtones die first. */
+function strike(f, { at = 0, gain = .2, dur = 1 } = {}) {
+  [[1, 1, 1], [1.003, .4, .9], [2.76, .3, .42], [5.4, .13, .2], [8.93, .05, .1]].forEach(([k, g, d]) => { if (f * k < 16000) tone(f * k, { at, dur: dur * d, gain: gain * g, attack: .002 }); });
+}
+/** A firework: the rocket whistles up for .55 s, then it bursts. */
+const rocket = (from, to) => { tone(from, { to, dur: .56, gain: .07, attack: .2, wobble: 22 }); noise({ from: 700, to: 3000, q: .8, dur: .56, gain: .09, attack: .3 }); };
+const bang = (at, size) => { tone(vary(128), { to: 42, at, dur: .3 + size * .4, gain: .85 * size, attack: .003 }); noise({ type: 'lowpass', from: 3200, to: 240, at, dur: .25 + size * .4, gain: .75 * size, attack: .002 }); };
 
 const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24]; // pentatonic, so any run of pops sounds like a tune
 const EFFECTS = {
-  click() { tone(vary(560, .05), { to: 380, dur: .06, gain: .42 }); noise({ from: 3200, dur: .02, gain: .12 }); },
-  pop(quick) {
-    run = quick ? Math.min(run + 1, SCALE.length - 1) : 0;
-    const f = vary(390 * 2 ** (SCALE[run] / 12), .012);
-    tone(f, { to: f * 1.45, dur: .08, gain: .36 });
-  },
-  flag() { tone(vary(170), { to: 95, dur: .08, gain: .6 }); tone(vary(640), { to: 860, type: 'triangle', at: .025, dur: .12, gain: .3 }); },
-  unflag() { tone(vary(700), { to: 420, type: 'triangle', dur: .12, gain: .34 }); },
+  click() { tap(); },
+  pop() { tap(); },
+  flag() { tap(); },
+  unflag() { tap(); },
   boom() {
     noise({ type: 'lowpass', from: vary(1100, .15), to: 70, q: .6, dur: .85, gain: .8, attack: .008 });
     tone(vary(120, .08), { to: 32, dur: .7, gain: .75 });
@@ -83,10 +106,105 @@ const EFFECTS = {
   error() { tone(vary(208), { to: 185, type: 'triangle', dur: .09, gain: .2 }); tone(vary(175), { to: 150, type: 'triangle', at: .11, dur: .14, gain: .2 }); },
   turn() { tone(587.33, { dur: .16, gain: .11, attack: .01 }); tone(783.99, { at: .11, dur: .34, gain: .12, attack: .01 }); },
   ghost() { tone(vary(300), { to: 560, dur: .42, gain: .13, attack: .08, wobble: 14 }); tone(vary(540), { to: 250, at: .34, dur: .6, gain: .12, attack: .09, wobble: 12 }); },
+  /** A tower clock, one strike. */
+  bell() { [[196, .2, 1.7], [392.6, .11, 1.2], [470, .07, .8], [588, .05, .6], [1177, .02, .3]].forEach(([f, gain, dur]) => tone(f, { dur, gain, attack: .006 })); noise({ from: 2400, dur: .03, gain: .05 }); },
+  /** Low strings: somebody you did not want to meet. */
+  sting() { [98, 103.8, 146.8].forEach((f, i) => tone(f, { to: f * .97, type: 'sawtooth', at: i * .035, dur: 1.25, gain: .085, attack: .03, wobble: 2 })); tone(62, { to: 34, dur: .8, gain: .6, attack: .008 }); },
+  /** A handful of dice on a hard table. */
+  dice() { for (let i = 0, at = 0; i < 7; at += vary(.045 + i * .012, .3), i++) { const loud = 1 - i * .11; noise({ from: vary(2700, .3), q: 2.5, at, dur: .03, gain: .24 * loud }); tone(vary(430, .25), { to: 190, at, dur: .035, gain: .24 * loud }); } },
+  /** Tyres on a runway: two chirps, then the plane rolls out. */
+  touchdown() { for (const at of [0, .14]) noise({ from: vary(2300, .08), to: 1500, q: 9, at, dur: .2, gain: .55, attack: .012 }); noise({ type: 'lowpass', from: 430, to: 85, at: .05, dur: 2.3, gain: .45, attack: .12 }); tone(74, { to: 42, at: .02, dur: .35, gain: .5 }); },
+  /** Money: a small glass chime. */
+  coin(quick) { purse = quick ? Math.min(purse + 1, SCALE.length - 1) : 0; const f = vary(698.46 * 2 ** (SCALE[purse] / 12), .003); tone(f, { dur: .5, gain: .13, attack: .006 }); tone(f * 2.76, { dur: .14, gain: .024 }); },
+  /** Something soft that swims by. */
+  jelly() { tone(vary(170), { to: 310, dur: .38, gain: .22, attack: .09, wobble: 8 }); tone(vary(340), { to: 590, at: .14, dur: .3, gain: .07, attack: .08, wobble: 10 }); },
+  /** The word was found: a quick fanfare and a few people clapping. */
+  cheer() {
+    [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, { type: 'triangle', at: i * .075, dur: i === 4 ? .65 : .22, gain: .17 }));
+    for (let i = 0; i < 15; i++) noise({ from: vary(1500, .3), q: 1.2, at: .32 + i * vary(.06, .3), dur: .035, gain: .17 * (1 - i / 19), attack: .002 });
+  },
+  /** A match is struck. */
+  flame() { noise({ from: 900, to: 3800, q: .9, dur: .2, gain: .22, attack: .03 }); noise({ type: 'lowpass', from: 900, to: 260, at: .1, dur: .5, gain: .16, attack: .08 }); },
   ping() { const f = vary(1046.5, .008); tone(f, { dur: .45, gain: .3, attack: .004 }); tone(f * 1.5, { dur: .16, gain: .08 }); tone(f, { at: .17, dur: .4, gain: .09 }); },
+  // ---- Monster Match: gems that rise with every chain reaction, the elements, blows and the big moment
+  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`gem${i}`, () => { const f = vary(440 * 2 ** (SCALE[i] / 12), .004); tone(f, { type: 'triangle', dur: .2, gain: .24, attack: .003 }); tone(f * 2, { at: .045, dur: .22, gain: .08 }); noise({ from: 5200, dur: .035, gain: .05 }); }])),
+  swap() { noise({ from: vary(900), to: 2600, dur: .08, gain: .09, attack: .02 }); tone(vary(300), { to: 430, dur: .07, gain: .16 }); },
+  whoosh() { noise({ from: 380, to: 3400, q: .7, dur: .34, gain: .28, attack: .14 }); },
+  splash() { noise({ type: 'lowpass', from: 3400, to: 420, q: .7, dur: .42, gain: .3, attack: .02 }); for (const at of [.07, .16, .22]) tone(vary(420, .3), { to: vary(1000, .2), at, dur: .07, gain: .1 }); },
+  leaves() { for (let i = 0; i < 5; i++) noise({ from: vary(4200, .3), q: 1.4, at: i * vary(.035, .3), dur: .06, gain: .13, attack: .012 }); },
+  zap() { tone(vary(1500), { to: 170, type: 'sawtooth', dur: .15, gain: .12, wobble: 180 }); noise({ type: 'highpass', from: 4200, dur: .11, gain: .13 }); tone(vary(900), { to: 240, type: 'square', at: .09, dur: .09, gain: .05 }); },
+  cosmos() { [880, 1318.5, 1760].forEach((f, i) => tone(vary(f, .01), { to: f * 1.12, at: i * .06, dur: .4, gain: .085, attack: .03, wobble: 9 })); },
+  ice() { [2093, 2793.8, 3520].forEach((f, i) => tone(vary(f, .02), { at: i * .045, dur: .22, gain: .05, attack: .002 })); noise({ type: 'highpass', from: 6000, dur: .09, gain: .07 }); },
+  guard() { tone(vary(392), { type: 'triangle', dur: .22, gain: .26, attack: .002 }); tone(vary(1046), { dur: .26, gain: .08, attack: .002 }); noise({ from: 2200, dur: .03, gain: .14 }); },
+  hit() { tone(vary(230), { to: 88, dur: .12, gain: .55, attack: .002 }); noise({ type: 'lowpass', from: 2600, to: 500, dur: .07, gain: .3, attack: .002 }); },
+  thump() { tone(vary(150), { to: 38, dur: .36, gain: .85, attack: .003 }); noise({ type: 'lowpass', from: 1700, to: 120, dur: .26, gain: .5, attack: .003 }); },
+  mend() { [659.25, 880, 1174.7].forEach((f, i) => tone(f, { at: i * .07, dur: .26, gain: .12, attack: .012 })); },
+  charge() { tone(vary(520), { to: 1040, type: 'triangle', dur: .15, gain: .19 }); tone(1560, { at: .1, dur: .14, gain: .045 }); },
+  drain() { tone(vary(640), { to: 130, type: 'triangle', dur: .36, gain: .22, wobble: 14 }); },
+  crunch() { for (const at of [0, .075]) { noise({ type: 'lowpass', from: vary(1900), to: 500, at, dur: .055, gain: .42, attack: .002 }); tone(vary(190), { to: 90, at, dur: .05, gain: .3 }); } },
+  slash() { noise({ from: vary(6200), to: 1500, q: 1.1, dur: .13, gain: .3, attack: .012 }); },
+  tick() { [[1900, 0], [1420, .16], [1900, .32]].forEach(([f, at]) => { tone(f, { to: f * .8, at, dur: .04, gain: .2, attack: .001 }); noise({ from: f, q: 5, at, dur: .02, gain: .16 }); }); },
+  bass() { tone(vary(98), { to: 46, dur: .42, gain: .85, attack: .004 }); tone(196, { to: 92, type: 'triangle', dur: .16, gain: .2 }); },
+  /** Light gathers, for about a second and a half ... */
+  evolve() { tone(146.8, { to: 587.3, dur: 1.75, gain: .16, attack: .5, wobble: 5 }); [293.7, 370, 440, 587.3, 740, 880, 1174.7, 1480, 1760].forEach((f, i) => tone(f, { at: .1 + i * .17 - i * i * .003, dur: .3, gain: .05 + i * .006, attack: .02 })); noise({ from: 700, to: 7000, q: .8, dur: 1.7, gain: .1, attack: 1.3 }); },
+  /** ... and bursts. */
+  bloom() { [293.7, 440, 587.3, 740, 880].forEach((f, i) => { tone(f, { type: 'triangle', at: i * .018, dur: 1.15, gain: .13, attack: .006 }); tone(f * 2, { at: i * .018, dur: .7, gain: .03 }); }); tone(110, { to: 41, dur: .6, gain: .75, attack: .004 }); noise({ from: 6500, to: 1200, q: .6, dur: .6, gain: .2, attack: .005 }); },
+  // ---- Hanabi: a card that fits rings a bell, higher with every number. A finished colour gets its own firework: the rocket climbs for
+  //      .55 s, then it bursts (the animation in the game keeps the same time).
+  ...Object.fromEntries([659.25, 783.99, 880, 1046.5, 1318.5].map((f, i) => [`ding${i + 1}`, () => strike(f, { gain: .3, dur: 1.15 + i * .12 })])),
+  /** Peony: one big round bang, then it crackles. */
+  burstRed() {
+    rocket(420, 1250); bang(.55, 1);
+    [523.25, 659.25, 783.99].forEach((f, i) => strike(f, { at: .6 + i * .05, gain: .13, dur: 1.5 }));
+    for (let i = 0; i < 20; i++) noise({ from: vary(3000, .4), q: 2, at: .85 + i * vary(.05, .5), dur: .028, gain: .3 * (1 - i / 24), attack: .001 });
+  },
+  /** Willow: a soft burst, then golden rain that takes its time coming down. */
+  burstYellow() {
+    rocket(360, 980); bang(.55, .6);
+    noise({ type: 'highpass', from: 7200, to: 2600, at: .6, dur: 2, gain: .13, attack: .12 });
+    [1567.98, 1318.51, 1174.66, 987.77, 880, 783.99, 659.25].forEach((f, i) => strike(f, { at: .66 + i * .15, gain: .15 * (1 - i * .07), dur: 1 }));
+  },
+  /** Palm: the trunk goes up, five fronds snap open one after the other. */
+  burstGreen() {
+    rocket(300, 1500); bang(.55, .8);
+    [349.23, 440, 523.25, 698.46, 880].forEach((f, i) => { const at = .72 + i * .115; bang(at, .28); strike(f * 2, { at, gain: .15, dur: .75 }); });
+    for (let i = 0; i < 9; i++) noise({ from: vary(4400, .3), q: 1.4, at: 1.4 + i * .06, dur: .06, gain: .1, attack: .012 });
+  },
+  /** Ring: two bangs, and a ring of glass that keeps humming. */
+  burstBlue() {
+    rocket(620, 1750); bang(.55, .75); bang(.79, .45);
+    [587.33, 880, 1174.66].forEach((f, i) => { tone(f, { at: .82 + i * .03, dur: 1.75, gain: .16 - i * .035, attack: .02, wobble: 5 }); tone(f * 1.004, { at: .82 + i * .03, dur: 1.75, gain: .09, attack: .02 }); });
+    strike(1760, { at: .84, gain: .12, dur: 1.4 });
+  },
+  /** Glitter: a dry crack, then a sky full of tiny lights. */
+  burstWhite() {
+    rocket(800, 2300); bang(.55, .36); noise({ type: 'highpass', from: 5200, at: .55, dur: .16, gain: .16, attack: .003 });
+    for (let i = 0; i < 26; i++) strike([2093, 2349.3, 2637, 3136, 3520, 4186][Math.floor(Math.random() * 6)], { at: .68 + i * vary(.058, .5), gain: .17 * (1 - i / 34), dur: .3 });
+  },
+  // ---- Something from each game's own world. Whatever has no sound of its own gets the quiet `click` every button has (core/shell/sound.js).
+  /** Word Spies: a lamp goes on behind a window. */
+  lamp() { noise({ from: 2600, q: 3, dur: .018, gain: .3, attack: .001 }); tone(vary(310), { to: 262, dur: .03, gain: .3, attack: .001 }); [392, 493.88, 587.33].forEach((f, i) => tone(f, { type: 'triangle', at: .05 + i * .02, dur: .6, gain: .11, attack: .03 })); },
+  /** Somebody harmless walks past. */
+  steps() { [0, .21, .42].forEach((at, i) => { const g = 1 - i * .28; tone(vary(190), { to: 110, at, dur: .05, gain: .34 * g, attack: .002 }); noise({ type: 'lowpass', from: 1700, to: 500, at: at + .012, dur: .05, gain: .18 * g, attack: .002 }); }); },
+  /** A clue goes out in Morse. */
+  morse() { [[0, .05], [.09, .15], [.27, .05], [.36, .05]].forEach(([at, dur]) => tone(784, { type: 'triangle', at, dur: dur + .03, gain: .13, attack: .003 })); },
+  /** Land the Plane: a cockpit switch snaps over. */
+  toggle() { noise({ from: 3600, q: 2, dur: .014, gain: .3, attack: .001 }); tone(vary(880), { to: 520, dur: .025, gain: .24, attack: .001 }); noise({ from: 2100, q: 3, at: .055, dur: .02, gain: .24, attack: .001 }); tone(vary(420), { to: 300, at: .055, dur: .04, gain: .24, attack: .001 }); },
+  /** The tower answers. */
+  radio() { noise({ from: 1800, q: .9, dur: .32, gain: .15, attack: .02 }); tone(1180, { at: .05, dur: .1, gain: .13 }); tone(1480, { at: .17, dur: .13, gain: .13 }); noise({ from: 2600, q: 2, at: .32, dur: .03, gain: .18, attack: .001 }); },
+  /** Coffee into a cup. */
+  pour() { noise({ from: 700, to: 1500, q: 2.2, dur: .75, gain: .17, attack: .09 }); for (let i = 0; i < 7; i++) tone(vary(420 + i * 45, .12), { to: vary(640 + i * 60, .1), at: .08 + i * vary(.085, .3), dur: .05, gain: .1 }); },
+  /** Metal Market: two bars touch. */
+  clink() { strike(vary(1174.66), { gain: .2, dur: .55 }); strike(vary(1567.98), { at: .055, gain: .13, dur: .45 }); },
 };
 
+/** How much each effect is turned up so that all sit well next to each other. Measured: node tests/e2e/sound.mjs --levels prints this line. */
+const LEVELS = { click: 0.5, pop: 0.5, flag: 0.5, unflag: 0.5, boom: 1.8, win: 0.99, lose: 1.9, card: 0.63, clue: 1.3, error: 0.8, turn: 0.99, ghost: 0.59, bell: 0.54, sting: 1.4, dice: 1.5, touchdown: 1.9, coin: 0.9, jelly: 1, cheer: 1, flame: 4.2, ping: 0.51, gem0: 1, gem1: 1, gem2: 1.1, gem3: 1.2, gem4: 1.2, gem5: 1.3, gem6: 1.3, gem7: 1.4, swap: 7, whoosh: 2.3, splash: 1.5, leaves: 5.8, zap: 3.8, cosmos: 1.1, ice: 2.9, guard: 1.7, hit: 6.2, thump: 3.2, mend: 0.91, charge: 3.4, drain: 1.2, crunch: 2.3, slash: 9.1, tick: 2.2, bass: 2.7, evolve: 1.5, bloom: 0.48, ding1: 0.26, ding2: 0.28, ding3: 0.29, ding4: 0.32, ding5: 0.37, burstRed: 0.33, burstYellow: 0.62, burstGreen: 0.53, burstBlue: 0.26, burstWhite: 0.31, lamp: 0.5, steps: 1, morse: 1.1, toggle: 1.1, radio: 1.8, pour: 1.7, clink: 0.4 };
+
 export const sound = {
+  get names() { return Object.keys(EFFECTS); },
+  /** How many effects were asked for so far. */
+  get asked() { return asked; },
   get muted() { return muted; },
   setMuted(value) {
     muted = !!value;
@@ -94,13 +212,15 @@ export const sound = {
   },
   /** Plays an effect by name. Unknown names, blocked audio and missing WebAudio are all silently ignored. */
   play(name) {
-    if (muted || !Object.hasOwn(EFFECTS, name)) return;
+    if (!Object.hasOwn(EFFECTS, name)) return;
+    asked++;
+    if (muted) return;
     const now = performance.now(), gap = now - (last[name] ?? -Infinity);
     if (gap < (THROTTLE[name] ?? 30)) return;
     last[name] = now;
     try {
       if (!wakeAudio()) return;
-      const go = () => { try { EFFECTS[name](gap < 260); } catch { /* never let a sound break a game */ } };
+      const go = () => { level = LEVELS[name] ?? 2; const clip = clipFor(name); try { if (clip) recording(clip); else EFFECTS[name](gap < 260); } catch { /* never let a sound break a game */ } };
       if (ctx.state === 'running') go();
       else ctx.resume()?.then(() => { if (!muted && performance.now() - now < 250) go(); }, () => {});
     } catch { /* audio unavailable */ }
