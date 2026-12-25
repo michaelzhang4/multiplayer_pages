@@ -3,35 +3,38 @@
 // Actions: { type: 'pick', id }                 while choosing monsters
 //          { type: 'swap', a, b }               two neighbouring cells, whether that matches anything or not
 //          { type: 'fire', m, k }               monster m (0 or 1) uses its quick (0) or big (1) move
-//          { type: 'evolve', m }                for four berries and a swap. An evolved monster eats them for charge
+//          { type: 'evolve', m }                for four berries and a swap. An evolved monster gets the reward of the arena for them
 //          { type: 'end' }
 //
 // One action resolves completely: falling gems, chain reactions, effects, and the start of the next turn.
 // `last.steps` tells the view what happened, in order. Every step carries the values it leads to:
 //   clear   { by, groups: [[gem, cells]], gain: [[m, gem, n]], berries, chain, board }     by: 'match' or the pattern of a move
 //   swap {a, b, board}   paint {gem, cells, board}   ice {cells, board}   thaw {board}   shuffle {board}   renew {board}
-//   fire {m, k, id, evolved}   echo {id, k}   evolve {m}   eat {m, charge}
+//   fire {m, k, id, evolved}   echo {id, k}   evolve {m, id}   redeem {m, id}
 //   hit {seat, n, block, hp, shield, why}   heal {seat, n, hp}   max {seat, n, hp, max}   shield {seat, n, shield}
-//   steal {n, berries: [mine, theirs]}   drain {lost: [[m, gem, n]]}   fill {m, charge}   status {seat, key, n}   swaps {n, left}
-//   turn {seat, swaps, again}
+//   steal {n, berries: [mine, theirs]}   drain {lost: [[m, gem, n]]}   fill {m, charge}   charge {gain: [[m, gem, n]]}
+//   status {seat, key, n}   swaps {n, left}   turn {seat, swaps, again}
+//   reward {}: the arena gives its reward. Every step of what it gives has `arena: true`
 //
 // `log` remembers the turns for the history panel, oldest first. It is written from the same steps, see `book()`:
-//   { n, seat, gems: { F: 6 }, burn, acts: [{ kind: 'fire' | 'evolve' | 'eat' | 'match', id, k, dmg, heal, shield, signs: [[key, n]] }] }
-//   Zeros are left out. `heal` is what the act did to one's own health, so it can be negative.
+//   { n, seat, gems: { F: 6 }, burn, acts: [{ kind: 'fire' | 'evolve' | 'redeem' | 'match', id, k, dmg, heal, shield, signs: [[key, n]] }] }
+//   Zeros are left out. `heal` is what the act did to one's own health, so it can be negative. 'match': all rewards for matches of that turn.
 import { createRng } from '../../core/rng.js';
+import { ARENA_IDS, isArena, rewardOf } from './arenas.js';
 import { BERRY, CELLS, GEMS, ICE, canSwap, collapse, decode, encode, gemAt, isDead, isFrozen, matches, newBoard, swapped, swaps } from './board.js';
 import { EFFECTS, kindOf } from './effects.js';
 import { IDS, ROSTER, effectsOf, isMonster, priceOf } from './roster.js';
 
 export const HEALTH = { short: 80, normal: 120, long: 170 };
-export const HEAD_START = 12;    // extra health for whoever moves second
+export const HEAD_START = 20;    // extra health for whoever moves second
 export const SWAPS = 2;
-export const EVOLVE_COST = 4;    // berries
-export const MEAL = 4;           // charge an evolved monster gets out of four berries
+export const EVOLVE_COST = 4;    // berries, for the reward of the arena as well
+export const REWARD_FROM = 5;    // so many gems at once get it, too
 const OFFER = 6, MIN_COLOURS = 4;
 const BERRY_SHARE = 1 / 6;       // of all new gems
 export const RED_MOON = 30;      // from this turn on every attack deals double damage, so that no battle lasts all night
-const MAX_CHAIN = 40, MAX_SHIELD = 50, MAX_LOG = 60;
+export const MAX_SHIELD = 50;
+const MAX_CHAIN = 40, MAX_LOG = 60;
 
 // ---------------------------------------------------------------- chance: a generator small enough to live in the state
 
@@ -72,6 +75,7 @@ export function setup({ seed, options, startingSeat = 0 }) {
     phase: 'pick', // pick | battle | over
     first: startingSeat === 1 ? 1 : 0, turn: startingSeat === 1 ? 1 : 0,
     offer: offer(rng),
+    arena: isArena(options?.arena) ? options.arena : rng.pick(ARENA_IDS),
     players: [player(), player()],
     board: '', swaps: 0,
     iceFor: null, lastMove: null, // whose turn melts the ice; the last attack, for Encore
@@ -133,10 +137,13 @@ function pass(s) {
   begin(s, again ? s.turn : 1 - s.turn, again);
 }
 
+/** Would nothing at all happen? */
+export const idle = (effects, c) => effects.every((e) => EFFECTS[kindOf(e)].idle?.(c, e));
+
 /** The turn in progress, as effects.js sees it. `cells` is the board as numbers until `done()` writes it back. */
 function turn(s) {
   const me = s.players[s.turn], foe = s.players[1 - s.turn];
-  let bonus = null, chain = 0; // `bonus`: what every hit of this attack gets on top
+  let bonus = null, chain = 0, settling = false; // `bonus`: what every hit of this attack gets on top
 
   const c = {
     s, me, foe, mon: null, cells: decode(s.board),
@@ -156,6 +163,7 @@ function turn(s) {
       hurt(s, foe, (n + bonus) * (s.turns >= RED_MOON ? 2 : 1), how);
     },
     hurt: (player, n) => { if (!c.over) hurt(s, player, n, { why: 'self' }); },
+    blast: (n) => hurt(s, foe, n, { why: 'arena' }),
     mend(n) {
       const got = Math.min(n, me.max - me.hp);
       if (got <= 0) return;
@@ -187,10 +195,29 @@ function turn(s) {
       for (const [g, n] of Object.entries(ROSTER[id].full)) charge[g] = Math.max(charge[g], n);
       note(s, 'fill', { m: me.team.indexOf(c.mon), charge: { ...charge } });
     },
+    /** So much for each of my monsters, one by one to whatever it lacks the most. */
+    charge(n) {
+      const gain = me.team.flatMap(({ id, charge }, m) => {
+        const { full } = ROSTER[id], got = {};
+        for (let i = 0; i < n; i++) { const [g] = Object.keys(full).sort((x, y) => charge[x] / full[x] - charge[y] / full[y]); charge[g]++; got[g] = (got[g] ?? 0) + 1; }
+        return Object.entries(got).map(([g, k]) => [m, g, k]);
+      });
+      note(s, 'charge', { gain });
+    },
 
     // ---- moves
     run(effects) { for (const e of effects) { if (c.over) break; EFFECTS[kindOf(e)].run(c, e); } },
     echo() { if (!s.lastMove) return; note(s, 'echo', { id: s.lastMove.id, k: s.lastMove.k }); c.run(effectsOf(s.lastMove, s.lastMove.k)); },
+    /** What this arena gives, for a match or for berries. If it changes gems, whoever calls this has to settle them. */
+    reward() {
+      const effects = rewardOf(s.arena), was = settling, from = s.last.steps.length;
+      if (idle(effects, c)) return;
+      note(s, 'reward', {});
+      settling = true;
+      c.run(effects);
+      settling = was;
+      for (const e of s.last.steps.slice(from + 1)) e.arena = true;
+    },
 
     // ---- the board
     board(t, values) { note(s, t, { ...values, board: encode(c.cells) }); },
@@ -215,15 +242,17 @@ function turn(s) {
     },
     /** Matches vanish, gems fall, new matches form, until nothing moves any more. */
     settle() {
+      if (settling) return;
+      settling = true;
       for (let i = 0; i < MAX_CHAIN && !c.over; i++) {
         const groups = matches(c.cells);
-        if (!groups.length) return;
+        if (!groups.length) break;
         c.collect(groups, 'match');
         const size = Math.max(...groups.map((g) => g.cells.length));
         if (size >= 4) c.swaps(1);
-        if (size >= 5) c.mend(5);
-        if (size >= 6) hurt(s, foe, 5, { why: 'match' });
+        if (size >= REWARD_FROM) c.reward();
       }
+      settling = false;
     },
 
     /**
@@ -247,29 +276,33 @@ function turn(s) {
 export function canFire(s, m, k) {
   const me = s.players[s.turn], mon = me.team[m];
   if (s.phase !== 'battle' || !mon || (k !== 0 && k !== 1) || me.held || !priceOf(mon, k)) return false;
-  return effectsOf(mon, k).some((e) => !EFFECTS[kindOf(e)].idle?.({ s, me })); // not if nothing at all would happen
+  return !idle(effectsOf(mon, k), { s, me, foe: s.players[1 - s.turn] });
 }
-/** 'evolve', 'eat' or null. */
+/** 'evolve', 'redeem' or null. */
 export function canGrow(s, m) {
   const me = s.players[s.turn], mon = me.team[m];
   if (s.phase !== 'battle' || !mon || s.swaps < 1 || me.berries < EVOLVE_COST) return null;
-  return mon.evolved ? 'eat' : 'evolve';
+  if (!mon.evolved) return 'evolve';
+  return idle(rewardOf(s.arena), { s, me, foe: s.players[1 - s.turn] }) ? null : 'redeem';
 }
 
 /** Adds what just happened to the history. */
 function book(s) {
   const log = s.log.slice(-MAX_LOG), copy = (t) => ({ ...t, gems: { ...t.gems }, acts: t.acts.map((a) => ({ ...a })) });
   if (log.length) log[log.length - 1] = copy(log.at(-1));
-  let turn = log.at(-1), act = null;
-  const add = (key, n) => {
-    if (!turn || !n) return;
-    if (!act) { act = turn.acts.find((a) => a.kind === 'match') ?? null; if (!act) { act = { kind: 'match' }; turn.acts.push(act); } } // a match so big that it did something by itself
-    act[key] = (act[key] ?? 0) + n;
-  };
-  const sign = (key, n) => { if (act && n) act.signs = [...(act.signs ?? []), [key, n]]; };
-  for (const e of s.last.steps) {
+  let turn = log.at(-1) ?? { gems: {}, acts: [] }, act = null, reward = null; // the last two: what the steps of a move, and those from the arena, belong to
+  const row = (kind, more) => { const a = { kind, ...more }; turn.acts.push(a); return a; };
+  for (const [i, e] of s.last.steps.entries()) {
+    const own = e.arena ? reward : act;
+    const add = (key, n) => { if (own && n) own[key] = (own[key] ?? 0) + n; };
+    const sign = (key, n) => { // older states still hold the same list, so it is never changed in place
+      const list = own?.signs ?? [], same = e.arena ? list.findIndex(([k]) => k === key) : -1;
+      if (own && n) own.signs = same < 0 ? [...list, [key, n]] : list.with(same, [key, e.t === 'status' ? n : list[same][1] + n]); // a status counts together what it has come to
+    };
     if (e.t === 'turn') { turn = { n: s.turns, seat: e.seat, gems: {}, acts: [] }; act = null; log.push(turn); }
-    else if (e.t === 'fire' || e.t === 'evolve' || e.t === 'eat') { act = { kind: e.t, id: e.id ?? s.players[s.last.seat].team[e.m].id, ...(e.t === 'fire' ? { k: e.k, ...(e.evolved ? { evolved: true } : {}) } : {}) }; turn.acts.push(act); }
+    else if (e.t === 'fire') act = row(e.t, { id: e.id, k: e.k, ...(e.evolved ? { evolved: true } : {}) });
+    else if (e.t === 'evolve' || e.t === 'redeem') act = row(e.t, { id: e.id });
+    else if (e.t === 'reward') reward = s.last.steps[i - 1]?.t === 'redeem' ? act : turn.acts.find((a) => a.kind === 'match') ?? row('match');
     else if (e.t === 'clear') { for (const [gem, cells] of e.groups) turn.gems[gem] = (turn.gems[gem] ?? 0) + cells.length; }
     else if (e.t === 'hit') { if (e.why === 'burn') turn.burn = e.n; else if (e.why === 'self') add('heal', -e.n); else add('dmg', e.n); }
     else if (e.t === 'heal' || e.t === 'max') add('heal', e.n);
@@ -277,6 +310,8 @@ function book(s) {
     else if (e.t === 'steal') sign('steal', e.n);
     else if (e.t === 'drain') sign('drain', e.lost.reduce((n, l) => n + l[2], 0));
     else if (e.t === 'ice') sign('ice', e.cells.length);
+    else if (e.arena && e.t === 'paint') sign('paint', e.cells.length);
+    else if (e.t === 'charge') sign('charge', e.gain.reduce((n, g) => n + g[2], 0));
     else if (e.t === 'status' && !(e.key === 'next' && !e.n)) sign(e.key, e.n);
   }
   s.log = log.slice(-MAX_LOG);
@@ -331,9 +366,9 @@ function evolve(s, m) {
     note(s, 'evolve', { m, id: mon.id });
     c.run(ROSTER[mon.id].evolve);
   } else {
-    const { full } = ROSTER[mon.id];
-    for (let n = 0; n < MEAL; n++) mon.charge[Object.keys(full).sort((x, y) => mon.charge[x] / full[x] - mon.charge[y] / full[y])[0]]++; // one by one to whatever is missing most
-    note(s, 'eat', { m, charge: { ...mon.charge } });
+    note(s, 'redeem', { m, id: mon.id });
+    c.reward();
+    c.settle();
   }
   return c.done();
 }

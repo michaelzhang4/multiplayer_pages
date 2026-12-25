@@ -4,8 +4,10 @@ import { GAMES } from '../../games/registry.js';
 import { el, render } from '../dom.js';
 import { getProfile } from '../profile.js';
 import { createSession } from '../session.js';
+import { createTalk } from '../talk.js';
 import { modal, toast } from '../ui.js';
 import { createAttention } from './attention.js';
+import { createChat } from './chat.js';
 import { env, goTo, reloadFresh } from './env.js';
 import { flagsReady, flagStyles } from './flags.js';
 import { runMatch } from './game.js';
@@ -15,9 +17,9 @@ import { forgetRoom, identify } from './identity.js';
 import { copyLink } from './invite.js';
 import { loadGame } from './loader.js';
 import { createLobby } from './lobby.js';
-import { floatReaction } from './reactions.js';
+import { createReactions, float } from './reactions.js';
 import { play } from './sound.js';
-import { local } from './storage.js';
+import { local, tab } from './storage.js';
 import { createTopbar } from './topbar.js';
 
 const AWAY_BANNER_MS = 1500;
@@ -48,7 +50,8 @@ export async function openRoom(app, code, { signal, reopen }) {
     transport, role, room: code, profile: getProfile(), loadGame, palette: PALETTE.map((c) => c.hex), flags: flagStyles().map((f) => f.id),
     gameIds: GAMES.map((g) => g.id), storage: local, seed: env.seed,
   });
-  const debug = { session, transport, api: null, state: null };
+  const talk = createTalk({ session, storage: tab });
+  const debug = { session, transport, talk, api: null, state: null };
   if (env.debug) window.__mp = debug;
 
   let screen = null;   // { destroy }
@@ -59,34 +62,41 @@ export async function openRoom(app, code, { signal, reopen }) {
   const attention = createAttention();
   const partner = () => session.players[session.other];
 
+  // The screens change, what is said stays: these three live as long as the room.
+  const reactions = createReactions(talk), chat = createChat({ session, talk });
+  const view = el('div', { class: 'screen' }), floats = el('div', { class: 'floats' });
+  const root = el('div', { class: 'room' }, view, floats, chat.node);
+  render(app, root);
+
   // ---- screens
 
   function show(build) {
     screen?.destroy?.();
     screen = null;
+    reactions.close();
     screen = build();
+    root.dataset.screen = screen.kind;
   }
 
-  const showMessage = (title, text, actions) => show(() => { render(app, messageScreen(title, text, actions)); return { kind: 'message' }; });
+  const showMessage = (title, text, actions) => show(() => { render(view, messageScreen(title, text, actions)); return { kind: 'message' }; });
 
   const showLobby = () => show(() => {
-    const lobby = createLobby({ session, code, onLeave: leave });
-    render(app, lobby.node);
+    const lobby = createLobby({ session, code, reactions, chat, onLeave: leave });
+    render(view, lobby.head, lobby.node);
     return { kind: 'lobby', destroy: lobby.destroy };
   });
 
   const showMatch = (match) => show(() => {
-    const bar = createTopbar({ session, onHelp: () => howToPlay(match.game), onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
+    const bar = createTopbar({ session, reactions, chat, onHelp: () => howToPlay(match.game), onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
     const banner = el('div', { class: 'banner', role: 'status', 'data-testid': 'partner-away', hidden: true });
     const prompt = el('div', { class: 'prompt panel', role: 'alertdialog', 'aria-label': 'Restart?', 'data-testid': 'ask', hidden: true });
-    const root = el('div', { class: 'game-root', dataset: { game: match.game } });
-    const stage = el('main', { class: 'stage' }, root, prompt);
-    render(app, bar.node, banner, stage);
+    const board = el('div', { class: 'game-root', dataset: { game: match.game } });
+    render(view, bar.node, banner, el('main', { class: 'stage' }, board, prompt));
     // Whose turn it is comes from the game (`mp:seat`). What the first paint says is no news, so it makes no sound.
     let quiet = false;
-    root.addEventListener('mp:seat', (e) => { if (e.detail?.seat === session.seat) attention.turn(e.detail.mark === 'turn', quiet); });
-    const run = runMatch({ root, session, match, onState: (s, info) => { debug.state = s; quiet = info.initial; queueMicrotask(() => { quiet = false; }); } });
-    running = { ...run, banner, prompt, stage };
+    board.addEventListener('mp:seat', (e) => { if (e.detail?.seat === session.seat) attention.turn(e.detail.mark === 'turn', quiet); });
+    const run = runMatch({ root: board, session, match, onState: (s, info) => { debug.state = s; quiet = info.initial; queueMicrotask(() => { quiet = false; }); } });
+    running = { ...run, banner, prompt };
     debug.api = run.api;
     paintBanner();
     return { kind: 'match', destroy() { run.destroy(); bar.destroy(); attention.turn(false); clearTimeout(bannerTimer); running = null; debug.api = null; debug.state = null; } };
@@ -122,6 +132,7 @@ export async function openRoom(app, code, { signal, reopen }) {
       if (!yes) return;
     }
     session.leave();
+    talk.forget();
     forgetRoom(code);
     release();
     goTo(null);
@@ -161,6 +172,7 @@ export async function openRoom(app, code, { signal, reopen }) {
   session.on('left', () => {
     if (!session.isHost) {
       closed = true;
+      talk.forget();
       showMessage(`${partner().name} closed the room`, 'Thanks for playing. You can make a new room and send the link back.', [
         { label: 'Make a room', testid: 'create-room', run: createRoom }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
       return;
@@ -185,7 +197,8 @@ export async function openRoom(app, code, { signal, reopen }) {
     toast('The game could not be loaded. Check your connection.', { tone: 'bad', ms: 5000 });
     if (retry) setTimeout(() => session.resync(), 3000);
   });
-  session.on('react', ({ seat, index }) => { if (running) { floatReaction(running.stage, session.players[seat], index); play('pop'); } });
+  for (const type of ['react', 'sticker']) talk.on(type, ({ seat, ...what }) => { if (screen?.kind !== 'message' && float(floats, session.players[seat], what)) play('pop'); });
+  talk.on('chat', ({ news }) => { if (news) { attention.note(`${partner().name} wrote`); play('pop'); } });
 
   // ---- colours and connection
 
@@ -218,6 +231,9 @@ export async function openRoom(app, code, { signal, reopen }) {
   return {
     close() {
       screen?.destroy?.();
+      reactions.close();
+      chat.destroy();
+      talk.close();
       attention.destroy();
       session.close();
       release();

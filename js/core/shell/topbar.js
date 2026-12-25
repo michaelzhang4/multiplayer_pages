@@ -4,12 +4,11 @@ import { el, render } from '../dom.js';
 import { connectionChip } from './connection.js';
 import { flagIcon } from './flags.js';
 import { icon } from './icons.js';
-import { reactionBar } from './reactions.js';
 import { isMuted, setMuted, whenSoundReady } from './sound.js';
 
 const MARKS = { alive: 'heart', ghost: 'ghost', turn: 'turn' };
 
-export function createTopbar({ session, onHelp, onRestart, onLobby, onLeave }) {
+export function createTopbar({ session, reactions, chat, onHelp, onRestart, onLobby, onLeave }) {
   const tags = [0, 1].map((i) => el('span', { class: `tag tag--${i}`, 'data-testid': `player-${i}` }));
   const marks = [{}, {}];
   tags[session.seat].classList.add('is-me');
@@ -30,13 +29,8 @@ export function createTopbar({ session, onHelp, onRestart, onLobby, onLeave }) {
   };
   document.addEventListener('mp:seat', onMark);
 
-  const close = () => { reactions.hidden = true; smile.setAttribute('aria-expanded', false); tools.classList.remove('open'); more.setAttribute('aria-expanded', false); };
+  const close = () => { tools.classList.remove('open'); more.setAttribute('aria-expanded', false); };
   const tool = (name, label, testid, onclick) => el('button', { type: 'button', class: 'icon-btn tool', title: label, 'aria-label': label, 'data-testid': testid, onclick: () => { close(); onclick(); } }, icon(name), el('span', { class: 'tool-label' }, label));
-
-  const reactions = reactionBar(session);
-  const smile = el('button', { type: 'button', class: 'icon-btn', title: 'React', 'aria-label': 'React', 'aria-expanded': 'false', 'data-testid': 'react', onclick: () => {
-    const open = reactions.hidden; close(); reactions.hidden = !open; smile.setAttribute('aria-expanded', open);
-  } }, icon('smile'));
 
   const soundButton = tool('sound', 'Sound', 'toggle-sound', () => { setMuted(!isMuted()); paintSound(); });
   const paintSound = () => {
@@ -55,9 +49,9 @@ export function createTopbar({ session, onHelp, onRestart, onLobby, onLeave }) {
   } }, icon('more'));
 
   const chip = connectionChip(session);
-  const node = el('header', { class: 'topbar' }, el('div', { class: 'duo' }, tags), chip.node, el('span', { class: 'spacer' }), smile, more, tools, reactions);
+  const node = el('header', { class: 'topbar' }, el('div', { class: 'duo' }, tags), chip.node, el('span', { class: 'spacer' }), reactions.button, reactions.node, chat.button, more, tools);
 
-  const outside = (e) => { if (!node.contains(e.target)) close(); };
+  const outside = (e) => { if (!tools.contains(e.target) && !more.contains(e.target)) close(); };
   const escape = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', escape);

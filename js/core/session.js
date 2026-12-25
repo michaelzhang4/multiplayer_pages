@@ -451,7 +451,7 @@ export function createSession({
     if (!sameVersion(msg)) return;
     switch (msg.t) {
       case 'side': if (isStr(msg.y, 40)) emit('side', msg.y, msg.p); return;
-      case 'react': if (isInt(msg.e)) emit('react', { seat: other, index: msg.e }); return;
+      case 'tell': if (isStr(msg.k, 20)) emit('tell', msg.k, msg.p); return;
       case 'bye': greeted = false; ask = null; refreshPlayers(); emit('left', { seat: other }); return;
       case 'ask':
         if (!match || msg.m !== match.id || !isStr(msg.id) || msg.what !== 'rematch') return;
@@ -700,7 +700,8 @@ export function createSession({
 
     // side channel
     send(type, payload, { volatile = false } = {}) { send({ t: 'side', y: String(type), p: payload ?? null }, { volatile }); },
-    react(index) { send({ t: 'react', e: index }); emit('react', { seat, index }); },
+    /** The same for what is not the game's business, see talk.js. */
+    tell(kind, payload) { send({ t: 'tell', k: kind, p: payload }); },
 
     flush,
     /** End my part in the room for good. */

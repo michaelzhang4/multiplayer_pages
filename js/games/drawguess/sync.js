@@ -146,8 +146,9 @@ export function createInk({ me, send, onChange = () => {}, store = null, clock =
     post('want', { d });
     wake('ask', askAgain, 2 * AGAIN_MS);
   }
+  /** Only after a silence, and a longer one every time: each request brings all the pieces once more. */
   function askAgain() {
-    for (const [d, w] of wanted) { if (w.tries > 6) wanted.delete(d); else if (clock() - w.at >= AGAIN_MS) want(d); }
+    for (const [d, w] of wanted) if (clock() - w.at >= AGAIN_MS * 2 ** (w.tries - 1)) { if (w.tries > 6) wanted.delete(d); else want(d); }
     if (wanted.size) wake('ask', askAgain, 2 * AGAIN_MS);
   }
 
@@ -204,6 +205,7 @@ export function createInk({ me, send, onChange = () => {}, store = null, clock =
   function collect(e, m) {
     if (!wanted.has(e.d) || !replaceable(e) || !isVersion(m.v) || m.v <= e.v || !Number.isInteger(m.n) || m.n < 1 || m.n > MAX_PIECES
       || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.s !== 'string' || m.s.length > PIECE) return;
+    for (const w of wanted.values()) w.at = clock(); // the line is slow, but they are on their way
     let p = pieces.get(e.d);
     if (!p || p.v !== m.v || p.n !== m.n) { p = { v: m.v, n: m.n, parts: Array(m.n).fill(null) }; pieces.set(e.d, p); }
     p.parts[m.i] = m.s;

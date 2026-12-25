@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { findTrio } from '../../js/games/lanterns/logic.js';
 import { decode, matching } from '../../js/games/monsters/board.js';
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -69,6 +70,22 @@ const MIDDLE = {
     return async () => {
       await id(guest, 'clue-input').pressSequentially('ag');
       assert.equal(await id(guest, 'clue-input').inputValue(), 'zigzag', 'the word goes on where it was');
+    };
+  },
+
+  async lanterns({ guest }) {
+    const up = () => until(guest, () => document.querySelectorAll('.g-lanterns [data-look="face"]').length >= 12);
+    await up();
+    await guest.waitForTimeout(300); // a click right after a card was turned up does not count
+    const { table } = await stateOf(guest), places = findTrio(table).map((card) => table.indexOf(card)), raised = () => guest.locator('.g-lanterns [aria-pressed="true"]').evaluateAll((all) => all.map((n) => Number(n.dataset.testid.slice(6))));
+    const two = places.slice(0, 2).sort((a, b) => a - b);
+    for (const p of two) await id(guest, `place-${p}`).click();
+    assert.deepEqual(await raised(), two);
+    return async () => {
+      await up(); // they lie face down while the host is away
+      assert.deepEqual(await raised(), two, 'both cards are still raised');
+      await id(guest, `place-${places[2]}`).click();
+      await until(guest, () => window.__mp.state.score[1] === 1);
     };
   },
 

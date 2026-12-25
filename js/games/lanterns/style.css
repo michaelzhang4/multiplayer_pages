@@ -1,0 +1,254 @@
+/* Lantern Rush: slate cards with real light in them, over a night table. Sizes come from the game's own box (cqw/cqh). */
+
+/* ---------------------------------------------------------------- lanterns, here and in the guide */
+.g-lanterns { --gold: #ffcb45; --blue: #58a9ff; --rose: #f55f86; --slate: #2c3551; }
+.g-lanterns .is-gold { color: var(--gold); }
+.g-lanterns .is-blue { color: var(--blue); }
+.g-lanterns .is-rose { color: var(--rose); }
+.g-lanterns .cord { fill: none; stroke: #8a7a66; stroke-width: 1.3; }
+.g-lanterns .paper { fill: #121726; stroke: currentColor; stroke-width: 3.2; }
+.g-lanterns .is-lit .paper, .g-lanterns .stripes { fill: currentColor; }
+.g-lanterns .flame { fill: #fffbe9; opacity: .92; }
+.g-lanterns .caps { fill: #2b1a12; stroke: #a87b42; stroke-width: 1.3; }
+.g-lanterns .fine { display: none; fill: none; stroke: currentColor; stroke-width: .8; opacity: .3; }
+.g-lanterns .is-lit .fine { stroke: #000; opacity: .2; }
+
+.g-lanterns.lr {
+  position: absolute; inset: 0; overflow: hidden; overflow: clip; container: lanterns / size;
+  color: var(--text); font-family: var(--font-body); -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none;
+  background: /* the night grows brighter with every lantern that is lit */
+    radial-gradient(62% 46% at 16% 0%, color-mix(in srgb, var(--p0) var(--lit0, 0%), transparent), transparent),
+    radial-gradient(62% 46% at 84% 0%, color-mix(in srgb, var(--p1) var(--lit1, 0%), transparent), transparent),
+    radial-gradient(85% 55% at 50% 52%, #242e4b 0%, transparent 74%),
+    linear-gradient(#131826, #10131b 58%, #16120f);
+}
+.g-lanterns svg { display: block; }
+.g-lanterns .lr-layout p { margin: 0; }
+.g-lanterns .lr-live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Everything hangs on the size of a card. Room is always kept for fifteen, so that three more cards change no size. */
+.g-lanterns .lr-layout {
+  --n: 4; --wide: 0; --pad: 8px; --gap: 6px; --top: 50px; --say: 25px; --dock: 0px; --rope: 0px; --mini: min(30px, 8cqw); --fit: max(var(--n), 5);
+  --cw: min(calc((100cqw - 2 * var(--pad) - 2 * var(--gap)) / 3), 230px);
+  --ch: min(calc(var(--cw) / 1.08), calc((100cqh - var(--top) - var(--rope) - var(--say) - var(--dock) - 3 * var(--pad) - (var(--fit) - 1) * var(--gap)) / var(--fit)));
+  --r: calc(var(--cw) * .045 + 5px);
+  position: relative; height: 100%; box-sizing: border-box; padding: var(--pad) var(--pad) max(var(--pad), env(safe-area-inset-bottom));
+  display: grid; grid-template: "s0 deck s1" var(--top) "c0 c0 c0" minmax(0, 1fr) "c1 c1 c1" minmax(0, 1fr) "say say say" var(--say) "table table table" auto "dock dock dock" auto / minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+/* ---------------------------------------------------------------- the two seats and the deck */
+.g-lanterns .lr-side { --by: var(--p0); grid-area: s0; position: relative; min-width: 0; display: grid; grid-template: "name name" auto "score pile" 1fr / auto minmax(0, 1fr); align-items: center; column-gap: 8px; transition: opacity .2s; }
+.g-lanterns .lr-side--1 { --by: var(--p1); grid-area: s1; grid-template: "name name" auto "pile score" 1fr / minmax(0, 1fr) auto; }
+.g-lanterns .lr-name { grid-area: name; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; line-height: 16px; font-weight: 600; }
+.g-lanterns .lr-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-lanterns .lr-name i { flex: none; width: 9px; height: 9px; border-radius: 2.5px; background: var(--by); }
+.g-lanterns .is-mine .lr-name i { border-radius: 50%; }
+.g-lanterns .lr-side--1 .lr-name { flex-direction: row-reverse; }
+.g-lanterns .lr-score { grid-area: score; min-width: 1.15em; font: 800 27px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.g-lanterns .lr-side--1 .lr-score { text-align: right; }
+.g-lanterns .lr-pile { grid-area: pile; display: flex; gap: 3px; }
+.g-lanterns .lr-side--1 .lr-pile { justify-content: end; }
+.g-lanterns .lr-mini { position: relative; flex: none; width: var(--mini); height: calc(var(--mini) * .8); border-radius: calc(var(--mini) * .1 + 1px); background-color: #171c2a; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .05); }
+.g-lanterns .lr-side[data-out] { opacity: .38; }
+
+.g-lanterns .lr-deck { grid-area: deck; display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 56px; line-height: 1; }
+.g-lanterns .lr-deck b { font: 800 15px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.g-lanterns .lr-deck small { color: var(--muted); font-size: 12px; }
+.g-lanterns .lr-stack { width: 25px; height: 19px; margin-right: 3px; border-radius: 3px; background: repeating-radial-gradient(circle at 50% 130%, #3a4770 0 2px, #2f3b61 2px 4px); box-shadow: inset 0 0 0 1px #7c8ab8, 3px -2px 0 -1px #2f3b61, 3px -2px 0 0 #7c8ab8; }
+.g-lanterns .lr-stack.is-empty { background: none; box-shadow: none; border: 1px dashed #596280; }
+
+/* ---------------------------------------------------------------- a cord of lanterns for each seat, one lit for every trio */
+.g-lanterns .lr-cord { --by: var(--p0); grid-area: c0; position: relative; container-type: size; min-width: 0; margin-top: 4px; }
+.g-lanterns .lr-cord--1 { --by: var(--p1); grid-area: c1; }
+.g-lanterns .lr-cord > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.g-lanterns .lr-cord path:only-child { fill: none; stroke: #7a664f; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.g-lanterns .lr-lamp { --by: var(--accent); display: block; }
+.g-lanterns .lr-lamp svg { width: 100%; height: auto; overflow: visible; }
+.g-lanterns .lr-lamp .wire { stroke: #7a664f; stroke-width: 1.6; }
+.g-lanterns .lr-lamp .paper { fill: #1b2133; stroke: #465070; stroke-width: 2; }
+.g-lanterns .lr-lamp .flame { opacity: 0; }
+.g-lanterns .lr-lamp .bead { fill: #465070; }
+.g-lanterns .lr-lamp:not(.is-on) .caps { stroke: #6d5434; }
+.g-lanterns .lr-lamp.is-on .paper { fill: var(--by); stroke: none; }
+.g-lanterns .lr-lamp.is-on .flame { opacity: .95; }
+.g-lanterns .lr-lamp.is-on .fine { display: block; stroke: #000; opacity: .22; stroke-width: 1.2; }
+.g-lanterns .lr-lamp.is-on .bead { fill: var(--by); }
+.g-lanterns .lr-lamp.is-on { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--by) 70%, transparent)); }
+.g-lanterns .lr-cord .lr-lamp { --by: inherit; position: absolute; width: min(6.4cqw, 52cqh, 30px); translate: -50% 0; transform-origin: 50% 40%; }
+@container (height < 34px) { .g-lanterns .lr-cord > * { display: none; } }
+
+/* ---------------------------------------------------------------- the line above the table */
+.g-lanterns .lr-say { grid-area: say; position: relative; display: grid; place-items: center; min-width: 0; padding-bottom: 5px; font-size: 14px; line-height: 1.2; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.g-lanterns .lr-say[data-tone="good"] { color: var(--ok); }
+.g-lanterns .lr-say[data-tone="bad"] { color: var(--danger); }
+.g-lanterns .lr-count { display: flex; gap: 10px; }
+.g-lanterns .lr-count .lr-lamp { width: 17px; }
+.g-lanterns .lr-count .wire { display: none; }
+/* the pause after a wrong three burns down like a wick */
+.g-lanterns .lr-say[data-tone="bad"]::after { content: ''; position: absolute; inset: auto 0 3px; margin: 0 auto; width: min(100%, 3 * var(--cw)); height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--danger), #ffb25e); transform-origin: 0 50%; animation: lr-burn var(--left, 3s) linear both; }
+
+/* ---------------------------------------------------------------- the table: wells, what is leaving, and the cards on top */
+.g-lanterns .lr-table { grid-area: table; position: relative; isolation: isolate; align-self: center; }
+.g-lanterns .lr-places { display: grid; gap: var(--gap); justify-content: center; grid: auto-flow var(--ch) / repeat(3, var(--cw)); }
+/* In a tall box the first row lies at the bottom: more rows come on top of it, and no card has to move. */
+.g-lanterns .lr-places > * { grid-row: calc(var(--n) - var(--row)); }
+.g-lanterns .lr-wells { position: absolute; inset: 0; z-index: 0; }
+.g-lanterns .lr-wells i { border-radius: var(--r); background: #151a27; box-shadow: inset 0 2px 5px rgb(0 0 0 / .45), inset 0 0 0 1px rgb(255 255 255 / .025); }
+.g-lanterns .lr-fly { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.g-lanterns .lr-grid { position: relative; z-index: 2; }
+.g-lanterns .lr-places > [hidden] { display: none; }
+
+.g-lanterns .lr-place { position: relative; min-width: 0; padding: 0; border: 0; border-radius: var(--r); background: none; color: inherit; cursor: pointer; touch-action: manipulation; }
+.g-lanterns .lr-place[aria-disabled="true"] { cursor: default; }
+.g-lanterns .lr-place:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; z-index: 1; }
+.g-lanterns .lr-card { position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--r); pointer-events: none; }
+.g-lanterns .is-face, .g-lanterns .is-back { background-color: var(--slate); box-shadow: inset 0 2px 0 rgb(255 255 255 / .15), inset 0 -3px 0 rgb(8 10 18 / .36), 0 2px 7px rgb(0 0 0 / .42); }
+.g-lanterns .is-face svg { width: 100%; height: 100%; }
+.g-lanterns .lr-card.is-none { display: none; }
+
+/* What is lit throws its light on the slate behind it. */
+.g-lanterns .of-gold { --light: 255 168 52; }
+.g-lanterns .of-blue { --light: 52 136 255; }
+.g-lanterns .of-rose { --light: 250 66 116; }
+.g-lanterns .is-lit.n1 { background-image: radial-gradient(38% 58% at 50% 47%, rgb(var(--light) / .5), transparent); }
+.g-lanterns .is-lit.n2 { background-image: radial-gradient(52% 62% at 50% 47%, rgb(var(--light) / .5), transparent); }
+.g-lanterns .is-lit.n3 { background-image: radial-gradient(74% 66% at 50% 47%, rgb(var(--light) / .5), transparent); }
+
+.g-lanterns .lr-card.is-back { background: repeating-radial-gradient(circle at 50% 118%, #2c3656 0 5px, #263050 5px 10px); }
+.g-lanterns .lr-card.is-back { animation: lr-come .18s ease-out; }
+.g-lanterns .lr-card.is-back::after { content: ''; position: absolute; inset: 5%; border: 1px solid var(--text); border-radius: calc(var(--r) * .7); opacity: .2; }
+.g-lanterns .is-back svg { width: auto; height: 46%; opacity: .75; }
+.g-lanterns .is-back .paper { fill: #1d2438; stroke: #596280; stroke-width: 1.8; }
+.g-lanterns .is-back .flame, .g-lanterns .is-back .wire { display: none; }
+.g-lanterns .is-back .caps { stroke: #6d5434; }
+.g-lanterns .is-back .bead { fill: #596280; }
+
+.g-lanterns .is-on .lr-card { background-color: #46527a; box-shadow: inset 0 2px 0 rgb(255 255 255 / .22), 0 0 0 3px var(--me), 0 9px 18px 2px rgb(0 0 0 / .5); translate: 0 -3px; }
+.g-lanterns .is-held .lr-card { box-shadow: inset 0 2px 0 rgb(255 255 255 / .22), 0 0 0 3px var(--me), 0 0 26px 7px color-mix(in srgb, var(--me) 60%, transparent); }
+.g-lanterns .lr-card.is-wrong { box-shadow: inset 0 2px 0 rgb(255 255 255 / .15), 0 0 0 3px var(--danger); animation: lr-no .38s linear; }
+.g-lanterns .lr-card.is-wrong::after { content: ''; position: absolute; top: 5px; left: 50%; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%; background: linear-gradient(45deg, transparent 44%, #1b0d0c 44% 56%, transparent 56%) 50% / 11px 11px no-repeat, linear-gradient(-45deg, transparent 44%, #1b0d0c 44% 56%, transparent 56%) 50% / 11px 11px no-repeat, var(--danger); }
+.g-lanterns .lr-card.is-turned { animation: lr-turn .19s ease-out; }
+.g-lanterns[data-paused] .lr-grid .is-face:not(.is-wrong) { opacity: .5; }
+.g-lanterns[data-paused] .lr-place { cursor: not-allowed; }
+@media (hover: hover) {
+  .g-lanterns:not([data-paused]) .lr-place[data-look="face"]:hover .lr-card:not(.is-wrong) { background-color: #3a4569; }
+  .g-lanterns:not([data-paused]) .lr-place.is-on[data-look="face"]:hover .lr-card { background-color: #4e5b86; }
+}
+
+.g-lanterns .lr-fly .lr-card { inset: auto; transform-origin: 0 0; background-color: #3b4669; box-shadow: inset 0 2px 0 rgb(255 255 255 / .2), 0 0 0 3px var(--by), 0 0 26px 7px color-mix(in srgb, var(--by) 60%, transparent); }
+.g-lanterns .lr-tag { position: absolute; left: 50%; top: 5px; transform: translate(-50%, 0); max-width: 94%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px 3px; border-radius: 99px; background: var(--by); color: #12151d; font: 700 12px/1.25 var(--font-body); }
+
+/* in the corner above the lanterns, because their tassels tell the colours apart */
+.g-lanterns kbd { position: absolute; left: 4px; top: 5px; display: none; min-width: 1.5em; padding: 1px 4px 2px; box-sizing: border-box; border-radius: 5px; background: #12151d; color: var(--text); font: 700 12px/1.25 var(--font-body); text-align: center; pointer-events: none; }
+
+/* ---------------------------------------------------------------- the end */
+.g-lanterns .lr-dock { grid-area: dock; }
+.g-lanterns .lr-dock:empty { display: none; }
+.g-lanterns[data-over] .lr-layout {
+  --dock: 136px; --rope: 0px; --m: var(--tall); --rows: var(--tall-rows); --wide-card: 150px; --flatter: 1.25;
+  --free: calc(100cqh - var(--top) - var(--say) - var(--dock) - 3 * var(--pad));
+  --cw: min(calc((100cqw - 2 * var(--pad) - (var(--m) - 1) * var(--gap)) / var(--m)), var(--wide-card));
+  --ch: min(calc(var(--cw) / var(--flatter)), calc((var(--free) * .56 - (var(--rows) - 1) * var(--gap)) / var(--rows)));
+}
+.g-lanterns[data-over] .lr-dock { align-self: end; margin-top: var(--pad); }
+.g-lanterns[data-over] .lr-cord { opacity: 0; transition: opacity .6s; }
+.g-lanterns[data-over] .lr-table { align-self: end; }
+.g-lanterns[data-over] :is(.lr-wells, .lr-place[data-look="none"]) { display: none; }
+.g-lanterns[data-over] .lr-grid { display: flex; flex-wrap: wrap; width: calc(var(--m) * (var(--cw) + var(--gap)) - var(--gap) + 1px); margin: 0 auto; }
+.g-lanterns[data-over] .lr-place { width: var(--cw); height: var(--ch); cursor: default; }
+.g-lanterns[data-over] .lr-grid .is-face { filter: brightness(.7) saturate(.9); }
+.g-lanterns .lr-sky { position: absolute; inset: calc(var(--top) + var(--pad)) 0 calc(var(--dock) + 3 * var(--pad) + var(--rows, 0) * (var(--ch) + var(--gap))); pointer-events: none; }
+.g-lanterns .lr-sky .lr-lamp { position: absolute; width: calc(var(--size) * clamp(24px, 4.4cqmin, 64px)); animation: lr-rise 3.4s var(--wait) cubic-bezier(.16,.7,.3,1) backwards, lr-sway 5s calc(var(--wait) * 3) ease-in-out infinite alternate; }
+.g-lanterns .lr-sky .wire { display: none; }
+
+@keyframes lr-burn { from { transform: none; } to { transform: scaleX(0); } }
+@keyframes lr-come { from { opacity: 0; scale: .88; } }
+@keyframes lr-turn { from { transform: perspective(600px) rotateX(-70deg); opacity: .4; } }
+@keyframes lr-no { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+@keyframes lr-rise { from { transform: translateY(100cqh); opacity: .2; } }
+@keyframes lr-sway { from { translate: -4px 3px; } to { translate: 4px -5px; } }
+
+/* ---------------------------------------------------------------- wide boxes: three rows, the cords beside the scores */
+@container lanterns (aspect-ratio >= 1) {
+  .g-lanterns .lr-layout {
+    --wide: 1; --top: clamp(42px, 13cqh, 108px); --say: clamp(18px, 4.4cqh, 34px); --gap: clamp(6px, 1.5cqh, 14px); --mini: clamp(32px, 6.4cqh, 62px);
+    --h: calc((100cqh - var(--top) - var(--say) - var(--dock) - 3 * var(--pad) - 2 * var(--gap)) / 3);
+    --cw: min(calc((100cqw - 2 * var(--pad) - (var(--fit) - 1) * var(--gap)) / var(--fit)), calc(var(--h) * 1.45), 300px);
+    --ch: min(var(--h), calc(var(--cw) / 1.4));
+    grid-template: "s0 c0 deck c1 s1" var(--top) "say say say say say" var(--say) "table table table table table" minmax(0, 1fr) "dock dock dock dock dock" auto / auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    column-gap: clamp(8px, 1.6cqw, 28px);
+  }
+  .g-lanterns .lr-places { grid: repeat(3, var(--ch)) / auto-flow var(--cw); }
+  .g-lanterns .lr-places > * { grid-row: auto; }
+  .g-lanterns .lr-side { grid-template: "name pile" auto "score pile" 1fr / auto auto; column-gap: clamp(8px, 1.4cqw, 20px); }
+  .g-lanterns .lr-side--1 { grid-template: "pile name" auto "pile score" 1fr / auto auto; }
+  .g-lanterns .lr-name { max-width: 24cqw; }
+  .g-lanterns .lr-score { font-size: clamp(24px, 7.2cqh, 56px); }
+  .g-lanterns .lr-cord { margin: 0; }
+  .g-lanterns[data-keys] kbd { display: block; }
+  .g-lanterns .lr-place[data-look="none"] kbd { display: none; }
+}
+/* Before the first cards are turned up, their backs say which key belongs to which place. */
+@media (hover: hover) and (pointer: fine) {
+  @container lanterns (aspect-ratio >= 1) { .g-lanterns[data-opening] .lr-place[data-look="back"] kbd { display: block; } }
+}
+@container lanterns (aspect-ratio >= 1) and (height >= 560px) {
+  .g-lanterns .lr-layout { --pad: 14px; }
+  .g-lanterns .lr-name { font-size: 15px; line-height: 22px; gap: 8px; }
+  .g-lanterns .lr-name i { width: 11px; height: 11px; }
+  .g-lanterns .lr-say { font-size: 17px; }
+  .g-lanterns .lr-count { gap: 16px; }
+  .g-lanterns .lr-count .lr-lamp { width: 25px; }
+  .g-lanterns .lr-stack { width: 50px; height: 38px; border-radius: 5px; }
+  .g-lanterns .lr-deck { gap: 8px; min-width: 96px; }
+  .g-lanterns .lr-deck b { font-size: 21px; }
+  .g-lanterns .lr-deck small { font-size: 14px; }
+  .g-lanterns .lr-pile { gap: 6px; }
+  .g-lanterns .lr-tag { font-size: 15px; padding: 3px 12px 4px; }
+  .g-lanterns .is-face .fine { display: block; }
+  .g-lanterns .lr-mini .fine { display: none; }
+  .g-lanterns kbd { left: 7px; top: 8px; font-size: 14px; }
+}
+@container lanterns (height < 480px) {
+  .g-lanterns .lr-say { padding-bottom: 0; }
+  .g-lanterns .lr-say[data-tone="bad"]::after { bottom: -3px; height: 2px; }
+  .g-lanterns .lr-tag { top: 2px; padding: 0 7px 1px; font-size: 11px; }
+  .g-lanterns kbd { left: 2px; top: 3px; padding: 0 3px 1px; font-size: 10px; }
+  .g-lanterns .lr-card.is-wrong::after { top: 2px; width: 15px; height: 15px; margin-left: -7.5px; background-size: 9px 9px, 9px 9px, auto; }
+  .g-lanterns .lr-sky .lr-lamp { width: calc(var(--size) * 17px); }
+}
+/* a phone with its keyboard open */
+@container lanterns (aspect-ratio >= 1) and (width < 520px) {
+  .g-lanterns .lr-layout { --mini: 28px; grid-template-columns: minmax(0, 1fr) 0 auto 0 minmax(0, 1fr); column-gap: 4px; }
+  .g-lanterns .lr-side { grid-template: "name name" auto "score pile" 1fr / auto minmax(0, 1fr); }
+  .g-lanterns .lr-side--1 { grid-template: "name name" auto "pile score" 1fr / minmax(0, 1fr) auto; }
+  .g-lanterns .lr-name { max-width: none; }
+}
+@container lanterns (aspect-ratio >= 1) { .g-lanterns[data-over] .lr-layout { --m: var(--flat); --rows: var(--flat-rows); --wide-card: max(210px, 12cqw); --flatter: 1.4; } }
+@container lanterns (aspect-ratio >= 1) and (width >= 760px) { .g-lanterns[data-over] .lr-layout { --dock: 84px; } }
+@container lanterns (aspect-ratio < 1) and (height >= 700px) {
+  .g-lanterns .lr-layout { --top: 58px; --say: 26px; --mini: 34px; }
+  .g-lanterns .lr-score { font-size: 32px; }
+  .g-lanterns .lr-say { font-size: 15px; }
+}
+
+@container lanterns (aspect-ratio < 1) and (width >= 600px) {
+  .g-lanterns .lr-layout { --pad: 14px; --gap: 10px; --top: 84px; --say: 34px; --mini: 58px; }
+  .g-lanterns .lr-name { font-size: 15px; line-height: 22px; gap: 8px; }
+  .g-lanterns .lr-score { font-size: 46px; }
+  .g-lanterns .lr-stack { width: 42px; height: 32px; border-radius: 5px; }
+  .g-lanterns .lr-deck { gap: 7px; min-width: 96px; }
+  .g-lanterns .lr-deck b { font-size: 21px; }
+  .g-lanterns .lr-deck small { font-size: 14px; }
+  .g-lanterns .lr-pile { gap: 6px; }
+  .g-lanterns .lr-say { font-size: 17px; }
+  .g-lanterns .lr-tag { font-size: 15px; padding: 3px 12px 4px; }
+  .g-lanterns[data-over] .lr-layout { --wide-card: 210px; }
+}
+/* The cords get room of their own only where the cards stay large. */
+@container lanterns (aspect-ratio < 1) and (width >= 600px) and (height >= 860px) { .g-lanterns .lr-layout { --rope: 116px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .g-lanterns .lr-say[data-tone="bad"]::after { animation-timing-function: steps(6, end); }
+  .g-lanterns .lr-card.is-wrong, .g-lanterns .lr-card.is-back, .g-lanterns .lr-card.is-turned, .g-lanterns .lr-sky .lr-lamp { animation: none; }
+}

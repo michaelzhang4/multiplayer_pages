@@ -1,5 +1,6 @@
-// The host's page sends the state, and it could send anything. This makes a clean one out of it: monsters of the roster, gems and
-// signs from fixed lists, whole numbers in range. Behind this point the view can rely on every type. A real state stays as it is.
+// The host's page sends the state, and it could send anything. This makes a clean one out of it: monsters of the roster, an arena, gems
+// and signs from fixed lists, whole numbers in range. Behind this point the view can rely on every type. A real state stays as it is.
+import { ARENA_IDS } from './arenas.js';
 import { CELLS, COLOURS, GEMS, decode, encode } from './board.js';
 import { IDS, ROSTER, isMonster } from './roster.js';
 
@@ -29,28 +30,30 @@ const STEPS = {
   clear: (e) => ({
     by: pick(e.by, TAKEN), chain: small(e.chain), berries: small(e.berries), board: board(e.board),
     groups: list(e.groups).map((g) => [pick(g?.[0], gems), cells(g?.[1])]),
-    gain: list(e.gain).map((g) => [int(g?.[0], 0, 1), pick(g?.[1], COLOURS), small(g?.[2])]),
+    gain: gains(e.gain),
   }),
   paint: (e) => ({ gem: pick(e.gem, gems), cells: cells(e.cells), board: board(e.board) }),
   ice: (e) => ({ cells: cells(e.cells), board: board(e.board) }),
   thaw: (e) => ({ board: board(e.board) }), shuffle: (e) => ({ board: board(e.board) }), renew: (e) => ({ board: board(e.board) }),
   fire: (e) => ({ m: int(e.m, 0, 1), k: int(e.k, 0, 1), id: pick(e.id, IDS), evolved: e.evolved === true }),
   echo: (e) => ({ id: pick(e.id, IDS), k: int(e.k, 0, 1) }),
-  evolve: (e) => ({ m: int(e.m, 0, 1), id: pick(e.id, IDS) }),
-  eat: (e) => ({ m: int(e.m, 0, 1), charge: some(e.charge) }), fill: (e) => ({ m: int(e.m, 0, 1), charge: some(e.charge) }),
-  hit: (e) => ({ seat: seat(e.seat), n: small(e.n), block: small(e.block), hp: small(e.hp), shield: int(e.shield, 0, 99), why: pick(e.why, ['move', 'self', 'burn', 'match']) }),
+  evolve: (e) => ({ m: int(e.m, 0, 1), id: pick(e.id, IDS) }), redeem: (e) => ({ m: int(e.m, 0, 1), id: pick(e.id, IDS) }), reward: () => ({}),
+  fill: (e) => ({ m: int(e.m, 0, 1), charge: some(e.charge) }), charge: (e) => ({ gain: gains(e.gain) }),
+  hit: (e) => ({ seat: seat(e.seat), n: small(e.n), block: small(e.block), hp: small(e.hp), shield: int(e.shield, 0, 99), why: pick(e.why, ['move', 'self', 'burn', 'arena']) }),
   heal: (e) => ({ seat: seat(e.seat), n: small(e.n), hp: small(e.hp) }),
   max: (e) => ({ seat: seat(e.seat), n: small(e.n), hp: small(e.hp), max: Math.max(1, small(e.max)) }),
   shield: (e) => ({ seat: seat(e.seat), n: small(e.n), shield: int(e.shield, 0, 99) }),
   steal: (e) => ({ n: small(e.n), berries: [small(e.berries?.[0]), small(e.berries?.[1])] }),
-  drain: (e) => ({ lost: list(e.lost).map((g) => [int(g?.[0], 0, 1), pick(g?.[1], COLOURS), small(g?.[2])]) }),
+  drain: (e) => ({ lost: gains(e.lost) }),
   status: (e) => ({ seat: seat(e.seat), key: pick(e.key, STATUS), n: small(e.n) }),
   swaps: (e) => ({ n: small(e.n), left: small(e.left) }),
   turn: (e) => ({ seat: seat(e.seat), swaps: small(e.swaps), again: e.again === true }),
 };
+/** So much charge of a colour for a monster, or from it: [[m, gem, n]]. */
+const gains = (v) => list(v).map((g) => [int(g?.[0], 0, 1), pick(g?.[1], COLOURS), small(g?.[2])]);
 const some = (v) => Object.fromEntries(COLOURS.filter((g) => Number.isInteger(v?.[g])).map((g) => [g, small(v[g])]));
 
-const KINDS = ['fire', 'evolve', 'eat', 'match'], NOTED = [...STATUS, 'steal', 'drain', 'ice'];
+const KINDS = ['fire', 'evolve', 'redeem', 'match'], NOTED = [...STATUS, 'steal', 'drain', 'ice', 'charge', 'paint'];
 /** One turn of the history. */
 const past = (t) => ({
   n: int(t?.n, 0, 1e6), seat: seat(t?.seat), ...(t?.burn ? { burn: small(t.burn) } : {}),
@@ -67,7 +70,7 @@ export function vetted(v) {
   // Phase and teams have to fit together, whatever was sent.
   const phase = full ? pick(v?.phase, ['battle', 'over']) : 'pick', last = v?.last;
   return {
-    phase, players, turn: seat(v?.turn), first: seat(v?.first),
+    phase, players, turn: seat(v?.turn), first: seat(v?.first), arena: pick(v?.arena, ARENA_IDS),
     offer: [...new Set(list(v?.offer, 6).filter(isMonster))],
     board: phase === 'pick' ? '' : board(v?.board), swaps: small(v?.swaps), turns: int(v?.turns, 0, 1e6),
     lastMove: isMonster(v?.lastMove?.id) ? { id: v.lastMove.id, k: int(v.lastMove.k, 0, 1), evolved: v.lastMove.evolved === true, used: small(v.lastMove.used) } : null,
@@ -75,7 +78,7 @@ export function vetted(v) {
     log: list(v?.log, 60).map(past),
     last: {
       n: int(last?.n, 0, 1e9), type: pick(last?.type, ['setup', 'pick', 'swap', 'fire', 'evolve', 'end']), seat: seat(last?.seat), id: pick(last?.id, IDS, null),
-      steps: list(last?.steps, 300).flatMap((e) => (typeof e?.t === 'string' && Object.hasOwn(STEPS, e.t) ? [{ t: e.t, ...STEPS[e.t](e) }] : [])),
+      steps: list(last?.steps, 300).flatMap((e) => (typeof e?.t === 'string' && Object.hasOwn(STEPS, e.t) ? [{ t: e.t, ...STEPS[e.t](e), ...(e.arena === true ? { arena: true } : {}) }] : [])),
     },
   };
 }

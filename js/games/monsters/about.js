@@ -1,7 +1,9 @@
 // The full text about a monster: for each move and for evolving a title, the price, and everything it does, with the numbers of this moment.
+// Once a monster has evolved, that is what evolving did, and what its berries bring from then on: the reward of the arena.
 // It is written from the same effects as the rules use (effects.js), so it cannot promise something else than what happens.
-import { sentencesFor } from './effects.js';
-import { EVOLVE_COST, MEAL, RED_MOON } from './logic.js';
+import { ARENAS } from './arenas.js';
+import { pastFor, sentencesFor } from './effects.js';
+import { EVOLVE_COST, RED_MOON, REWARD_FROM, idle } from './logic.js';
 import { ROSTER, effectsOf } from './roster.js';
 
 /**
@@ -30,12 +32,26 @@ export function moveCard(mon, k, s, who) {
   };
 }
 
-/** What a click on the monster does: evolving, and after that a meal. */
-export function growCard(mon, s, who) {
-  const { names, moves, evolve } = ROSTER[mon.id], cost = { B: EVOLVE_COST };
-  return mon.evolved
-    ? { title: names[1], cost, swap: 1, lines: [`Eats the berries for ${MEAL} charge, always where it lacks the most.`] }
-    : { title: names[1], cost, swap: 1, lines: sentencesFor(evolve, { ...standing(s, who), quick: moves[0].name }) };
+const PRICE = { cost: { B: EVOLVE_COST }, swap: 1 };
+
+/** What evolving will do, for its price, or what it did. */
+export function evolveCard({ id, evolved }, s, who) {
+  const { names: [, title], moves: [{ name: quick }], evolve } = ROSTER[id];
+  return evolved ? { title, lines: pastFor(evolve, { ...who, quick }) } : { title, ...PRICE, lines: sentencesFor(evolve, { ...standing(s, who), quick }) };
 }
 
-export const allCards = (mon, s, who) => [moveCard(mon, 0, s, who), moveCard(mon, 1, s, who), growCard(mon, s, who)];
+/** What four berries bring once a monster has evolved. */
+export function redeemCard(arena, s, who) {
+  const { name: title, reward } = ARENAS[arena], at = standing(s, who), lines = sentencesFor(reward, at);
+  return { title, ...PRICE, lines: at.owner && idle(reward, { s, me: at.owner, foe: at.enemy }) ? [...lines, 'Right now it would do nothing, so it cannot be used.'] : lines };
+}
+
+/** The arena: its reward, and when it gives it. */
+export const arenaCard = (arena) => ({
+  title: ARENAS[arena].name,
+  lines: [...sentencesFor(ARENAS[arena].reward), `Every match of ${REWARD_FROM} or more gems gives this, and an evolved monster gets it for ${EVOLVE_COST} berries and a swap.`],
+});
+
+/** All about a click on the monster. */
+export const growCards = (mon, s, who) => [evolveCard(mon, s, who), ...(mon.evolved ? [redeemCard(s.arena, s, who)] : [])];
+export const allCards = (mon, s, who) => [moveCard(mon, 0, s, who), moveCard(mon, 1, s, who), ...growCards(mon, s, who)];

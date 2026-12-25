@@ -1,0 +1,227 @@
+/* Gatecrashers: a castle that is having a party. Cold night on one side of the wall, a warm hall on the other.
+   Narrow is the base: two gates side by side, the crowds above the wall, the lines below it, and whoever is in front stands next to the gate.
+   Wide (.is-wide) turns that on its side: one gate above the other, the lines on the left, the crowds on the right.
+   `gc` is only on the game itself, not on the pictures in "How to play". */
+.g-gatecrashers { --ink: #1b1636; --stone: #8b84b5; --paper: #fff3dc; --night: #161c48; --hall: #4a2540; --mine: var(--me, var(--p0)); --theirs: var(--partner, var(--p1)); --good: #7ddc8f; --bad: #ff7b7b; }
+.g-gatecrashers.gc { position: absolute; inset: 0; overflow: hidden; color: #fdf9ef; font-family: var(--font-body); background: #12112e; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.g-gatecrashers .gc-stage { position: absolute; inset: 0; overflow: hidden; container: gc / size; }
+.g-gatecrashers svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.g-gatecrashers i, .g-gatecrashers b { font-style: normal; }
+.g-gatecrashers h2, .g-gatecrashers h3, .g-gatecrashers p { margin: 0; }
+.g-gatecrashers :is(.gc-mon, .gc-stop) { font: inherit; color: inherit; }
+.g-gatecrashers :is(.gc-mon, .gc-stop, .gc-btn) { touch-action: manipulation; }
+.g-gatecrashers :is(.gc-mon, .gc-stop, .gc-btn):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.g-gatecrashers .is-mine { --side: var(--mine); } .g-gatecrashers .is-theirs { --side: var(--theirs); }
+
+/* ---------------------------------------------------------------- the way through the run */
+.g-gatecrashers .gc-top { position: absolute; z-index: 4; inset: 0 0 auto; height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 3px 0 0; background: #14123a; border-bottom: 3px solid var(--ink); }
+.g-gatecrashers .gc-track { position: relative; flex: 1; max-width: 620px; display: flex; justify-content: space-between; align-items: center; }
+.g-gatecrashers .gc-track::before { content: ''; position: absolute; left: 20px; right: 20px; top: 50%; height: 4px; margin-top: -2px; background: #3a3576; }
+.g-gatecrashers .gc-stop { position: relative; display: grid; place-items: center; flex: 0 1 40px; min-width: 0; height: 40px; padding: 0; border: 0; background: none; cursor: help; }
+.g-gatecrashers .gc-stop b { display: grid; place-items: center; width: 24px; height: 24px; border: 3px solid var(--ink); border-radius: 50%; background: #4a4489; color: #dcd8f5; font: 800 13px/1 var(--font-display); }
+.g-gatecrashers .gc-stop.is-boss b { width: 30px; height: 25px; margin-top: 7px; border-radius: 7px; background: #a23a63; color: #fff; }
+.g-gatecrashers .gc-stop.is-boss i { position: absolute; top: 0; width: 19px; height: 15px; color: #ffd166; filter: drop-shadow(0 1.500px 0 var(--ink)); }
+.g-gatecrashers .gc-stop.is-boss[data-back]::after { content: attr(data-back); position: absolute; right: -1px; bottom: 0; min-width: 15px; padding: 1px 3px; border: 2px solid var(--ink); border-radius: 99px; background: #ff7b7b; color: var(--ink); font: 800 10.500px/1 var(--font-display); }
+.g-gatecrashers .gc-stop.is-done b { background: #2c2860; color: #9a94c9; }
+.g-gatecrashers .gc-stop.is-now b { background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+.g-gatecrashers .gc-hearts { position: relative; flex: none; display: grid; place-items: center; width: 37px; height: 37px; font: 850 17px/1 var(--font-display); }
+.g-gatecrashers .gc-hearts i { position: absolute; inset: 0; color: #ff5d7a; } .g-gatecrashers .gc-hearts b { position: relative; top: -1.500px; font-weight: inherit; -webkit-text-stroke: 4px #7d1238; paint-order: stroke fill; }
+
+/* ---------------------------------------------------------------- the castle */
+.g-gatecrashers .gc-field {
+  --bar: 118px; --head: 19px; --wall: 34px; --crowd: 4; --row: min(74px, calc((100cqh - 42px - var(--bar) - var(--head) - var(--wall) - 6px) / 9)); --y: calc(var(--head) + var(--crowd) * var(--row) + 2px);
+  position: absolute; inset: 42px 0 var(--bar); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 8px; padding: 0 6px;
+}
+.g-gatecrashers .gc-back, .g-gatecrashers .gc-stone { position: absolute; left: 0; right: 0; transition: top .45s var(--ease), bottom .45s var(--ease), height .45s var(--ease); }
+.g-gatecrashers .gc-back { overflow: hidden; } .g-gatecrashers .gc-back svg { position: absolute; inset: 0; }
+.g-gatecrashers .gc-back.is-out { top: 0; height: calc(var(--y) + 8px); }
+.g-gatecrashers .gc-back.is-in { top: calc(var(--y) + var(--wall) - 8px); bottom: calc(-1 * var(--bar)); }
+.g-gatecrashers .gc-stone { top: var(--y); height: var(--wall); background: var(--wall-across) 50% 0 / auto 100% repeat-x; }
+.g-gatecrashers .gc-dark { position: absolute; z-index: 2; inset: -42px 0 calc(-1 * var(--bar)); background: #0b0926; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.g-gatecrashers .gc-lane { position: relative; min-width: 0; display: grid; grid-template-rows: var(--y) var(--wall) minmax(0, 1fr); }
+.g-gatecrashers .gc-zone { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.g-gatecrashers .gc-head { flex: none; height: var(--head); padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 12px/19px var(--font-body); color: color-mix(in srgb, var(--side) 45%, #fff); text-shadow: 0 1px 3px #0b0926; }
+.g-gatecrashers .gc-lane.is-mine .gc-head { --side: var(--theirs); } .g-gatecrashers .gc-lane.is-theirs .gc-head { --side: var(--mine); } /* who hires here is not whose gate it is */
+.g-gatecrashers .gc-row { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.g-gatecrashers .gc-row.is-crowd { flex-direction: column-reverse; }
+.g-gatecrashers .gc-row.is-line { padding-top: 3px; }
+
+/* the gate: an opening in the wall, with the light of the party in it, and a sign with the name */
+.g-gatecrashers .gc-gate { position: relative; min-width: 0; }
+.g-gatecrashers .gc-gate::before { content: ''; position: absolute; inset: 0 10%; background: linear-gradient(#7a3b52, #d9824e); border: solid var(--ink); border-width: 0 4px; box-shadow: inset 7px 0 0 #6d6699, inset -7px 0 0 #6d6699; }
+.g-gatecrashers .gc-banner { position: absolute; left: 50%; top: 50%; translate: -50% -50%; max-width: 72%; display: flex; align-items: center; gap: 5px; padding: 3px 10px 4px; border: 3px solid var(--ink); border-radius: 8px; background: var(--side); color: #17131f; font: 800 14px/1.150 var(--font-display); }
+.g-gatecrashers .gc-banner span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-gatecrashers .gc-banner i { flex: none; width: 0; height: 15px; overflow: hidden; } .g-gatecrashers .gc-banner.is-ready i { width: 15px; } .g-gatecrashers .gc-banner.is-ready { box-shadow: 0 0 0 3px #fff; }
+.g-gatecrashers[data-boss="true"] .gc-gate::before { inset: 0 0 0 5%; border-right: 0; box-shadow: inset 7px 0 0 #6d6699; } .g-gatecrashers[data-boss="true"] .gc-lane.is-theirs .gc-gate::before { inset: 0 5% 0 -8px; border-width: 0 4px 0 0; box-shadow: inset -7px 0 0 #6d6699; }
+.g-gatecrashers .gc-duel { display: none; }
+
+/* ---------------------------------------------------------------- a monster: a row in a list */
+.g-gatecrashers .gc-mon {
+  --plate: #4a2540e8; position: relative; flex: none; display: grid; grid-template: 'art name sign' 1fr 'art nums nums' 1.250fr / calc(var(--row) - 4px) minmax(0, 1fr) auto; column-gap: 5px; align-items: center;
+  width: 100%; height: calc(var(--row) - 4px); margin: 2px 0; padding: 0 5px 0 0; border: 2px solid var(--ink); border-radius: 11px; background: var(--plate); text-align: left; cursor: pointer;
+}
+.g-gatecrashers .gc-mon::after { content: ''; position: absolute; inset: -4px 0; } /* a finger may hit the gap between two of them, too */
+.g-gatecrashers .gc-mon.is-crowd { --plate: #232c6ee8; }
+.g-gatecrashers .gc-lane .gc-mon.is-line { border-left: 5px solid var(--side); }
+.g-gatecrashers .gc-mon__stand { grid-area: art; position: relative; width: 100%; height: 100%; min-height: 0; }
+.g-gatecrashers .gc-art { position: absolute; inset: -5px -5px -1px -3px; display: block; pointer-events: none; }
+.g-gatecrashers .gc-art > svg { transform-origin: 50% 100%; } .g-gatecrashers .gc-art[data-form="base"] > svg { scale: 1.120; }
+.g-gatecrashers .is-crowd .gc-art > svg { transform: scaleX(-1); }
+.g-gatecrashers .gc-mon__name { grid-area: name; align-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 clamp(12px, min(var(--row) * .22, 2cqw), 16px)/1.350 var(--font-body); color: #e9e3ff; }
+.g-gatecrashers .gc-mon__sign { grid-area: sign; align-self: end; width: clamp(15px, min(var(--row) * .3, 2.4cqw), 22px); aspect-ratio: 1; color: #ffd98a; }
+.g-gatecrashers .gc-mon__nums { grid-area: nums; align-self: start; display: flex; gap: .53em; font: 800 clamp(17px, min(var(--row) * .36, 3.2cqw), 26px)/1.100 var(--font-display); }
+.g-gatecrashers .gc-mon__nums b { display: inline-flex; align-items: center; gap: 3px; font-weight: inherit; } .g-gatecrashers .gc-mon__nums i { width: .8em; height: .8em; }
+.g-gatecrashers .gc-atk i { color: #ffb84d; } .g-gatecrashers .gc-hp i { color: #ff6b86; } .g-gatecrashers .gc-atk small { color: #ffd98a; font-size: .74em; }
+.g-gatecrashers .gc-mon__words { display: none; }
+.g-gatecrashers .gc-mon__flag { position: absolute; right: -3px; top: -7px; z-index: 2; display: flex; align-items: center; gap: 3px; max-width: 88px; padding: 2px 7px 2px 5px; border: 2px solid var(--ink); border-radius: 99px; background: var(--flag); color: #17131f; font: 800 11px/1.150 var(--font-body); }
+.g-gatecrashers .gc-mon__flag:empty { display: none; } .g-gatecrashers .gc-mon__flag i { flex: none; width: 12px; height: 12px; } .g-gatecrashers .gc-mon__flag span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-gatecrashers [data-side="mine"] { --flag: var(--mine); } .g-gatecrashers [data-side="theirs"] { --flag: var(--theirs); } .g-gatecrashers [data-side="good"] { --flag: var(--good); } .g-gatecrashers [data-side="bad"] { --flag: var(--bad); }
+
+/* what I can take or move now stands in the light */
+.g-gatecrashers .gc-mon.is-mine-to-move { border-color: color-mix(in srgb, var(--mine) 72%, #fff); }
+.g-gatecrashers .gc-mon.is-chosen { border-color: #fff; box-shadow: 0 0 0 3px #fff; }
+.g-gatecrashers .gc-mon.is-read { box-shadow: 0 0 0 2px var(--accent); }
+.g-gatecrashers .gc-mon.is-picked { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent), 0 6px 16px rgb(0 0 0 / .5); }
+.g-gatecrashers .gc-mon.is-target { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 34%, var(--hall)); }
+.g-gatecrashers .gc-mon.is-dragged { z-index: 6; cursor: grabbing; box-shadow: 0 12px 26px rgb(0 0 0 / .55); }
+.g-gatecrashers[data-phase="arrange"] .is-mine-to-move { cursor: grab; touch-action: none; }
+.g-gatecrashers .gc-mon.is-leaving { border-style: dashed; } .g-gatecrashers .gc-mon.is-leaving > :not(.gc-mon__flag) { opacity: .55; }
+.g-gatecrashers .gc-mon.is-ghost { border: 2px dashed color-mix(in srgb, var(--side) 70%, #fff); border-left-width: 5px; background: rgb(27 22 54 / .55); cursor: default; } .g-gatecrashers .is-ghost > * { opacity: .7; }
+.g-gatecrashers .gc-mon.is-moving { z-index: 5; } .g-gatecrashers .is-lit { z-index: 3; } .g-gatecrashers .gc-mon.is-lit.is-moving { z-index: 6; }
+.g-gatecrashers .is-hurt .gc-art { filter: brightness(2.600) saturate(.3); }
+@media (hover: hover) { .g-gatecrashers .is-mine-to-move:hover:not(.is-dragged) { scale: 1.020; background: color-mix(in srgb, var(--plate) 80%, #fff); } }
+
+/* ---------------------------------------------------------------- below: words and buttons */
+.g-gatecrashers .gc-bar { position: absolute; z-index: 4; inset: auto 0 0; height: 118px; display: flex; align-items: stretch; gap: 8px; padding: 7px 8px max(7px, env(safe-area-inset-bottom)); background: #14123a; border-top: 3px solid var(--ink); }
+.g-gatecrashers .gc-panel { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 5px; overflow: hidden; font-size: 12.500px; line-height: 1.220; } .g-gatecrashers [hidden] { display: none; }
+.g-gatecrashers .gc-panel h2 { font: 750 19px/1.150 var(--font-display); }
+.g-gatecrashers .gc-card { display: grid; gap: 3px; } .g-gatecrashers .gc-card__head { display: flex; align-items: center; gap: 12px; font: 750 15px/1.200 var(--font-display); } .g-gatecrashers .gc-card .gc-mon__nums { font-size: 15px; }
+.g-gatecrashers .gc-card p + p { color: #d9d4f2; }
+.g-gatecrashers .gc-buttons { flex: none; width: 104px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+.g-gatecrashers .gc-friend { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; line-height: 1.200; color: color-mix(in srgb, var(--theirs) 55%, #fff); overflow-wrap: anywhere; }
+.g-gatecrashers .gc-btn { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 4px 12px; border: 3px solid var(--ink); border-radius: 12px; background: #3f3a80; color: #fff; font: 700 14px/1.150 var(--font-body); cursor: pointer; box-shadow: inset 0 -3px 0 rgb(0 0 0 / .25); }
+.g-gatecrashers .gc-btn i { flex: none; width: 17px; height: 17px; }
+.g-gatecrashers .gc-btn.is-main { min-height: 48px; background: var(--accent); color: var(--accent-ink); font: 800 18px/1.100 var(--font-display); }
+.g-gatecrashers .gc-btn.is-main i { display: none; } .g-gatecrashers .gc-btn.is-main.is-on i { display: block; } .g-gatecrashers .gc-btn.is-main.is-on { background: var(--good); }
+.g-gatecrashers .gc-btn.is-on:not(.is-main) { background: var(--paper); color: var(--ink); }
+.g-gatecrashers .gc-btn[aria-disabled="true"] { background: #35316a; color: #a7a2d4; cursor: default; box-shadow: none; }
+.g-gatecrashers .gc-btn.is-small { min-height: 40px; padding: 2px 8px; font-size: 13px; } .g-gatecrashers .gc-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-gatecrashers .gc-news { flex: 1; min-width: 0; align-self: center; font: 750 17px/1.200 var(--font-display); }
+@media (hover: hover) { .g-gatecrashers .gc-btn:not([aria-disabled="true"]):hover { filter: brightness(1.120); } }
+@container gc (min-width: 600px) {
+  .g-gatecrashers .gc-field { --bar: 92px; } .g-gatecrashers .gc-bar { height: 92px; gap: 16px; padding: 8px 14px; }
+  .g-gatecrashers .gc-panel { font-size: 14px; } .g-gatecrashers .gc-panel h2 { font-size: 22px; }
+  .g-gatecrashers .gc-buttons { width: auto; flex-direction: row; align-items: center; gap: 12px; } .g-gatecrashers .gc-friend { flex: none; width: 118px; font-size: 13px; }
+  .g-gatecrashers .gc-btn.is-main { min-width: 140px; }
+}
+
+.g-gatecrashers .gc-tip { position: absolute; z-index: 9; left: 0; top: 0; width: max-content; max-width: min(290px, calc(100% - 12px)); padding: 9px 12px 10px; border: 3px solid var(--ink); border-radius: 12px; background: var(--paper); color: #2a1b3d; font-size: 13.500px; line-height: 1.320; pointer-events: none; box-shadow: 0 10px 26px rgb(0 0 0 / .45); }
+.g-gatecrashers .gc-tip .gc-card p + p { color: #4b3a63; } .g-gatecrashers .gc-tip .gc-atk i { color: #c46a00; } .g-gatecrashers .gc-tip .gc-hp i { color: #d3264b; }
+
+/* ---------------------------------------------------------------- the battle */
+.g-gatecrashers[data-mode="fight"] .gc-bar { height: 58px; } .g-gatecrashers[data-mode="fight"] .gc-field { --bar: 58px; --one: 40px; --out: 1; --in: 1; --tier: calc(var(--one) * 1.400 + 11px); --y: calc((100% + (var(--out) - var(--in)) * var(--tier) - var(--wall)) / 2); }
+.g-gatecrashers[data-mode="fight"] .gc-buttons { width: auto; flex-direction: row; align-items: center; }
+.g-gatecrashers[data-mode="fight"] .gc-lane { grid-template-rows: calc(var(--out) * var(--tier)) minmax(0, 1fr) calc(var(--in) * var(--tier)); transition: opacity .3s; }
+.g-gatecrashers[data-mode="fight"] .gc-lane.is-quiet .gc-banner { opacity: .55; }
+.g-gatecrashers[data-mode="fight"] .gc-head { display: none; }
+.g-gatecrashers[data-mode="fight"] .gc-row { flex: none; flex-flow: row wrap; justify-content: flex-start; align-content: flex-start; padding: 5px 0 0; gap: 3px; }
+.g-gatecrashers[data-mode="fight"] .gc-row.is-crowd { flex-flow: row-reverse wrap; }
+.g-gatecrashers[data-mode="fight"] .gc-gate::before { inset: calc(50% - var(--wall) / 2) 10%; }
+.g-gatecrashers[data-mode="fight"][data-boss="true"] .gc-gate::before { inset: calc(50% - var(--wall) / 2) 0 calc(50% - var(--wall) / 2) 5%; } .g-gatecrashers[data-mode="fight"][data-boss="true"] .gc-lane.is-theirs .gc-gate::before { inset: calc(50% - var(--wall) / 2) 5% calc(50% - var(--wall) / 2) -8px; }
+.g-gatecrashers[data-mode="fight"] .gc-duel { position: absolute; inset: 0; display: block; }
+/* waiting: small, with the numbers below */
+.g-gatecrashers[data-mode="fight"] .gc-mon { flex: 0 1 var(--one); grid-template: 'art' calc(var(--one) - 2px) 'nums' auto / 100%; width: auto; min-width: 28px; height: auto; margin: 0; padding: 0 0 2px; border-width: 2px; border-radius: 9px; }
+.g-gatecrashers[data-mode="fight"] .gc-mon__name, .g-gatecrashers[data-mode="fight"] .gc-mon__sign, .g-gatecrashers[data-mode="fight"] .gc-mon__flag { display: none; }
+.g-gatecrashers[data-mode="fight"] .gc-mon__nums { justify-content: space-evenly; gap: 2px; font-size: calc(var(--one) * .325); } .g-gatecrashers[data-mode="fight"] .gc-row .gc-mon__nums i, .g-gatecrashers[data-mode="fight"] .gc-row small { display: none; }
+.g-gatecrashers[data-mode="fight"] .gc-row .gc-atk { color: #ffc97a; } .g-gatecrashers[data-mode="fight"] .gc-row .gc-hp { color: #ff9db0; }
+/* the two in front: big, face to face across the wall */
+.g-gatecrashers[data-mode="fight"] .gc-lane .gc-duel .gc-mon { --big: min(74%, 200px); position: absolute; display: flex; flex-direction: column; width: var(--big); height: 47%; border: 0; background: none; }
+.g-gatecrashers[data-mode="fight"] .gc-duel .is-crowd { right: 0; top: 1%; } .g-gatecrashers[data-mode="fight"] .gc-duel .is-line { left: 0; bottom: 1%; }
+.g-gatecrashers[data-mode="fight"] .gc-duel .gc-mon__stand { flex: 1; } .g-gatecrashers[data-mode="fight"] .gc-duel .gc-art { inset: 0; }
+.g-gatecrashers[data-mode="fight"] .gc-duel .gc-mon__nums { flex: none; align-self: center; gap: 12px; padding: 2px 11px 3px; border: 3px solid var(--ink); border-radius: 99px; background: #2b2a63; font-size: 21px; }
+.g-gatecrashers[data-mode="fight"] .gc-duel .is-line .gc-mon__nums { background: #5a2c4d; }
+.g-gatecrashers .is-dim .gc-dark { opacity: .62; }
+.g-gatecrashers .is-dim .gc-mon:not(.is-lit) { filter: brightness(.45); }
+
+.g-gatecrashers .gc-pops { position: absolute; z-index: 7; inset: 0; pointer-events: none; overflow: hidden; }
+.g-gatecrashers .gc-pop { position: absolute; transform: translate(-50%, -90%); font: 850 26px/1 var(--font-display); color: #fff; -webkit-text-stroke: 5px var(--ink); paint-order: stroke fill; white-space: nowrap; }
+.g-gatecrashers .gc-pop.is-hit { color: #ff8a7a; } .g-gatecrashers .gc-pop.is-good { color: #9df08e; } .g-gatecrashers .gc-pop.is-more { color: #ffd166; } .g-gatecrashers .gc-pop.is-heart { color: #ff6b86; }
+.g-gatecrashers .gc-say { position: absolute; z-index: 2; display: grid; gap: 1px; width: max-content; max-width: min(230px, 48cqw); padding: 5px 10px 6px; border: 3px solid var(--ink); border-radius: 12px; background: var(--paper); color: #2a1b3d; font-size: 13px; line-height: 1.200; text-align: center; text-wrap: balance; }
+.g-gatecrashers .gc-say span { font-size: 12px; color: #6a5880; } .g-gatecrashers .gc-say b { font-weight: 800; }
+.g-gatecrashers .gc-reach { position: absolute; inset: 0; } .g-gatecrashers .gc-reach > svg > path { fill: none; stroke-linecap: round; stroke-dasharray: 1; }
+.g-gatecrashers .gc-reach .rim { stroke: #ff9f1c; stroke-width: 15; opacity: .5; } .g-gatecrashers .gc-reach .core { stroke: #fff0b8; stroke-width: 6; }
+.g-gatecrashers .gc-reach__sign { position: absolute; left: 0; top: 0; width: 38px; height: 38px; padding: 7px; border: 3px solid var(--ink); border-radius: 50%; background: var(--accent); color: var(--ink); box-sizing: border-box; }
+.g-gatecrashers .gc-burst { position: absolute; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, #fff 0 18%, #ffd166 34%, #ff7a3d 58%, transparent 70%); }
+.g-gatecrashers .gc-art.is-runner { position: absolute; inset: auto; }
+
+/* ---------------------------------------------------------------- after it: what everybody contributed */
+.g-gatecrashers[data-over="true"]:not([data-mode="fight"]) .gc-field { --bar: max(92px, var(--dock, 124px)); --head: 8px; } .g-gatecrashers[data-over="true"]:not([data-mode="fight"]) .gc-bar { height: max(92px, var(--dock, 124px)); }
+.g-gatecrashers[data-mode="after"] .gc-mon { grid-template: 'art name' 1fr 'art words' 1.250fr / calc(var(--row) - 4px) minmax(0, 1fr); }
+.g-gatecrashers[data-mode="after"] .gc-mon__nums, .g-gatecrashers[data-mode="after"] .gc-mon__sign { display: none; }
+.g-gatecrashers[data-mode="after"] .gc-card .gc-mon__nums { display: flex; }
+.g-gatecrashers[data-mode="after"] .gc-mon__words { grid-area: words; align-self: start; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(11.500px, min(var(--row) * .2, 1.9cqw), 15px); line-height: 1.400; color: #fff; }
+.g-gatecrashers[data-mode="after"] .is-beaten > .gc-mon__stand { opacity: .5; filter: grayscale(.7); }
+.g-gatecrashers .gc-dock { position: absolute; z-index: 8; left: 50%; bottom: 6px; translate: -50% 0; width: min(900px, calc(100% - 12px)); }
+
+/* ---------------------------------------------------------------- wide: one gate above the other, the hall on the left */
+.g-gatecrashers.is-wide .gc-top { height: 54px; padding: 0 20px; justify-content: center; gap: 40px; }
+.g-gatecrashers.is-wide .gc-stop { height: 46px; flex-basis: 52px; } .g-gatecrashers.is-wide .gc-stop b { width: 32px; height: 32px; font-size: 16px; } .g-gatecrashers.is-wide .gc-stop.is-boss b { width: 42px; height: 31px; margin-top: 10px; } .g-gatecrashers.is-wide .gc-stop.is-boss i { width: 25px; height: 19px; }
+.g-gatecrashers.is-wide .gc-hearts { display: flex; align-items: center; gap: 5px; width: auto; height: auto; font-size: 28px; } .g-gatecrashers.is-wide .gc-hearts i { position: static; width: 27px; height: 27px; } .g-gatecrashers.is-wide .gc-hearts b { top: 0; -webkit-text-stroke: 0; }
+.g-gatecrashers.is-wide .gc-field { --bar: 92px; --wall: 92px; --pad: 14px; --cell: calc((100cqw - var(--wall) - 2 * var(--pad)) / 10); --x: calc(var(--pad) + 6 * var(--cell)); inset: 54px 0 var(--bar); grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0 var(--pad); }
+.g-gatecrashers.is-wide .gc-back { top: 0; bottom: 0; height: auto; } .g-gatecrashers.is-wide .gc-back.is-out { left: calc(var(--x) + var(--wall) - 8px); right: 0; } .g-gatecrashers.is-wide .gc-back.is-in { left: 0; right: auto; width: calc(var(--x) + 8px); }
+.g-gatecrashers.is-wide .gc-stone { top: 0; bottom: 0; height: auto; left: var(--x); right: auto; width: var(--wall); background: var(--wall-down) 0 50% / 100% auto repeat-y; }
+.g-gatecrashers.is-wide .gc-dark { inset: -54px 0 calc(-1 * var(--bar)); }
+.g-gatecrashers.is-wide .gc-lane { grid-template: 'in gate out' minmax(0, 1fr) / calc(6 * var(--cell)) var(--wall) calc(4 * var(--cell)); }
+.g-gatecrashers.is-wide .gc-lane + .gc-lane::before { content: ''; position: absolute; left: -14px; right: -14px; top: 0; height: 4px; background: rgb(27 22 54 / .55); }
+.g-gatecrashers.is-wide .is-out { grid-area: out; } .g-gatecrashers.is-wide .gc-gate { grid-area: gate; } .g-gatecrashers.is-wide .is-in { grid-area: in; }
+.g-gatecrashers.is-wide .gc-head { height: 27px; padding: 0 8px; font: 750 16px/29px var(--font-display); }
+.g-gatecrashers.is-wide .gc-row { flex-direction: row; align-items: center; } .g-gatecrashers.is-wide .gc-row.is-line { flex-direction: row-reverse; padding: 27px 0 0; }
+.g-gatecrashers.is-wide .gc-gate::before { inset: 18% 0; border-width: 4px 0; box-shadow: inset 0 9px 0 #6d6699, inset 0 -9px 0 #6d6699; background: linear-gradient(90deg, #d9824e, #7a3b52); }
+.g-gatecrashers.is-wide .gc-banner { max-width: 96%; padding: 5px 11px 6px; font-size: 16px; } .g-gatecrashers.is-wide .gc-banner.is-ready i { width: 17px; height: 17px; }
+.g-gatecrashers.is-wide[data-boss="true"] .gc-gate::before { inset: 9% 0 0; border-width: 4px 0 0; box-shadow: inset 0 9px 0 #6d6699; } .g-gatecrashers.is-wide[data-boss="true"] .gc-lane.is-theirs .gc-gate::before { inset: 0 0 9%; border-width: 0 0 4px; box-shadow: inset 0 -9px 0 #6d6699; }
+.g-gatecrashers.is-wide .gc-mon { grid-template: 'art' minmax(0, 1fr) 'name' auto 'nums' auto 'words' auto / minmax(0, 1fr); width: calc(var(--cell) - 8px); height: min(calc(100% - 8px), calc(2.700 * var(--cell))); margin: 0 4px; padding: 0 6px 7px; gap: 2px; justify-items: center; text-align: center; border-width: 3px; border-radius: 15px; }
+.g-gatecrashers.is-wide .gc-lane .gc-mon.is-line { border-left-width: 3px; border-bottom: 7px solid var(--side); }
+.g-gatecrashers.is-wide .gc-art { inset: 0 -4px; }
+.g-gatecrashers.is-wide .gc-mon__name { max-width: 100%; font: 750 clamp(12px, 1.120cqw, 21px)/1.300 var(--font-display); }
+.g-gatecrashers.is-wide .gc-mon__nums { gap: .55em; font-size: clamp(15px, calc(var(--cell) * .158), 30px); white-space: nowrap; } .g-gatecrashers.is-wide .gc-card .gc-mon__nums, .g-gatecrashers.is-wide .gc-tip .gc-mon__nums { font-size: 16px; }
+.g-gatecrashers.is-wide[data-mode="plan"] .gc-row .gc-mon__nums:where(:has(small:not(:empty))) { gap: .28em; font-size: clamp(14px, calc(var(--cell) * .146), 28px); } .g-gatecrashers.is-wide .gc-row .gc-atk small { font-size: .66em; } /* 19 +5 and 20 beside each other */
+.g-gatecrashers.is-wide .gc-mon__sign { display: none; }
+.g-gatecrashers.is-wide .gc-mon__words { grid-area: words; align-self: start; display: block; height: 9.800em; font-size: clamp(11px, .960cqw, 17px); line-height: 1.220; color: #e6e0ff; text-wrap: balance; }
+.g-gatecrashers.is-wide .gc-mon__flag { right: auto; left: 50%; top: -4px; translate: -50% 0; font-size: 13px; } .g-gatecrashers.is-wide .gc-mon__flag i { width: 14px; height: 14px; }
+.g-gatecrashers.is-wide .gc-mon.is-ghost { border-width: 3px; border-bottom-width: 7px; }
+.g-gatecrashers.is-wide .gc-bar { height: 92px; justify-content: center; align-items: center; gap: 28px; padding: 8px 20px; }
+.g-gatecrashers.is-wide .gc-panel { flex: 0 1 620px; font-size: 15px; } .g-gatecrashers.is-wide .gc-panel h2 { font-size: 24px; }
+.g-gatecrashers.is-wide .gc-buttons { width: auto; flex-direction: row; align-items: center; gap: 12px; } .g-gatecrashers.is-wide .gc-friend { order: 2; flex: none; width: 130px; justify-content: flex-start; text-align: left; font-size: 14px; }
+.g-gatecrashers.is-wide .gc-btn.is-main { min-width: 170px; min-height: 54px; font-size: 21px; }
+.g-gatecrashers.is-wide .gc-news { flex: 0 1 420px; font-size: 21px; }
+
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-field { --bar: 66px; --y: 0; --x: calc(50% - var(--wall) / 2); } .g-gatecrashers.is-wide[data-mode="fight"] .gc-bar { height: 66px; }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-lane { grid-template: 'in gate out' minmax(0, 1fr) / minmax(0, 1fr) min(44cqw, 92cqh) minmax(0, 1fr); }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-row { height: 100%; flex-wrap: wrap; align-items: center; align-content: center; padding: 0; gap: 8px; } .g-gatecrashers.is-wide[data-mode="fight"] .gc-row.is-crowd { flex-direction: row; }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-row .gc-mon { flex: 0 1 min(8cqw, 17cqh); grid-template: 'art' min(8cqw, 15cqh) 'nums' auto / 100%; width: auto; height: auto; margin: 0; padding: 0 0 4px; }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-row .gc-mon__nums { font-size: clamp(15px, 1.400cqw, 24px); }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-mon__words { display: none; }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-gate::before { inset: 14% calc(50% - var(--wall) / 2); } .g-gatecrashers.is-wide[data-mode="fight"] .gc-banner { top: 13%; }
+.g-gatecrashers.is-wide[data-mode="fight"][data-boss="true"] .gc-gate::before { inset: 9% calc(50% - var(--wall) / 2) 0; } .g-gatecrashers.is-wide[data-mode="fight"][data-boss="true"] .gc-lane.is-theirs .gc-gate::before { inset: 0 calc(50% - var(--wall) / 2) 9%; }
+.g-gatecrashers.is-wide[data-mode="fight"] .gc-lane .gc-duel .gc-mon { border: 0; width: 47%; height: 94%; top: auto; bottom: 3%; padding: 0; } .g-gatecrashers.is-wide[data-mode="fight"] .gc-duel .gc-mon__nums { font-size: clamp(22px, 2.300cqw, 38px); padding: 3px 18px 4px; gap: 20px; }
+.g-gatecrashers.is-wide .gc-say { max-width: 260px; font-size: 15px; } .g-gatecrashers.is-wide .gc-say span { font-size: 13.500px; }
+
+.g-gatecrashers.is-wide[data-mode="after"] .gc-mon { grid-template: 'art' minmax(0, 1fr) 'name' auto 'words' auto / minmax(0, 1fr); }
+.g-gatecrashers.is-wide[data-mode="after"] .gc-mon__words { height: 6em; white-space: normal; font-size: clamp(13px, 1.100cqw, 19px); line-height: 1.220; font-weight: 650; }
+
+/* ---------------------------------------------------------------- the monsters breathe a little, unless somebody prefers calm */
+.g-gatecrashers .gc-duel .gc-art [data-part="body"] { animation: gc-breathe 1.700s ease-in-out infinite alternate; }
+@keyframes gc-breathe { from { transform: scale(1, 1); } to { transform: scale(.985, 1.026); } }
+.g-gatecrashers .is-new .gc-mon__name { color: var(--accent); }
+
+/* ---------------------------------------------------------------- wide, but not large: a sign instead of the sentence, which opens where you point */
+@container gc (max-height: 690px) or (max-width: 1099px) {
+  .g-gatecrashers.is-wide[data-mode="plan"] .gc-mon__words { display: none; }
+  .g-gatecrashers.is-wide[data-mode="plan"] .gc-mon__sign { display: block; position: absolute; right: 5px; top: 5px; width: 18px; }
+}
+@container gc (max-width: 1099px) {
+  .g-gatecrashers.is-wide .gc-field { --wall: 76px; --pad: 10px; }
+  .g-gatecrashers.is-wide:not([data-mode="fight"]) .gc-mon { width: calc(var(--cell) - 4px); height: min(calc(100% - 8px), calc(2.350 * var(--cell))); margin: 0 2px; padding-inline: 1px; }
+  .g-gatecrashers.is-wide .gc-mon__name { font: 700 12.500px/1.350 var(--font-body); }
+  .g-gatecrashers.is-wide[data-mode="plan"] .gc-row .gc-mon__nums { flex-direction: column; gap: 0; font-size: 18px; }
+}

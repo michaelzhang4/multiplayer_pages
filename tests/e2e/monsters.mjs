@@ -4,10 +4,12 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { decide } from '../../dev/monsters-balance.mjs';
 import { startServer } from '../../dev/serve.mjs';
-import { allCards, growCard, moveCard } from '../../js/games/monsters/about.js';
-import { shieldCard } from '../../js/games/monsters/signs.js';
+import { allCards, arenaCard, evolveCard, growCards, moveCard } from '../../js/games/monsters/about.js';
+import { ARENAS, ARENA_IDS } from '../../js/games/monsters/arenas.js';
+import { prizesOf, shieldCard } from '../../js/games/monsters/signs.js';
 import { PAIRS, decode, encode, matching, swapped, swaps } from '../../js/games/monsters/board.js';
-import { EVOLVE_COST, MEAL, canFire, canGrow } from '../../js/games/monsters/logic.js';
+import { wordsFor } from '../../js/games/monsters/effects.js';
+import { EVOLVE_COST, canFire, canGrow } from '../../js/games/monsters/logic.js';
 import { ROSTER } from '../../js/games/monsters/roster.js';
 import { STATUS } from '../../js/games/monsters/vet.js';
 
@@ -103,6 +105,12 @@ async function heard(seat) {
 }
 const click = (seat, id, more) => seat.click(`${ROOT} [data-testid="${id}"]`, { timeout: 8000, ...more });
 const IN_VAIN = { force: true }; // on something that is not to be used right now
+/** A click in vain, and the piece shakes its head. That is over in a moment, so somebody has to watch from before the click. */
+async function refused(seat, id) {
+  await seat.evaluate((where) => { const n = document.querySelector(where); window.__no = false; new MutationObserver((_, eye) => { if (n.classList.contains('is-no')) { window.__no = true; eye.disconnect(); } }).observe(n, { attributeFilter: ['class'] }); }, `${ROOT} [data-testid="${id}"]`);
+  await click(seat, id, IN_VAIN);
+  await seat.waitForFunction(() => window.__no);
+}
 const text = (seat, id) => seat.locator(`${ROOT} [data-testid="${id}"]`).innerText();
 async function middle(seat, cell) { const b = await seat.locator(`${ROOT} [data-cell="${cell}"]`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2, b.width]; }
 
@@ -185,6 +193,7 @@ async function compare(g, s) {
         hp: sides((side) => Number(q(`hp-${side}`).textContent)), shield: sides((side) => q(`shield-${side}`).textContent), bars: sides(bar), forms: all('.mm-side.is-mine .mm-mon, .mm-side.is-theirs .mm-mon').map((n) => `${n.dataset.monster} ${n.dataset.form}`), turn: q('turn').textContent,
         stock: sides((side) => [0, 1].map((m) => heaps(`stock-${side}-${m}`))), berries: sides((side) => heaps(`berries-${side}`)), marks: ['', 'enemy-'].map((side) => [0, 1].map((m) => [0, 1].map((k) => all('.mm-marks > i use', q(`${side}move-${m}-${k}`)).filter((n) => !n.getAttribute('href').endsWith('o')).length))),
         coins: [Number(q('swaps').dataset.n), coins.filter((n) => n.classList.contains('is-left') && getComputedStyle(n.lastElementChild).visibility === 'visible').length, coins.length, q('swaps').textContent, q('swaps').getAttribute('aria-label')],
+        arena: [root.dataset.arena, all('b', q('arena')).map((n) => n.textContent), all('.mm-dots i', q('arena')).length, q('arena').getAttribute('aria-label')], plates: ['evolve', 'enemy'].map((side) => [0, 1].map((m) => q(`${side}-${m}`).querySelector('.mm-evolve__words').textContent)),
         running: sides((side) => all(`.mm-hud.is-${side} .mm-chip`).map((n) => `${n.className.split('is-')[1]} ${all('.mm-dots i', n).length}`)), frozen: sides((side) => all(`.mm-side.is-${side} .mm-frost:not([hidden]) .mm-dots i`).length), double: all('.mm-gains .mm-chip').length,
       };
     });
@@ -204,6 +213,9 @@ async function compare(g, s) {
       assert.deepEqual(seen.marks, every.map((p) => p.team.map((mon) => ROSTER[mon.id].moves.map(({ cost }) => Object.entries(cost).reduce((n, [g, k]) => n + Math.min(k, mon.charge[g]), 0)))), 'the prices are as full as the stock allows');
       assert.deepEqual(seen.coins, [s.swaps, Math.min(30, s.swaps), Math.max(2, Math.min(30, s.swaps)), s.swaps > 5 ? String(s.swaps) : '', `${s.swaps} ${s.swaps === 1 ? 'swap' : 'swaps'} left`]);
       assert.equal(seen.double, s.players[s.turn].double);
+      const { title, lines } = arenaCard(s.arena);
+      assert.deepEqual(seen.arena, [s.arena, prizesOf(s.arena).map(([, text]) => text), prizesOf(s.arena).reduce((n, [, , turns = 0]) => n + turns, 0), [`${title}.`, ...lines].join(' ')]);
+      assert.deepEqual(seen.plates, every.map((p) => p.team.map(({ id, evolved }) => wordsFor(evolved ? ARENAS[s.arena].reward : ROSTER[id].evolve, { quick: ROSTER[id].moves[0].name }))), 'what berries bring');
     }
     const left = { burning: (n) => n, haste: (n) => n, slow: () => 1, again: (n) => (n > 1 ? n : 0) }; // a dot for every turn it still lasts
     assert.deepEqual(seen.running, every.map((p) => STATUS.filter((k) => p[k] && k !== 'held' && k !== 'double').map((k) => `${k} ${Math.min(6, left[k]?.(p[k]) ?? 0)}`)), 'those two are shown where they act');
@@ -219,6 +231,54 @@ async function result(g, s) {
     await panel.waitFor({ timeout: 20000 });
     assert.equal(/^You win/.test(await panel.innerText()), s.winner === me);
   }
+}
+
+// ---------------------------------------------------------------- cards
+
+const at = (id) => `${ROOT} [data-testid="${id}"]`, card = (page) => page.locator(`${ROOT} .mm-tip`);
+/** Title and lines of some cards, as they have to be on the screen. */
+const wording = (...cards) => cards.flat().flatMap(({ title, lines }) => [title, ...lines]);
+/** What such a card is written for: the state, the seat that looks and the seat whose monster it is. */
+const seenBy = (s, me, seat) => [s, { seat, mine: seat === me, name: seat ? 'Maximiliana-Bern' : 'Ana' }];
+/** The card is open, says this, lies beside what it is about and inside the window. */
+async function opened(page, selector, ...words) {
+  let said = '';
+  for (const end = Date.now() + 3000; ; await pause(30)) { // the one before may still be there for a moment
+    said = (await card(page).isVisible()) ? await card(page).innerText() : '';
+    const missing = words.find((w) => !(w.test ? w.test(said) : said.includes(w)));
+    if (said && !missing) break;
+    assert.ok(Date.now() < end, `${selector}: "${missing}" is missing in: "${said}"`);
+  }
+  const [a, b] = [await card(page).boundingBox(), await page.locator(selector).first().boundingBox()], { width, height } = page.viewportSize();
+  assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.width <= width && a.y + a.height <= height, `${selector}: inside the window`);
+  assert.ok(Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) <= 0.5 || Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) <= 0.5, `${selector}: not over what it explains`);
+  return said;
+}
+const gone = (page) => card(page).waitFor({ state: 'hidden', timeout: 3000 });
+async function hover(page, selector, ...words) {
+  const { width, height } = page.viewportSize(), away = () => page.mouse.move(width / 2, height - 10);
+  await away();
+  await page.locator(selector).first().hover();
+  const said = await opened(page, selector, ...words);
+  await away();
+  await gone(page);
+  return said;
+}
+/** With the Tab key onto it. */
+async function tabTo(page, selector, ...words) {
+  await page.locator(selector).focus();
+  await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+  return opened(page, selector, ...words);
+}
+/** A finger held down on it brings the card, and nothing is chosen, used or evolved. Gives back the tap that would do that. */
+async function held(g, page, id, ...words) {
+  const { last: { n } } = await both(g), cdp = (page.cdp ??= await page.context().newCDPSession(page)), box = await page.locator(at(id)).boundingBox(), finger = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
+  await opened(page, at(id), ...words);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await pause(250);
+  assert.deepEqual([(await both(g)).last.n, await card(page).isVisible()], [n, true], `${id}: it only explained`);
+  return () => page.touchscreen.tap(finger.x, finger.y);
 }
 
 // ---------------------------------------------------------------- the parts
@@ -359,7 +419,8 @@ const parts = {
     await pause(250);
     assert.deepEqual(await both(g), s, 'nothing happened');
     assert.deepEqual(await Promise.all(g.seats.map(heard)), quiet, 'and nothing was to be heard: seeing it shake is enough');
-    // The turn passes: a click that comes with it is lost, one a little later counts.
+    // The turn passes: a click that comes with it is lost, one a little later counts. Slowly, so that it is early on a busy computer too.
+    await them.evaluate(() => { window.__mp.speed = 0.25; });
     await click(me, 'end-turn');
     await them.waitForFunction(() => document.querySelector('.g-monsters').dataset.turn === 'mine');
     await them.click('[data-testid="end-turn"]', { force: true });
@@ -408,28 +469,12 @@ const parts = {
 
   /** The full text of every move, evolution and sign: the mouse, the keyboard and a long press bring it up, and it is never in the way. */
   async 'everything about moves and evolutions'(t) {
-    const g = await pair(t, { width: 1440, height: 900, query: '&seed=2' }), card = (page) => page.locator('.g-monsters .mm-tip');
+    const g = await pair(t, { width: 1440, height: 900, query: '&seed=2' }), mine = [null, { mine: true }];
     let s = await both(g);
-    /** Title and lines of some cards, as they have to be on the screen. `of`: the state, the seat that looks and the seat whose monster it is. */
-    const wording = (...cards) => cards.flat().flatMap(({ title, lines }) => [title, ...lines]), of = (s, me, seat) => [s, { seat, mine: seat === me, name: seat ? 'Maximiliana-Bern' : 'Ana' }], mine = [null, { mine: true }];
-    /** The card is open, says this, lies beside what it is about and inside the window. */
-    const opened = async (page, selector, ...words) => {
-      for (const end = Date.now() + 3000; ; await pause(30)) { // the one before may still be there for a moment
-        const said = (await card(page).isVisible()) ? await card(page).innerText() : '', missing = words.find((w) => !(w.test ? w.test(said) : said.includes(w)));
-        if (said && !missing) break;
-        assert.ok(Date.now() < end, `${selector}: "${missing}" is missing in: "${said}"`);
-      }
-      const [a, b] = [await card(page).boundingBox(), await page.locator(selector).first().boundingBox()], { width, height } = page.viewportSize();
-      assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.width <= width && a.y + a.height <= height, `${selector}: inside the window`);
-      assert.ok(Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) <= 0.5 || Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) <= 0.5, `${selector}: not over what it explains`);
-    };
-    const gone = (page) => card(page).waitFor({ state: 'hidden', timeout: 3000 });
-    const hover = async (page, selector, ...words) => { await page.locator(selector).first().hover(); await opened(page, selector, ...words); await page.mouse.move(720, 890); await gone(page); };
-    const at = (id) => `${ROOT} [data-testid="${id}"]`;
     // While choosing: each line of a card, evolving included, and with the keyboard all three.
     await settled(g);
     const [first, second] = [g.seats[s.turn], g.seats[1 - s.turn]];
-    for (const page of [first, second]) for (const id of ['voidling', s.offer[0]]) for (const [row, about] of [moveCard({ id }, 0, ...mine), moveCard({ id }, 1, ...mine), growCard({ id }, ...mine)].entries()) {
+    for (const page of [first, second]) for (const id of ['voidling', s.offer[0]]) for (const [row, about] of [moveCard({ id }, 0, ...mine), moveCard({ id }, 1, ...mine), evolveCard({ id }, ...mine)].entries()) {
       await page.locator(`${at(`pick-${id}`)} .mm-row > span:last-child`).nth(row).hover();
       await opened(page, at(`pick-${id}`), ...wording(about));
     }
@@ -448,8 +493,8 @@ const parts = {
       for (const [me, page] of g.seats.entries()) for (const [seat, own] of [[me, ''], [1 - me, 'enemy-']]) for (const m of [0, 1]) {
         const mon = s.players[seat].team[m];
         assert.ok(later || !mon.evolved);
-        for (const k of later ? [0, 1] : []) await hover(page, at(`${own}move-${m}-${k}`), ...wording(moveCard(mon, k, ...of(s, me, seat))));
-        await hover(page, at(own ? `enemy-${m}` : `evolve-${m}`), ...wording(growCard(mon, ...of(s, me, seat))));
+        for (const k of later ? [0, 1] : []) await hover(page, at(`${own}move-${m}-${k}`), ...wording(moveCard(mon, k, ...seenBy(s, me, seat))));
+        await hover(page, at(own ? `enemy-${m}` : `evolve-${m}`), ...wording(growCards(mon, ...seenBy(s, me, seat))));
       }
     }
     const [voids] = s.players.flatMap((p, seat) => p.team.flatMap((m, i) => (m.id === 'voidling' ? [[seat, i]] : [])));
@@ -458,40 +503,152 @@ const parts = {
     await hover(g.seats[0], at('moon'), 'double damage');
     // A click on the button closes it, and a drag on the board does too.
     const page = g.seats[s.turn], [a, b] = matching(decode(s.board))[0];
-    await page.locator(at('move-0-0')).focus();
-    await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
-    await opened(page, at('move-0-0'));
+    await tabTo(page, at('move-0-0'));
     const to = await gestures.pull(page, page, a, b, 0.5);
     await gone(page);
     await to(0); await page.mouse.up();
     // A finger: held down it brings the card and nothing is chosen, used or evolved. A tap does that.
     const phones = await pair(t, { width: 390, height: 844, touch: true, query: '&seed=2' });
-    const held = async (page, id, ...words) => {
-      const cdp = (page.cdp ??= await page.context().newCDPSession(page)), box = await page.locator(at(id)).boundingBox(), finger = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
-      await opened(page, at(id), ...words);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await pause(250);
-      assert.deepEqual([(await both(phones)).last.n, await card(page).isVisible()], [s.last.n, true], `${id}: it only explained`);
-      return () => page.touchscreen.tap(finger.x, finger.y);
-    };
     s = await both(phones);
     await settled(phones);
-    for (const page of phones.seats) await held(page, 'pick-voidling', ...wording(allCards({ id: 'voidling' }, ...mine)));
+    for (const page of phones.seats) await held(phones, page, 'pick-voidling', ...wording(allCards({ id: 'voidling' }, ...mine)));
     s = await skip(phones, bot(7), (x) => x.phase === 'battle');
     await settled(phones);
     for (const [me, page] of phones.seats.entries()) for (const m of [0, 1]) {
-      await held(page, `evolve-${m}`, ...wording(growCard(s.players[me].team[m], ...of(s, me, me))));
-      await held(page, `enemy-${m}`, ...wording(allCards(s.players[1 - me].team[m], ...of(s, me, 1 - me))));
+      await held(phones, page, `evolve-${m}`, ...wording(growCards(s.players[me].team[m], ...seenBy(s, me, me))));
+      await held(phones, page, `enemy-${m}`, ...wording(allCards(s.players[1 - me].team[m], ...seenBy(s, me, 1 - me))));
     }
-    for (const [type, can] of [['evolve', (x) => [0, 1].flatMap((m) => (canGrow(x, m) === 'evolve' ? [[m, `evolve-${m}`, growCard]] : []))], ['fire', (x) => [0, 1].flatMap((m) => [0, 1].flatMap((k) => (canFire(x, m, k) ? [[m, `move-${m}-${k}`, (mon, ...rest) => moveCard(mon, k, ...rest)]] : [])))]]) {
+    for (const [type, can] of [['evolve', (x) => [0, 1].flatMap((m) => (canGrow(x, m) === 'evolve' ? [[m, `evolve-${m}`, growCards]] : []))], ['fire', (x) => [0, 1].flatMap((m) => [0, 1].flatMap((k) => (canFire(x, m, k) ? [[m, `move-${m}-${k}`, (mon, ...rest) => moveCard(mon, k, ...rest)]] : [])))]]) {
       s = await skip(phones, bot(7), (x) => can(x).length > 0);
       await settled(phones);
-      const me = s.turn, [[m, id, about]] = can(s), tap = await held(phones.seats[me], id, ...wording(about(s.players[me].team[m], ...of(s, me, me))));
+      const me = s.turn, [[m, id, about]] = can(s), tap = await held(phones, phones.seats[me], id, ...wording(about(s.players[me].team[m], ...seenBy(s, me, me))));
       await tap();
       s = await both(phones, s.last.n + 1);
       assert.deepEqual([s.last.type, s.last.steps[0].m], [type, m]);
       await gone(phones.seats[me]);
+    }
+  },
+
+  /** What evolving did stays on the card of a monster, together with what four berries bring from then on: mine and theirs, with the mouse, the keyboard and a finger. */
+  async 'cards after an evolution'(t) {
+    const g = await pair(t, { width: 1440, height: 900, query: '&seed=2' }), said = [];
+    await skip(g, bot(3), (x) => x.phase === 'battle');
+    // Once and lasting on either side, and one of mine still has it ahead.
+    let s = await put(g, battle([['cinderpaw', { F: 2 }], ['sporling', { L: 5 }, true]], [['snipkin', {}, true], ['kilnling', { F: 3 }, true]], { turn: 0, swaps: 2, arena: 'springs' }, { hp: 60, berries: 9 }, { hp: 50, berries: 1 }));
+    const [host, guest] = g.seats, grown = (of, me, seat, m) => wording(growCards(of.players[seat].team[m], ...seenBy(of, me, seat)));
+    assert.match(await hover(host, at('evolve-0'), ...grown(s, 0, 0, 0)), /^Moltursa[^]*Adds 30 to your health/, 'before');
+    s = await play(g, s, { type: 'evolve', m: 0 });
+    await opened(host, at('evolve-0'), ...grown(s, 0, 0, 0)); // the mouse still rests on it
+    await compare(g, s);
+    for (const [me, page] of g.seats.entries()) for (const seat of [0, 1]) for (const m of [0, 1]) said.push(await hover(page, at(`${seat === me ? 'evolve' : 'enemy'}-${m}`), ...grown(s, me, seat, m)));
+    const [mine0, mine1, foe0, foe1, theirs0, theirs1, own0] = said, reward = ARENAS.springs.reward[0].heal;
+    assert.match(mine0, new RegExp(`^Moltursa\\s+Evolving added 30 to your health and to its maximum\\.\\s+Hot Springs[^]*Heals you by ${reward}, up to your maximum\\.$`));
+    assert.match(mine1, /^Shroomurai\s+Since evolving, Twig Slash hits twice at once\.\s+Hot Springs/);
+    assert.match(foe0, /^Castellaw\s+Evolving gave Maximiliana-Bern 25 shield\.\s+Hot Springs[^]*Heals Maximiliana-Bern by/);
+    assert.match(foe1, /^Furnox\s+Evolving added 15 to Maximiliana-Bern's health and to its maximum\.\s+Since then every hit of Maximiliana-Bern's monsters deals 3 more damage\./);
+    assert.match(theirs0, /^Moltursa\s+Evolving added 30 to Ana's health/, 'the partner reads the same about it');
+    assert.match(theirs1, /Twig Slash hits twice/); assert.match(own0, /Evolving gave you 25 shield/);
+    for (const x of said) assert.doesNotMatch(x, /From now on|Adds|Gives|this turn/, x);
+    await tabTo(host, at('evolve-0'), ...grown(s, 0, 0, 0));
+    await tabTo(guest, at('enemy-1'), ...grown(s, 1, 0, 1));
+    await snap(host, 'evolved-card');
+    // A finger, and on a small screen the overview of one of theirs.
+    const phones = await pair(t, { width: 390, height: 844, touch: true, query: '&seed=2' });
+    await skip(phones, bot(3), (x) => x.phase === 'battle');
+    for (const [width, height] of [[390, 844], [360, 640]]) {
+      for (const page of phones.seats) await page.setViewportSize({ width, height });
+      s = await put(phones, battle([['narlet', { W: 2 }, true], ['sporling', { L: 5 }, true]], [['prismite', { F: 1 }, true], ['kilnling', { F: 3 }, true]], { turn: 0, swaps: 2, arena: 'aurora' }, { hp: 60, berries: 9 }, { hp: 50, berries: 1 }));
+      for (const [me, page] of phones.seats.entries()) for (const m of [0, 1]) {
+        await held(phones, page, `evolve-${m}`, ...grown(s, me, me, m));
+        const all = wording(allCards(s.players[1 - me].team[m], ...seenBy(s, me, 1 - me)));
+        await held(phones, page, `enemy-${m}`, ...all, /^Since evolving|Evolving (gave|turned|added)/m);
+        await page.touchscreen.tap(width / 2, height / 2); // puts the card away
+        await gone(page);
+        await click(page, `enemy-${m}`);
+        const look = page.locator(`${ROOT} .mm-look`);
+        await look.waitFor();
+        const text = await look.innerText(), wrong = await look.evaluate((n) => { const c = n.querySelector('.mm-card').getBoundingClientRect(), list = n.querySelector('.mm-card__full'); return [c.top >= 0 && c.bottom <= innerHeight && c.left >= 0 && c.right <= innerWidth, list.scrollHeight - list.clientHeight < 2 || /auto|scroll/.test(getComputedStyle(list).overflowY)]; });
+        for (const x of all) assert.ok(text.includes(x), `"${x}" is missing in: ${text}`);
+        assert.deepEqual(wrong, [true, true], `the overview fits at ${width}×${height}`);
+        if (me === 0 && m === 1) await snap(page, `evolved-look-${width}`);
+        await page.touchscreen.tap(width / 2, height - 8);
+        await look.waitFor({ state: 'hidden' });
+      }
+    }
+  },
+
+  /** Every battle has one arena. Both see it and its reward from the first pick on, a match of five brings the reward, and so do berries. */
+  async 'the arena and both ways to its reward'(t) {
+    const g = await pair(t, { width: 1280, height: 800, query: '&seed=2&opts={"arena":"castle"}', speed: 6 }), told = (id) => wording(arenaCard(id));
+    g.name = 'Maximiliana-Bern';
+    let s = await both(g);
+    assert.deepEqual([s.phase, s.arena, s.last.n], ['pick', 'castle', 0], 'as chosen in the lobby');
+    const skies = new Set();
+    for (const id of ARENA_IDS) {
+      s = await put(g, (x) => { x.arena = id; });
+      for (const page of g.seats) {
+        const line = (await page.locator(at('pick-arena')).innerText()).replace(/\s+/g, ' ').trim();
+        assert.ok(line.endsWith(`${ARENAS[id].name} ${wordsFor(ARENAS[id].reward)}`), line);
+        await hover(page, at('pick-arena'), ...told(id));
+        skies.add(await page.locator(`${ROOT} .mm-sky svg`).innerHTML());
+      }
+    }
+    assert.equal(skies.size, ARENA_IDS.length, 'each has a look of its own, the same on both screens');
+    s = await skip(g, bot(3), (x) => x.phase === 'battle');
+    const flashes = () => Promise.all(g.seats.map((page) => page.evaluate(() => { window.__calls = []; window.__sky ??= new MutationObserver((list) => { for (const { addedNodes } of list) for (const n of addedNodes) if (n.matches('.is-arena')) window.__calls.push(n.firstChild.textContent); }); window.__sky.observe(document.querySelector('.g-monsters .mm-pops'), { childList: true }); })));
+    for (const id of ARENA_IDS) {
+      const { name, reward } = ARENAS[id], five = 'WFFFFCBFLECWLELECWBECECBLFCWCWLFWBFWLEBLFE';
+      s = await put(g, battle([['sporling', { L: 2 }, true], ['voltray', {}]], [['snipkin', { W: 6, L: 5 }, true], ['nebkit', { C: 9 }]], { turn: 0, swaps: 2, arena: id, board: five, log: [{ n: 9, seat: 0, gems: {}, acts: [] }] }, { hp: 50, berries: 4 }, { hp: 110, shield: 3, haste: 2 })); // with one more swap there are two to lose
+      await compare(g, s);
+      await flashes();
+      for (const page of g.seats) await hover(page, at('arena'), ...told(id));
+      for (const [way, action] of [['match', { type: 'swap', a: 0, b: 7 }], ['redeem', { type: 'evolve', m: 0 }]]) {
+        const from = structuredClone(s), first = s.last.n;
+        s = await play(g, s, action);
+        const steps = s.last.steps, i = steps.findIndex((e) => e.t === 'reward'), times = steps.filter((e) => e.t === 'reward').length;
+        assert.ok(i > 0 && steps[i - 1].t === (way === 'redeem' ? 'redeem' : 'swaps') && steps[i + 1].arena, `${id}, ${way}: ${steps.map((e) => e.t)}`);
+        await compare(g, s);
+        for (const page of g.seats) assert.deepEqual(await page.evaluate(() => window.__calls.splice(0)), Array(times).fill(name), 'the arena says its name every time');
+        const me = s.players[0], foe = s.players[1], was = from.players;
+        if (times === 1 && s.turn === 0) for (const e of reward) { // what it gave, in the numbers of the players
+          if (e.heal) assert.equal(me.hp, was[0].hp + e.heal);
+          if (e.shield) assert.equal(me.shield, was[0].shield + e.shield);
+          if (e.blast) assert.equal(foe.hp + foe.shield, was[1].hp + was[1].shield - e.blast);
+          if (e.burn) assert.deepEqual([foe.burn, foe.burning], [e.burn, was[1].burning + e.turns]);
+          if (e.slow) assert.equal(foe.slow, was[1].slow + e.slow);
+        }
+        assert.equal(s.last.n, first + 1);
+      }
+      assert.ok(s.log.at(s.turn === 0 ? -1 : -2).acts.some((a) => a.kind === 'match') && s.log.at(s.turn === 0 ? -1 : -2).acts.some((a) => a.kind === 'redeem'));
+      await click(g.seats[1], 'history');
+      const rows = await g.seats[1].$$eval(`${ROOT} .mm-act.is-arena`, (all) => all.map((n) => n.textContent.trim()));
+      assert.ok(rows.length >= 2 && rows.some((x) => x.includes(name)), `the past turns have both: ${rows}`);
+      await hover(g.seats[1], `${ROOT} .mm-act.is-arena`, name);
+      await click(g.seats[1], 'history');
+    }
+    // Where it would do nothing, nobody can pay for it: the plate stays dark, a click only shakes, and the card says why.
+    s = await put(g, battle([['sporling', {}, true], ['voltray', {}]], [['snipkin', {}, true], ['nebkit', {}]], { turn: 0, swaps: 2, arena: 'springs' }, { berries: 9 }));
+    const [page] = g.seats;
+    assert.deepEqual(await page.evaluate(() => [0, 1].map((m) => document.querySelector(`.g-monsters [data-testid="evolve-${m}"]`).classList.contains('is-ready'))), [false, true]);
+    await refused(page, 'evolve-0');
+    await page.mouse.move(640, 790);
+    await gone(page);
+    await hover(page, at('evolve-0'), 'Right now it would do nothing, so it cannot be used.');
+    assert.deepEqual(await both(g), s);
+    // On a phone it is a finger held down, on both screens.
+    const phones = await pair(t, { width: 390, height: 844, touch: true, query: '&seed=2&opts={"arena":"swamp"}' });
+    await settled(phones);
+    for (const page of phones.seats) await held(phones, page, 'pick-arena', ...told('swamp'));
+    await skip(phones, bot(3), (x) => x.phase === 'battle');
+    await settled(phones);
+    for (const page of phones.seats) await held(phones, page, 'arena', ...told('swamp'));
+    // The line below the board has room for what it gave, on the smallest one as well.
+    for (const page of phones.seats) await page.setViewportSize({ width: 360, height: 640 });
+    for (const id of ['aurora', 'swamp']) {
+      s = await put(phones, battle([['sporling', {}, true], ['voltray', {}]], [['snipkin', {}, true], ['nebkit', {}]], { turn: 0, swaps: 2, arena: id }, { berries: 4 }));
+      await play(phones, s, { type: 'evolve', m: 0 });
+      await settled(phones);
+      for (const page of phones.seats) assert.deepEqual(await page.$eval(at('news'), (n) => [n.textContent, n.scrollHeight <= n.clientHeight + 1]), [`${ARENAS[id].name} ${wordsFor(ARENAS[id].reward)}`, true]);
     }
   },
 
@@ -549,8 +706,7 @@ const parts = {
     assert.deepEqual(await looks(), { board: true, end: true, turn: 'Your turn' });
     const quiet = await heard(me);
     await gestures.drag(me, me, ...matching(decode(s.board))[0]);
-    await click(me, 'move-1-0', IN_VAIN); await click(me, 'evolve-0', IN_VAIN);
-    await me.waitForSelector(`${ROOT} .is-no`);
+    await refused(me, 'move-1-0'); await refused(me, 'evolve-0');
     await pause(250);
     assert.deepEqual([await both(g), await heard(me)], [s, quiet]);
     s = await play(g, s, { type: 'fire', m: 0, k: 0 });
@@ -558,10 +714,12 @@ const parts = {
     s = await play(g, s, { type: 'end' });
     await compare(g, s);
 
-    // Eating works with any pile, and everything it takes is counted.
-    s = await put(g, battle([['finlet', { W: 23 }, true], ours[1]], theirs, { turn: 0, swaps: 2 }, { berries: 9 }));
+    // Charge from the arena lands on any pile, on both of mine, and what it costs is counted.
+    const { charge } = ARENAS.crystals.reward[0];
+    s = await put(g, battle([['finlet', { W: 23 }, true], ours[1]], theirs, { turn: 0, swaps: 2, arena: 'crystals' }, { berries: 9 }));
+    const had = Object.values(s.players[0].team[1].charge).reduce((n, x) => n + x);
     s = await play(g, s, { type: 'evolve', m: 0 });
-    assert.deepEqual([s.players[0].team[0].charge.W, s.players[0].berries, s.swaps], [23 + MEAL, 9 - EVOLVE_COST, 1]);
+    assert.deepEqual([s.players[0].team[0].charge.W, Object.values(s.players[0].team[1].charge).reduce((n, x) => n + x), s.players[0].berries, s.swaps], [23 + charge, had + charge, 9 - EVOLVE_COST, 1]);
     await compare(g, s);
   },
 
@@ -570,14 +728,14 @@ const parts = {
     const g = await pair(t, { width: 1280, height: 800, query: '&seed=2', speed: 40 });
     g.name = 'Maximiliana-Bern';
     await skip(g, bot(3), (x) => x.phase === 'battle');
-    const SIZES = [[1280, 800], [1920, 1080], [1440, 900], [1280, 720], [1024, 768], [820, 1180], [716, 851], [390, 844], [360, 640], [844, 390], [667, 375]];
+    const SIZES = [[1280, 800], ...SCREENS, ...SQUARE.filter(([width]) => width < 760 || width > 900)];
     for (const [name, change] of Object.entries(SCENES)) {
       const s = await put(g, change);
       await compare(g, s);
-      for (const [width, height] of SIZES) {
+      for (const [width, height, ...least] of SIZES) {
         for (const page of g.seats) await page.setViewportSize({ width, height });
         for (const [i, page] of g.seats.entries()) {
-          assert.deepEqual(await page.evaluate(layout), [], `${name} at ${width}×${height}, seat ${i}`);
+          assert.deepEqual(await page.evaluate(layout, least), [], `${name} at ${width}×${height}, seat ${i}`);
           await snap(page, `${name}-${width}x${height}-${i === s.turn ? 'my turn' : 'their turn'}`);
         }
       }
@@ -664,13 +822,12 @@ const parts = {
 
   /** The same battle at every size: nothing overlaps, sticks out, is cut off or too small to hit, and the page never scrolls. */
   async 'every screen size'(t) {
-    const g = await pair(t, { width: 1440, height: 900, query: '&seed=21&opts={"health":"long"}', speed: 60 }), choose = bot(8);
-    const SIZES = [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [820, 1180], [716, 851], [390, 844], [360, 640], [844, 390], [667, 375]];
-    const measure = async (what) => {
-      for (const [width, height] of SIZES) {
+    const g = await pair(t, { width: 1440, height: 900, query: '&seed=21&opts={"health":"long","arena":"castle"}', speed: 60 }), choose = bot(8);
+    const measure = async (what, sizes = [...SCREENS, ...SQUARE]) => {
+      for (const [width, height, ...least] of sizes) {
         for (const page of g.seats) await page.setViewportSize({ width, height });
         for (const [i, page] of g.seats.entries()) {
-          const wrong = await page.evaluate(layout);
+          const wrong = await page.evaluate(layout, least);
           assert.deepEqual(wrong, [], `${what} at ${width}×${height}, seat ${i}`);
         }
         await snap(g.seats[0], `${what}-${width}x${height}`);
@@ -683,6 +840,31 @@ const parts = {
     await skip(g, choose, (s) => s.phase === 'battle' && s.turns > 6 && s.players.some((p) => p.shield || p.burning || p.next || p.slow || p.haste || p.held) && s.players.every((p) => p.team.some((m) => m.evolved)));
     await settled(g);
     await measure('battle');
+    const past = () => Promise.all(g.seats.map((page) => click(page, 'history')));
+    await past();
+    await measure('past turns', SQUARE);
+    await past();
+    // A little more room never costs much of the board, whatever layout it leads to.
+    await g.seats[0].setViewportSize({ width: 1200, height: 1000 });
+    const gems = await g.seats[0].evaluate(() => {
+      const host = document.querySelector('.g-monsters').parentElement, board = document.querySelector('.g-monsters .mm-board'), { width, height } = host.getBoundingClientRect(), all = {};
+      for (let h = 480; h <= 900; h += 20) for (let w = 560; w <= 1120; w += 20) { host.style.margin = `0 ${width - w}px ${height - h}px 0`; all[`${w}×${h}`] = board.offsetWidth / 7; }
+      host.style.margin = '';
+      return all;
+    });
+    for (const [at, gem] of Object.entries(gems)) {
+      const [w, h] = at.split('×').map(Number);
+      assert.ok(gem >= 35, `gems of ${gem}px at ${at}`);
+      for (const more of [`${w + 20}×${h}`, `${w}×${h + 20}`]) assert.ok(!(gems[more] < .9 * gem), `gems of ${gem}px at ${at}, but of ${gems[more]}px at ${more}`);
+    }
+    // Beside an open chat the game has less room than the window has: it goes by its own size.
+    const beside = (px) => Promise.all(g.seats.map((page) => page.evaluate((px) => { document.querySelector('.g-monsters').parentElement.style.marginRight = px; }, px)));
+    await beside('340px');
+    for (const [width, height] of [[1440, 900], [1024, 768]]) for (const [i, page] of g.seats.entries()) {
+      await page.setViewportSize({ width, height });
+      assert.deepEqual(await page.evaluate(layout), [], `beside the chat at ${width}×${height}, seat ${i}`);
+    }
+    await beside('');
     const s = await skip(g, choose, () => false);
     await settled(g);
     await result(g, s);
@@ -698,37 +880,45 @@ function battle(mine, theirs, change = {}, me = {}, foe = {}) {
     s.players = [[mine, me], [theirs, foe]].map(([team, p]) => ({ ...PLAIN, ...p, team: team.map(([id, charge, evolved = false]) => ({ id, evolved, used: 0, charge: { ...Object.fromEntries(ROSTER[id].gems.map((g) => [g, 0])), ...charge } })) }));
   };
 }
-/** From nothing at all to more than anybody ever has; swaps 0, 1, 2 and 8; a shield of 0, 2, 15 and 40, with full and with low health. */
+/** From nothing at all to more than anybody ever has; swaps 0, 1, 2 and 8; a shield of 0, 2, 15 and 40, with full and with low health; the longest signs that arenas have, once beside the longest name and double gems. */
 const SCENES = {
-  'small-2-swaps': battle([['cinderpaw', { F: 5 }], ['voltray', { W: 4, E: 1 }]], [['voidling', { C: 3 }], ['snaplet', {}]], { turn: 0, swaps: 2, turns: 3 }, { hp: 132, max: 132, berries: 1 }, { shield: 2 }),
-  'some-1-swap': battle([['snipkin', { W: 6, L: 3 }], ['prismite', { F: 3, W: 5, L: 2, E: 4, C: 6 }]], [['tockling', { C: 14 }], ['fusling', { F: 5, E: 8 }]], { turn: 0, swaps: 1, turns: 12 }, { hp: 27, shield: 15, berries: 6 }, { hp: 132, max: 132, shield: 15, berries: 4, slow: 1 }),
-  'big-8-swaps': battle([['fusling', { F: 14, E: 21 }, true], ['voidling', { C: 40 }, true]], [['kilnling', { F: 17, L: 9 }, true], ['beatkin', { E: 26, L: 12 }]], { turn: 0, swaps: 8, turns: 21 }, { hp: 135, max: 135, shield: 40, berries: 11, next: 7, haste: 2 }, { hp: 19, shield: 40, berries: 23 }),
-  'none-0-swaps': battle([['narlet', { W: 18 }, true], ['inkpip', { W: 18, C: 9 }]], [['sporling', { L: 12 }], ['coilbit', { E: 33 }]], { turn: 0, swaps: 0, turns: 33 }, { hp: 18, shield: 2, berries: 3, burning: 2, burn: 5 }, { hp: 74, held: 2, rage: 3, berries: 40 }),
-  'all-forty': battle([['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['snaplet', { L: 40, C: 40 }, true]], [['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['beatkin', { E: 40, L: 40 }, true]], { turn: 0, swaps: 34, turns: 28 }, { shield: 50, berries: 40 }, { hp: 3, shield: 1, berries: 40 }),
+  'small-2-swaps': battle([['cinderpaw', { F: 5 }], ['voltray', { W: 4, E: 1 }]], [['voidling', { C: 3 }], ['snaplet', {}]], { turn: 0, swaps: 2, turns: 3, arena: 'castle' }, { hp: 132, max: 132, berries: 1 }, { shield: 2 }),
+  'some-1-swap': battle([['snipkin', { W: 6, L: 3 }], ['prismite', { F: 3, W: 5, L: 2, E: 4, C: 6 }]], [['tockling', { C: 14 }], ['fusling', { F: 5, E: 8 }]], { turn: 0, swaps: 1, turns: 12, arena: 'lava' }, { hp: 27, shield: 15, berries: 6 }, { hp: 132, max: 132, shield: 15, berries: 4, slow: 1 }),
+  'big-8-swaps': battle([['fusling', { F: 14, E: 21 }, true], ['voidling', { C: 40 }, true]], [['kilnling', { F: 17, L: 9 }, true], ['beatkin', { E: 26, L: 12 }]], { turn: 1, swaps: 8, turns: 21, arena: 'castle' }, { hp: 135, max: 135, shield: 40, berries: 11, next: 7, haste: 2 }, { hp: 19, shield: 40, berries: 23, double: 1 }),
+  'none-0-swaps': battle([['narlet', { W: 18 }, true], ['inkpip', { W: 18, C: 9 }]], [['sporling', { L: 12 }], ['coilbit', { E: 33 }]], { turn: 0, swaps: 0, turns: 33, arena: 'swamp' }, { hp: 18, shield: 2, berries: 3, burning: 2, burn: 5 }, { hp: 74, held: 2, rage: 3, berries: 40 }),
+  'all-forty': battle([['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['snaplet', { L: 40, C: 40 }, true]], [['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['beatkin', { E: 40, L: 40 }, true]], { turn: 0, swaps: 34, turns: 28, arena: 'springs' }, { shield: 50, berries: 40 }, { hp: 3, shield: 1, berries: 40 }),
 };
 
+/** Windows, with 48px of the height for the bar on top. */
+const SCREENS = [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [820, 1180], [716, 851], [390, 844], [360, 640], [844, 390], [667, 375]];
+/** The game has areas about as wide as high beside an open chat, or low ones: the board has to stay the main thing in them. With how large a gem and a button are at least. */
+const SQUARE = [[740, 700, 40, 40], [784, 700, 40, 40], [784, 768, 40, 40], [768, 684, 40, 40], [920, 820, 40, 40], [1000, 896, 40, 40], [700, 840, 40, 40], [640, 800, 40, 40], [560, 700, 40, 40], [640, 600, 40, 40], [560, 528, 35, 40], [830, 528, 40, 40], [1100, 528, 40, 40]];
+
 /** Runs in the page. */
-async function layout() {
+async function layout([gem = 36, button = 34] = []) {
   await new Promise((ok) => setTimeout(ok, 60)); // after a new size: the measuring, and gems on their way to their new places
   await Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {})));
   const wrong = [], root = document.querySelector('.g-monsters'), R = root.getBoundingClientRect(), all = (s) => [...root.querySelectorAll(s)].filter((n) => n.getClientRects().length), name = (n) => `${n.className} "${n.textContent.slice(0, 24)}"`;
   if (document.documentElement.scrollHeight > innerHeight + 1 || document.documentElement.scrollWidth > innerWidth + 1) wrong.push('the page scrolls');
-  for (const n of all('.mm-move__name, .mm-mon__name')) if (n.scrollWidth > n.clientWidth + 1) wrong.push(`${name(n)} is cut off`);
-  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-slot, [data-testid="result"]')) {
+  for (const n of all('.mm-move__name, .mm-mon__name, .mm-plate[data-side="mine"], .mm-plate[data-side="mine"] .mm-plate__who, .mm-history, .mm-act')) if (n.scrollWidth > n.clientWidth + 1) wrong.push(`${name(n)} is cut off`);
+  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-slot, [data-testid="result"]')) {
     const r = n.getBoundingClientRect();
     if (r.left < R.left - 1 || r.right > R.right + 1 || r.top < R.top - 1 || r.bottom > R.bottom + 1) wrong.push(`${name(n)} sticks out`);
     if (n.clientWidth && (n.scrollWidth > n.clientWidth + 5 || (/mm-(move|evolve|card)( |$)/.test(n.className) && n.scrollHeight > n.clientHeight + 6)) && !/plate|name|news|pile/.test(n.className)) wrong.push(`${name(n)} is cut off`);
   }
   // A heap counts with all of its gems. It may lie in front of its monster, but of nothing one has to read.
   const around = (n) => [n, ...n.children].map((x) => x.getBoundingClientRect()).reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }));
-  const boxes = [...all('.mm-move, .mm-hp, .mm-board, .mm-end, .mm-tray, .mm-evolve, .mm-hud__name, .mm-hud .mm-chip, .mm-gains .mm-chip, .mm-card, .mm-plate, .mm-news, .mm-night, .mm-past-button, [data-testid="result"]').map((n) => [n, n.getBoundingClientRect()]), ...all('.mm-pile:not([data-n="0"])').map((n) => [n, around(n)])];
+  const boxes = [...all('.mm-move, .mm-hp, .mm-board, .mm-end, .mm-tray, .mm-evolve, .mm-hud__name, .mm-hud .mm-chip, .mm-gains .mm-chip, .mm-card, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-slot, .mm-past-button, [data-testid="result"], [data-testid="result"] h2, [data-testid="result"] button').map((n) => [n, n.getBoundingClientRect()]), ...all('.mm-pile:not([data-n="0"])').map((n) => [n, around(n)])];
   const stands = (a, b) => (a.matches('.mm-hp') && b.dataset.gem === 'B' ? 6 : 2); // the berries of a player stand on the health bar
   boxes.forEach(([a, r], i) => boxes.slice(i + 1).forEach(([b, q]) => { if (a.contains(b) || b.contains(a)) return; const x = Math.min(r.right, q.right) - Math.max(r.left, q.left), y = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top); if (x > 2 && y > stands(a, b)) wrong.push(`${name(a)} lies on ${name(b)} (${Math.round(x)}×${Math.round(y)})`); }));
-  for (const n of all('button')) { const r = n.getBoundingClientRect(); if (Math.min(r.width, r.height) < 34) wrong.push(`${name(n)} is only ${Math.round(r.width)}×${Math.round(r.height)}`); }
+  // The sign of the frost lies on the moves, but not on their words.
+  const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; };
+  for (const sign of all('.mm-frost .mm-chip')) { const r = sign.getBoundingClientRect(); for (const n of all('.mm-move__name, .mm-move__words')) if (lines(n).some((q) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 4)) wrong.push(`the frost lies on ${name(n)}`); }
+  for (const n of all('button')) { const r = n.getBoundingClientRect(); if (Math.min(r.width, r.height) < button) wrong.push(`${name(n)} is only ${Math.round(r.width)}×${Math.round(r.height)}`); }
   for (const n of all('.mm-coin')) { const r = n.getBoundingClientRect(); if (r.width < 22) wrong.push(`a coin of ${r.width}px`); }
-  for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
+  for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
   const cell = root.querySelector('.mm-gem')?.getBoundingClientRect();
-  if (cell?.width && cell.width < 36 && root.dataset.phase !== 'over') wrong.push(`gems are only ${cell.width}px`);
+  if (cell?.width && cell.width < gem && root.dataset.phase !== 'over') wrong.push(`gems are only ${cell.width}px`);
   return wrong;
 }
 

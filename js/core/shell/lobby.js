@@ -1,6 +1,6 @@
 // The room between games: who is here, the invite link, which game, its options, start.
 import { APP_NAME, PALETTE } from '../../config.js';
-import { listGames } from '../../games/registry.js';
+import { GAMES, listGames } from '../../games/registry.js';
 import { el, render } from '../dom.js';
 import { adoptAssigned, getProfile } from '../profile.js';
 import { connectionChip } from './connection.js';
@@ -13,12 +13,12 @@ import { loadGame } from './loader.js';
 import { optionsForm } from './options.js';
 import { profileEditor } from './profile-editor.js';
 import { lampScene } from './scene.js';
-import { gameButton } from './shelf.js';
+import { cover, gameButton } from './shelf.js';
 
 const SLOW_MS = 12000;
 const colorName = (hex) => PALETTE.find((c) => c.hex === hex)?.name ?? 'another colour';
 
-export function createLobby({ session, code, onLeave }) {
+export function createLobby({ session, code, reactions, chat, onLeave }) {
   const { seat: me, other } = session;
   const offs = [];
   const opened = Date.now();
@@ -87,6 +87,7 @@ export function createLobby({ session, code, onLeave }) {
 
   async function openBox(id) {
     shownGame = id; def = null; form = null;
+    detail.classList.remove('detail--cover');
     render(detail, el('p', { class: 'hint' }, 'Loading…'));
     let loaded = null;
     try { loaded = await loadGame(id); } catch (err) { console.error(err); }
@@ -98,7 +99,9 @@ export function createLobby({ session, code, onLeave }) {
     def = loaded;
     form = optionsForm(def.options, (values) => session.setOptions(id, values));
     form.set(session.lobby.options[id]);
-    render(detail, def.options?.length ? form.node : null);
+    const plain = !def.options?.length; // nothing to set: the box itself lies there
+    detail.classList.toggle('detail--cover', plain);
+    render(detail, plain ? cover(GAMES.find((g) => g.id === id)) : form.node);
     paintGame();
   }
 
@@ -114,9 +117,9 @@ export function createLobby({ session, code, onLeave }) {
   }
 
   const chip = connectionChip(session);
-  const node = el('main', { class: 'page lobby' },
-    el('header', { class: 'lobby-head' }, chip.node, el('span', { class: 'spacer' }),
-      el('button', { type: 'button', class: 'btn btn--ghost btn--small', 'data-testid': 'leave-room', onclick: onLeave }, icon('leave'), 'Leave room')),
+  const head = el('header', { class: 'lobby-head' }, chip.node, el('span', { class: 'spacer' }), reactions.button, reactions.node, chat.button,
+    el('button', { type: 'button', class: 'btn btn--ghost btn--small', 'data-testid': 'leave-room', onclick: onLeave }, icon('leave'), 'Leave room'));
+  const node = el('main', { class: 'page lobby', onscroll: () => head.classList.toggle('is-over', node.scrollTop > 24) },
     scene.node,
     table,
     el('section', { class: 'choose', 'aria-label': 'Choose a game' },
@@ -127,5 +130,5 @@ export function createLobby({ session, code, onLeave }) {
   for (const type of ['players', 'status', 'lobby']) offs.push(session.on(type, paint));
   const slowTimer = setTimeout(paint, SLOW_MS + 100);
   paint();
-  return { node, destroy() { clearTimeout(slowTimer); chip.destroy(); for (const off of offs) off(); } };
+  return { head, node, destroy() { clearTimeout(slowTimer); chip.destroy(); for (const off of offs) off(); } };
 }

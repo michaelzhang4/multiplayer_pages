@@ -3,6 +3,7 @@
 import { clamp, el, render } from '../../core/dom.js';
 import { tab } from '../../core/shell/storage.js';
 import { ICONS, KIND_ICONS, TWIST_NAMES, atticSVG, gallerySVG, splat, twistSVG } from './art.js';
+import { createCanvas } from './canvas.js';
 import { createEasel } from './easel.js';
 import { MAX_GUESS, sameGuess, tidy } from './guess.js';
 import { TOTALS, TWISTS } from './logic.js';
@@ -96,7 +97,7 @@ export function mount(root, api) {
     set: (k, v) => { try { tab.setItem(prefix + k, v); } catch { /* full: the partner has a copy */ } },
     reset: () => { tab.removeItem(`${prefix}tag`); for (let d = 1; d <= 400; d++) tab.removeItem(prefix + d); },
   };
-  const ink = createInk({ me, store, send: (m) => api.send('dg', m), onChange: (d) => { if (model?.phase === 'draw' && d === model.d) { easel.wake(); level(); } else { if (finale?.entry.d === d) easel.wake(); wall.queue(); } } });
+  const ink = createInk({ me, store, send: (m) => api.send('dg', m), onChange: (d) => { if (model?.phase === 'draw' && d === model.d) { easel.wake(); level(); } else { if (finale?.entry.d === d) easel.wake(); wall.changed(d); } } });
   const tools = createTools({ onChange: () => easel.cursor(), onUndo: () => easel.undo(), onClear: () => easel.clear() });
   const easel = createEasel({ ink, tool: tools.now, sound: api.sound, onInk: () => level() });
   const wall = createWall({ get: ink.get, version: ink.version, name, sound: api.sound, calm });
@@ -186,7 +187,7 @@ export function mount(root, api) {
     finale = null;
     easel.settle();
     const box = easel.node.getBoundingClientRect(), home = root.getBoundingClientRect();
-    wall.hang(entry, easel.canvas, { x: box.x - home.x, y: box.y - home.y, width: box.width, height: box.height }, fx, () => { if (!dead && model.phase === 'over') openShow(); });
+    wall.hang(entry, easel.ctx, { x: box.x - home.x, y: box.y - home.y, width: box.width, height: box.height }, fx, () => { if (!dead && model.phase === 'over') openShow(); });
     if (model.phase !== 'draw') blankSheet(true);
     paintLight();
   }
@@ -198,9 +199,9 @@ export function mount(root, api) {
   /** The artist wants other cards: the sheet falls off the easel. */
   function dropSheet() {
     if (calm.matches || !shape) return;
-    const copy = el('canvas', { width: 480, height: 360 }), r = shape.paper;
-    copy.getContext('2d').drawImage(easel.canvas, 0, 0, 480, 360);
-    const sheet = el('div', { class: 'dg-flying', style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } }, copy);
+    const copy = createCanvas({ width: 480, height: 360 }), r = shape.paper;
+    copy.ctx.drawImage(easel.ctx.canvas, 0, 0, 480, 360);
+    const sheet = el('div', { class: 'dg-flying', style: { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` } }, copy.canvas);
     fx.append(sheet);
     sheet.animate([{ transform: 'none' }, { transform: `translate(${r.w * 0.06}px, ${root.clientHeight}px) rotate(14deg)` }], { duration: 650, easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'forwards' });
     later(() => sheet.remove(), 660);
@@ -481,8 +482,11 @@ export function mount(root, api) {
   const onHide = () => ink.save();
   document.addEventListener('keydown', onKey);
   window.addEventListener('pagehide', onHide);
+  // Safari has no event for an emptied canvas (canvas.js), and it would happen in the background. So everything is painted once more when the page is shown again, as soon as the browser is awake.
+  const onShow = () => { if (!document.hidden) later(() => { easel.repaint(); wall.repaint(); }, 300); };
+  document.addEventListener('visibilitychange', onShow);
   // The very first fill is slow, so it happens here, off screen, and not under somebody's pen.
-  const warm = setTimeout(() => { if (wall.isSettled) { wall.studio.start({ ops: [{ k: 's', c: 1, s: 1, f: 0, p: 'BkBkCgCg', work: 0 }, { k: 'f', c: 2, p: 'IAIA', work: 0 }] }); wall.studio.step(Infinity, Infinity); } wall.queue(); }, 1500);
+  const warm = setTimeout(() => { if (wall.isSettled && !wall.isViewing) { wall.studio.start({ ops: [{ k: 's', c: 1, s: 1, f: 0, p: 'BkBkCgCg', work: 0 }, { k: 'f', c: 2, p: 'IAIA', work: 0 }] }); wall.studio.step(Infinity, Infinity); } wall.queue(); }, 1500);
 
   let greeted = false;
   return {
@@ -498,6 +502,7 @@ export function mount(root, api) {
       clearTimeout(clockTimer); clearTimeout(levelTimer); clearTimeout(warm);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onShow);
       for (const seat of [0, 1]) root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: null, label: '' } }));
       root.classList.remove('g-drawguess');
       for (const key of ['shape', 'tight', 'one', 'phase', 'role', 'cat', 'light']) delete root.dataset[key];

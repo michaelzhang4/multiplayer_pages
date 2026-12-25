@@ -1,8 +1,9 @@
 // Monster Match on screen: choosing monsters, then a battle in the arena with the gem board in the middle.
 // This file builds the page, keeps it in step with the state and takes clicks. What an action looks like while it happens is in play.js.
 import { el, render } from '../../core/dom.js';
-import { allCards, growCard, moveCard } from './about.js';
-import { ARENA_SVG, SIGNS, TONES, formsOf, gemSVG, gemSheet, isLoaded, loadMonster } from './art.js';
+import { allCards, arenaCard, evolveCard, growCards, moveCard } from './about.js';
+import { ARENAS } from './arenas.js';
+import { SIGNS, TONES, formsOf, gemSVG, gemSheet, isLoaded, loadMonster } from './art.js';
 import { EVOLVE_COST, RED_MOON, canFire, canGrow, pickOrder, picksMade, reduce } from './logic.js';
 import { ROSTER, effectsOf } from './roster.js';
 import { wordsFor } from './effects.js';
@@ -11,7 +12,8 @@ import { createHistory } from './history.js';
 import { createPace } from './pace.js';
 import { createStock } from './piles.js';
 import { createPlayer } from './play.js';
-import { chip, moonCard, shieldCard, signCard } from './signs.js';
+import { lightOf, sceneSVG } from './scenes.js';
+import { chip, emblem, moonCard, prize, shieldCard, signCard } from './signs.js';
 import { createTiles } from './tiles.js';
 import { createTips } from './tip.js';
 import { createTray } from './tray.js';
@@ -98,7 +100,7 @@ export function mount(root, api) {
       nameLine(id, false),
       el('span', { class: 'mm-card__text' },
         moves.map((m, k) => row(shortPrice(m.cost), m.name, moveWords(mon, k), () => moveCard(mon, k, null, reader))),
-        row(priceTag({ B: EVOLVE_COST }), names[1], evolveWords(id), () => growCard(mon, null, reader), 'is-evolve')),
+        row(priceTag({ B: EVOLVE_COST }), names[1], evolveWords(id), () => evolveCard(mon, null, reader), 'is-evolve')),
       el('span', { class: 'mm-card__owner' }));
     return tips.set(node, () => allCards(mon, null, reader), { by: 'other', beside: true, tone });
   }
@@ -119,10 +121,12 @@ export function mount(root, api) {
     } };
   }
 
-  const pickPlate = plate('h2', 'pick-title');
+  const arenaSign = (cls, testid) => tips.set(el('p', { class: cls, role: 'img', tabindex: '0', 'data-testid': testid }), () => arenaCard(shown.arena));
+
+  const pickPlate = plate('h2', 'pick-title'), venue = arenaSign('mm-venue', 'pick-arena');
   const slots = [0, 1, 2, 3].map(() => el('span', { class: 'mm-slot' }));
   const offerBox = el('div', { class: 'mm-offer' });
-  const pickScreen = el('section', { class: 'mm-pick', 'aria-label': 'Choose monsters', hidden: true }, el('header', {}, pickPlate.node, el('div', { class: 'mm-slots', 'aria-hidden': 'true' }, slots)), offerBox);
+  const pickScreen = el('section', { class: 'mm-pick', 'aria-label': 'Choose monsters', hidden: true }, el('header', {}, pickPlate.node, el('div', { class: 'mm-slots', 'aria-hidden': 'true' }, slots), venue), offerBox);
   const offered = new Map(); // id -> card
 
   function paintPick(s) {
@@ -181,7 +185,7 @@ export function mount(root, api) {
       class: 'mm-mon__body', type: 'button', 'data-testid': mine ? `evolve-${m}` : `enemy-${m}`,
       onclick: (ev) => { if (!mine) return peek(seat, m); if (!taken(ev)) return; if (!act({ type: 'evolve', m })) shake(body); },
     }, el('span', { class: 'mm-rock', html: ROCK_SVG }), el('span', { class: 'mm-stand' }, art), stock.node, label, plate);
-    tips.set(body, () => (mine || !terse() ? growCard : allCards)(now(), shown, who(seat)), { beside: true, tone });
+    tips.set(body, () => (mine || !terse() ? growCards : allCards)(now(), shown, who(seat)), { beside: true, tone });
     const buttons = moves.map((move, k) => {
       const words = el('span', { class: 'mm-move__words' }), marks = marksOf(move.cost).map(([g, j]) => ({ g, j, full: null, node: el('i', { html: gem(g, true) }) }));
       const node = el(mine ? 'button' : 'div', {
@@ -202,22 +206,22 @@ export function mount(root, api) {
   const turnPlate = plate('p', 'turn');
   const night = tips.set(el('p', { class: 'mm-night', role: 'img', tabindex: '0', 'data-testid': 'moon' }), () => moonCard(RED_MOON - shown.turns)); // turns until the red moon
   const news = el('p', { class: 'mm-news', 'aria-live': 'polite', 'data-testid': 'news' });
-  const tray = createTray(), gains = el('span', { class: 'mm-gains' });
+  const tray = createTray(), place = arenaSign('mm-place', 'arena'), gains = el('span', { class: 'mm-gains' });
   const history = createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle: () => tiles.release() });
   const endButton = el('button', { class: 'mm-end', type: 'button', 'data-testid': 'end-turn', onclick: (ev) => { if (taken(ev)) act({ type: 'end' }); } }, 'End turn');
   const dock = el('div', { class: 'mm-dock', 'data-result-dock': '', hidden: true });
   const battle = el('section', { class: 'mm-battle', 'aria-label': 'Battle', hidden: true },
     huds[me].node, huds[other].node,
-    sides[me], el('div', { class: 'mm-table' }, el('div', { class: 'mm-crown' }, gains, turnPlate.node, night), tiles.node, tray.node), sides[other], el('div', { class: 'mm-bar' }, el('span', { class: 'mm-bar__left' }, history.button, news), endButton), dock);
+    sides[me], el('div', { class: 'mm-table' }, el('div', { class: 'mm-crown' }, el('span', { class: 'mm-corner' }, place, gains), turnPlate.node, night), tiles.node, tray.node), sides[other], el('div', { class: 'mm-bar' }, el('span', { class: 'mm-bar__left' }, history.button, news), endButton), dock);
 
   const canvas = el('canvas', { class: 'mm-fx', hidden: true, 'aria-hidden': 'true' });
   const pops = el('div', { class: 'mm-pops', 'aria-hidden': 'true' });
   const curtain = el('div', { class: 'mm-curtain', 'aria-hidden': 'true', hidden: true }); // the stage for an evolution and for big moves
   const look = el('div', { class: 'mm-look', hidden: true, onclick: () => { look.hidden = true; } });
-  const moon = el('i', { class: 'mm-moon' });
+  const scene = el('div', {}), flare = el('i', { class: 'mm-flare' }), moon = el('i', { class: 'mm-moon' });
   // The stage is what everything measures itself by. With the history beside it, it is just a little narrower.
   const stage = el('div', { class: 'mm-stage' },
-    el('div', { class: 'mm-sky', 'aria-hidden': 'true' }, el('div', { html: ARENA_SVG }), moon, el('i', { class: 'mm-lamp is-mine' }), el('i', { class: 'mm-lamp is-theirs' }), el('i', { class: 'mm-dusk is-mine' }), el('i', { class: 'mm-dusk is-theirs' })),
+    el('div', { class: 'mm-sky', 'aria-hidden': 'true' }, scene, moon, el('i', { class: 'mm-lamp is-mine' }), el('i', { class: 'mm-lamp is-theirs' }), el('i', { class: 'mm-dusk is-mine' }), el('i', { class: 'mm-dusk is-theirs' }), flare),
     pickScreen, battle, curtain, canvas, pops, look);
   wrap.append(stage, history.panel, tips.node);
   root.append(wrap);
@@ -237,6 +241,17 @@ export function mount(root, api) {
   }
 
   // ---------------------------------------------------------------- painting `shown`
+
+  function paintArena() {
+    const { arena } = shown, { name, reward } = ARENAS[arena], { title, lines } = arenaCard(arena);
+    if (wrap.dataset.arena === arena) return;
+    wrap.dataset.arena = arena;
+    wrap.style.setProperty('--light', lightOf(arena));
+    scene.innerHTML = sceneSVG(arena);
+    render(place, prize(arena, gem));
+    render(venue, el('i', { html: emblem(arena, gem) }), el('b', {}, name), wordsFor(reward));
+    for (const node of [place, venue]) node.setAttribute('aria-label', [`${title}.`, ...lines].join(' '));
+  }
 
   function paintHud(seat) {
     const h = huds[seat], p = shown.players[seat], whole = Math.max(p.max, p.hp + p.shield); // more than the maximum: the bar covers both
@@ -263,13 +278,13 @@ export function mount(root, api) {
     if (f.form !== form) { f.form = form; f.art.redraw(form); }
     f.label.textContent = names[mon.evolved ? 1 : 0];
     f.node.dataset.form = form;
-    const meal = mon.evolved;
-    f.evolveText.textContent = meal ? '4 charge' : evolveWords(mon.id);
+    const words = mon.evolved ? wordsFor(ARENAS[shown.arena].reward) : evolveWords(mon.id);
+    f.evolveText.textContent = words;
     f.stock.set(mon.charge);
     f.berries.forEach((b, i) => { const full = p.berries > i; if (b.dataset.full !== String(full)) { b.dataset.full = full; b.innerHTML = gem('B', !full); } });
     const growing = mine && shown.turn === me && canGrow(shown, m);
     f.body.classList.toggle('is-ready', !!growing);
-    f.body.setAttribute('aria-label', [names[mon.evolved ? 1 : 0], f.stock.words() || 'no charge', mine && (meal ? 'Eat four berries for 4 charge' : `Evolve: ${evolveWords(mon.id)}`)].filter(Boolean).join('. '));
+    f.body.setAttribute('aria-label', [names[mon.evolved ? 1 : 0], f.stock.words() || 'no charge', mine && `${mon.evolved ? 'Four berries and a swap' : 'Evolve'}: ${words}`].filter(Boolean).join('. '));
     const about = { extra: p.next + p.rage, twice: shown.turns >= RED_MOON };
     f.buttons.forEach((b, k) => {
       const words = moveWords(mon, k, about);
@@ -321,6 +336,7 @@ export function mount(root, api) {
 
   function paintAll() {
     const picking = shown.phase === 'pick';
+    paintArena();
     wrap.dataset.phase = shown.phase;
     pickScreen.hidden = !picking;
     battle.hidden = picking;
@@ -333,7 +349,7 @@ export function mount(root, api) {
     }
     fit();
     if (tiles.shown !== shown.board) tiles.paint(shown.board);
-    history.set(shown.log);
+    history.set(shown.log, shown.arena);
     paintTurn();
   }
 
@@ -370,7 +386,7 @@ export function mount(root, api) {
   // ---------------------------------------------------------------- lifecycle
 
   const player = createPlayer({
-    api, me, other, wrap: stage, tiles, tray, pace, curtain, pops, news, huds, sheet, portrait, nameOf, sideOf, fx: createFx(canvas, pace),
+    api, me, other, wrap: stage, tiles, tray, place, flare, pace, curtain, pops, news, huds, sheet, portrait, nameOf, sideOf, fx: createFx(canvas, pace),
     get teams() { return teams; }, get shown() { return shown; },
     paintHud, paintMonster, paintTurn, paintAll,
   });
@@ -392,6 +408,8 @@ export function mount(root, api) {
       globalThis.__mp?.audit?.(shown, next); // tests: did the playback arrive where the rules did?
       shown = structuredClone(next);
       paintAll();
+      const grown = next.last.steps.find((e) => e.t === 'evolve');
+      if (grown) tips.again(teams[next.last.seat][grown.m]?.body); // its card says what has just happened
       if (next.turn !== before || shown.phase === 'over') awake = false;
     }
     busy = false;

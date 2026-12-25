@@ -7,8 +7,9 @@
   <meta name="description" content="Games for two, in the browser. Make a room, send the link, play.">
   <meta name="theme-color" content="#12151d">
   <meta name="referrer" content="no-referrer">
-  <!-- Only this site's own files may run as code, whatever a partner's page sends. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <!-- Only this site's own files may run as code, whatever a partner's page sends. Pictures may also be data: (stickers) and blob:, because that is
+       how an iPhone hands over the stickers of its own keyboard. Only this page and the browser itself can make a blob: address. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/tokens.css">

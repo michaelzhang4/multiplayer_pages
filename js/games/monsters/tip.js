@@ -119,6 +119,8 @@ export function createTips({ root, id, draw, onHold }) {
     get isOpen() { return !!shown; },
     /** Something on the screen has changed: the open card follows, or goes with what it belongs to. */
     refresh() { if (!shown) return; if (fill() && area(shown).right > 0) place(); else close(); },
+    /** A click closed the card, and now it has something new to say: it comes back if the mouse still rests there. */
+    again(node) { if (wanted === node && !shown) { clearTimeout(timer); timer = setTimeout(() => open(node), REST_MS); } },
     stop() { clearTimeout(timer); },
   };
 }

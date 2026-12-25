@@ -1,11 +1,14 @@
 // The pages of "How to play", drawn with the game's own monsters, gems and signs. The numbers in them come from the rules.
 import { arrow, frame, label, picture, pointer } from '../../core/guide-art.js';
+import { ARENAS, ARENA_IDS } from './arenas.js';
 import { ICE_SVG, SIGNS, TONES, gemSVG, gemSheet } from './art.js';
 import { moveCard } from './about.js';
 import { wordsFor } from './effects.js';
-import { HEAD_START, RED_MOON, SWAPS } from './logic.js';
+import { HEAD_START, RED_MOON, REWARD_FROM, SWAPS } from './logic.js';
 import { heap } from './piles.js';
 import { ROSTER } from './roster.js';
+import { lightOf } from './scenes.js';
+import { prizesOf } from './signs.js';
 import { COIN } from './tray.js';
 import beatkin from './art/beatkin.js';
 import cinderpaw from './art/cinderpaw.js';
@@ -73,6 +76,16 @@ const rays = (x, y, r, color) => `<path d="${each(Array.from({ length: 12 }, (_,
 const number = (x, y, text, color, size = 44) => label(x, y, text, { size, color });
 /** Who it belongs to: a square is me and a circle my partner, as in the arena. */
 const badge = (x, y, n, side) => `${side === 'mine' ? `<rect x="${x - 17}" y="${y - 17}" width="34" height="34" rx="9" fill="var(--mine)" stroke="${INK}" stroke-width="4"/>` : `<circle cx="${x}" cy="${y}" r="18" fill="var(--theirs)" stroke="${INK}" stroke-width="4"/>`}<text x="${x}" y="${y + 8}" text-anchor="middle" font-size="23" font-weight="800" fill="#14161c" style="font-family:var(--font-display, system-ui)">${n}</text>`;
+/** What an arena gives, in its middle at x, y: a sign and a number for each part of it, and a dot for every turn. */
+function prizes(id, x, y, color) {
+  const all = prizesOf(id), wide = ([, text, dots = 0]) => 31 + text.length * 12.5 + (dots && 3 + dots * 9);
+  let from = x - (all.reduce((n, p) => n + wide(p), 0) + (all.length - 1) * 12) / 2;
+  return each(all, (p) => {
+    const [key, text, dots = 0] = p, at = from;
+    from += wide(p) + 12;
+    return `${SIGNS[key] ? sign(key, at + 13, y, 25, color) : gem(key, at + 13, y, 27)}${label(at + 30, y + 8, text, { size: 22, color: '#fff', anchor: 'start' })}${each(Array(dots).fill(0), (_, i) => `<circle cx="${at + 37 + text.length * 12.5 + i * 9}" cy="${y}" r="3" fill="${color}"/>`)}`;
+  });
+}
 /** A sign with a number and one dot for every turn, as beside a name. */
 const running = (key, text, dots, x, y, color) => `<rect x="${x}" y="${y}" width="${62 + dots * 13 + (text ? 26 : 0)}" height="40" rx="20" fill="${INK}" stroke="${color}" stroke-width="3"/>${sign(key, x + 24, y + 20, 25, color)}${text ? label(x + 42, y + 27.5, text, { size: 21, color, anchor: 'start' }) : ''}${each(Array(dots).fill(0), (_, i) => `<circle cx="${x + (text ? 82 : 50) + i * 13}" cy="${y + 20}" r="4.500" fill="${color}"/>`)}`;
 
@@ -113,17 +126,18 @@ export default [
     ${move('sporling', 0, 176, 60, 164, 99, { on: true })}${move('sporling', 1, 176, 160, 164, 99, { on: true, marks: 14 })}
     ${arrow(344, 92, 376, 112, { bend: 0.25 })}${rock(414, 236, 118)}${monster('narlet', 'base', 412, 242, 146, true)}${number(418, 84, `−${ROSTER.sporling.moves[0].does[0].hit}`, '#ffe14d', 52)}${pointer(298, 106)}`),
 
-  page('Evolve with berries', 'Four berries and one swap evolve a monster: click it. An evolved monster can eat four berries for 4 charge.', () => `
+  page('Evolve with berries', 'Four berries and one swap evolve a monster: click it. An evolved monster gets the reward of the arena for the same price.', () => `
     ${rays(342, 136, 460, TONES.L.light)}${glow(342, 140, 150, TONES.L.light, 0.6)}
     ${rock(92, 184, 136)}${monster('snaplet', 'base', 92, 190, 150)}${pointer(116, 118)}
     <rect x="14" y="210" width="158" height="46" rx="23" fill="#b82f78" stroke="${AMBER}" stroke-width="3.500"/>${each([0, 1, 2, 3], (i) => gem('B', 36 + i * 25, 232, 24))}${coin(146, 233, 34)}
     ${arrow(176, 128, 226, 128)}${rock(344, 246, 216)}${monster('snaplet', 'evolved', 344, 254, 262)}`),
 
-  page('Four or more', 'A match of four gives one more swap. A match of five also heals 5, and six also deals 5 damage.', () => each([[4, 'W'], [5, 'L'], [6, 'E']], ([n, g], row) => {
-    const y = 48 + row * 87, x = 286;
-    return `<rect x="8" y="${y - 36}" width="464" height="74" rx="16" fill="#2b2558"/>${each(Array(n).fill(g), (_, i) => gem(g, 36 + i * 41, y, 40))}${arrow(x - 14, y, x + 18, y)}
-      ${number(x + 40, y + 9, '+1', AMBER, 25)}${coin(x + 70, y, 34)}${n > 4 ? number(x + 105, y + 9, '+5', '#a6f58b', 25) + sign('heart', x + 131, y + 1, 23, '#a6f58b') : ''}${n > 5 ? number(x + 165, y + 9, '−5', '#ffe14d', 25) : ''}`;
-  })),
+  page('Four, five or more', 'A match of four gives one more swap. Five or more also bring the reward of the arena, and every arena has a different one.', () => {
+    const plate = (x, y, w, h, color) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="15" fill="#2b2558" ${color ? `stroke="${color}" stroke-width="2.500"` : ''}/>`;
+    const any = (x, y) => `<circle cx="${x}" cy="${y}" r="17" fill="#fff"/><text x="${x}" y="${y + 9}" text-anchor="middle" font-size="25" font-weight="800" fill="${INK}" style="font-family:var(--font-display, system-ui)">?</text>`; // whatever this arena gives
+    return `${each([[4, 'W'], [REWARD_FROM, 'L']], ([n, g], row) => { const y = 33 + row * 57; return `${plate(8, y - 25, 464, 51)}${each(Array(n).fill(g), (_, i) => gem(g, 38 + i * 42, y, 40))}${arrow(262, y, 296, y)}${number(326, y + 9, '+1', AMBER, 25)}${coin(357, y, 34)}${row ? any(408, y) : ''}`; })}
+      ${each(ARENA_IDS, (id, i) => { const x = 8 + (i % 3) * 157, y = 126 + Math.floor(i / 3) * 71, light = lightOf(id); return `${plate(x, y, 150, 64, light)}${prizes(id, x + 75, y + 20, light)}${label(x + 75, y + 53, ARENAS[id].name, { size: 18, color: light })}`; })}`;
+  }),
 
   page('What the signs say', 'A shield takes damage first, and a frozen gem cannot be swapped. Every dot is one more turn that something lasts.', () => {
     const box = (i) => [8 + (i % 2) * 236, 8 + Math.floor(i / 2) * 130], plate = (_, i) => `<rect x="${box(i)[0]}" y="${box(i)[1]}" width="228" height="124" rx="16" fill="#2b2558"/>`;

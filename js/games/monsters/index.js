@@ -1,3 +1,5 @@
+import { ARENAS, ARENA_IDS } from './arenas.js';
+import { phraseFor } from './effects.js';
 import { isOver, reduce, setup, view } from './logic.js';
 import { mount } from './view.js';
 
@@ -12,6 +14,8 @@ export default {
         { value: 'normal', label: 'Normal' },
         { value: 'long', label: 'Long' },
       ] },
+    { key: 'arena', label: 'Arena', type: 'select', default: 'random',
+      choices: [{ value: 'random', label: 'Random' }, ...ARENA_IDS.map((id) => ({ value: id, label: ARENAS[id].name, hint: `Reward: ${phraseFor(ARENAS[id].reward)}` }))] },
   ],
   guide: () => import('./guide.js'),
   logic: { setup, reduce, view, isOver },

@@ -2,6 +2,14 @@
 // part that can still be seen, so a game only has to follow the size of its root. See ARCHITECTURE.md, "Lifecycle".
 const KEYBOARD_PX = 120; // whatever covers less than this is a toolbar
 
+/** What is typed inside `node` stays there: the games listen for keys on the document. */
+export function keepKeys(node) {
+  const down = new Set();
+  node.addEventListener('keydown', (e) => { e.stopPropagation(); down.add(e.code); });
+  node.addEventListener('keypress', (e) => e.stopPropagation());
+  node.addEventListener('keyup', (e) => { if (down.delete(e.code)) e.stopPropagation(); }); // a key that went down in the game has to come up there
+}
+
 export function followKeyboard() {
   const seen = window.visualViewport, page = document.documentElement;
   if (!seen) return;

@@ -1,8 +1,12 @@
 // Plays what an action did, step by step (see `last.steps` in logic.js). Every step first shows and then moves `shown`, the state on
 // screen, to the values it carries. With reduced motion the same things happen in place, with time to read them.
 import { el, render } from '../../core/dom.js';
+import { ARENAS } from './arenas.js';
 import { TONES, gemSVG } from './art.js';
+import { wordsFor } from './effects.js';
 import { priceOf, ROSTER } from './roster.js';
+import { lightOf } from './scenes.js';
+import { prize } from './signs.js';
 import { coinPiece } from './tray.js';
 import { STATUS } from './vet.js';
 
@@ -11,11 +15,12 @@ const ON_SELF = new Set(['clock', 'wall', 'stoke', 'hole', 'comet', 'encore']);
 const FAR = new Set(['ram', 'lance']); // these run all the way
 const SOUND = { F: 'flame', W: 'splash', L: 'leaves', E: 'zap', C: 'cosmos' };
 const FLASH_MS = 340; // at most three flashes a second
+const STONE = { main: '#9aa3c4', light: '#b9c1dc', dark: '#7f88ad', glow: '#e9edff' }, MUD = { main: '#8ba653', light: '#d2f08c', dark: '#46592c', glow: '#d2f08c' };
 const FAN = [[-0.5, 0.15], [0.5, -0.05], [0, -0.5], [-0.6, -0.6], [0.6, -0.75]]; // where the hits of one move land: from the middle, in body sizes
 
 /** @param {object} v  what view.js shares: the page, the board, `shown` and the functions that paint it */
 export function createPlayer(v) {
-  const { api, me, wrap, tiles, tray, pace, fx, curtain, pops, news, huds, sheet, portrait, nameOf, sideOf } = v;
+  const { api, me, wrap, tiles, tray, place, flare, pace, fx, curtain, pops, news, huds, sheet, portrait, nameOf, sideOf } = v;
   const { wait, run } = pace;
   let flashed = -1e9;
 
@@ -219,13 +224,13 @@ export function createPlayer(v) {
       for (const [g, n] of Object.entries(mon ? priceOf(mon, e.k) ?? {} : {})) { mon.charge[g] -= n; pay(f.stock.heap(g), n, body(c.seat, e.m)); }
       v.paintMonster(c.seat, e.m);
       if (e.k === 1) await cutIn(c.seat, e.id, e.evolved, move.name);
-      else { banner(f, move.name, c.actor.tone); await wait(c.mine ? 60 : 420); }
+      else { banner(over(f), move.name, c.actor.tone); await wait(c.mine ? 60 : 420); }
       await launch(c);
     },
     async echo(e, c) {
       const move = ROSTER[e.id].moves[e.k];
       say(c.seat, move.name);
-      banner(fighter(c.seat, c.actor?.m ?? 0), move.name, c.actor?.tone ?? TONES.E);
+      banner(over(fighter(c.seat, c.actor?.m ?? 0)), move.name, c.actor?.tone ?? TONES.E);
       if (c.actor) c.actor.fx = move.fx;
       await wait(420);
       await launch(c);
@@ -239,8 +244,7 @@ export function createPlayer(v) {
         if (c.hits > 1 || c.steps.slice(c.i + 1).some((x) => x.why === 'move')) { const [x, y] = FAN[(c.hits - 1) % FAN.length]; at.x += x * at.r; at.y += y * at.r; }
       }
       if (e.why === 'burn') { for (const k of [0, 1]) { const b = body(e.seat, k); fx.burst(b.x, b.y + b.r * 0.6, { n: 12, colors: [TONES.F.main, TONES.F.light], shape: 'flame', speed: [b.r * 0.6, b.r * 2.4], angle: [-2.2, -0.9], size: [b.r * 0.08, b.r * 0.18], spread: b.r * 0.6, gravity: -b.r, turn: true }); } api.sound('flame'); await wait(220); }
-      if (e.why === 'match') { const b = boardBox(); fx.throwIt({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, at, 300, fx.piece('star', 16, '#ffffff', 8)); await wait(300); }
-      if (!own) fx.impact(at, toneOf(gem), gem, again ? strong * 0.5 : strong);
+      if (e.arena) await rain(e.seat, 'rock', STONE, '', 'whoosh'); else if (!own) fx.impact(at, toneOf(gem), gem, again ? strong * 0.5 : strong);
       if (e.block) { // the silver goes first
         const s = silver(e.seat);
         number(s, `−${e.block}`, 'is-block', true);
@@ -252,12 +256,12 @@ export function createPlayer(v) {
       p.hp = e.hp; p.shield = e.shield;
       v.paintHud(e.seat);
       if (e.n > e.block || !e.n) number(at, `−${e.n - e.block}`, own ? 'is-own' : 'is-hurt');
-      flinch(f, own ? { x: at.x, y: at.y - 60 } : from, strong);
-      if (!own && c.actor?.k === 1) flinch(fighter(e.seat, 1 - m), from, strong * 0.6);
+      if (!e.arena) flinch(f, own ? { x: at.x, y: at.y - 60 } : from, strong);
+      if (e.why === 'move' && c.actor?.k === 1) flinch(fighter(e.seat, 1 - m), from, strong * 0.6);
       api.sound(e.block >= e.n ? 'guard' : e.n > 14 ? 'thump' : 'hit');
       if (e.n > 14) quake(Math.min(14, e.n * 0.4));
-      c.dealt = (c.dealt ?? 0) + (own ? 0 : e.n);
-      if (!own && c.actor) say(c.seat, `${c.actor.name} −${c.dealt}`);
+      c.dealt = (c.dealt ?? 0) + (e.why === 'move' ? e.n : 0);
+      if (e.why === 'move' && c.actor) say(c.seat, `${c.actor.name} −${c.dealt}`);
       if (e.hp === 0) return fall(e.seat);
       await wait(again ? (c.actor?.fx === 'snap' ? 235 : 150) : pace.calm ? 650 : c.mine ? 330 : 520);
     },
@@ -301,8 +305,11 @@ export function createPlayer(v) {
       if (e.lost.length) api.sound('drain');
       await wait(e.lost.length ? (pace.calm ? 650 : 480) : 0);
     },
-    async status(e) {
-      v.shown.players[e.seat][e.key] = e.n;
+    async status(e, c) {
+      const p = v.shown.players[e.seat];
+      if (e.arena && e.seat !== c.seat) await (e.key === 'burning' ? rain(e.seat, 'flame', TONES.F, 'F', 'flame') : rain(e.seat, 'drop', MUD, 'W', 'splash'));
+      p[e.key] = e.n;
+      if (e.key === 'burning') p.burn = c.next.players[e.seat].burn;
       v.paintHud(e.seat);
       if (['held', 'next', 'rage'].includes(e.key)) [0, 1].forEach((m) => v.paintMonster(e.seat, m)); // ice over the moves, new numbers on them
       if (e.key === 'double') v.paintTurn();
@@ -335,12 +342,35 @@ export function createPlayer(v) {
       await evolve(c.seat, e.m, e.id);
       if (c.steps[c.i + 1]?.t === 'hit') await launch(c);
     },
-    async eat(e, c) {
+    async redeem(e, c) {
+      c.actor = { m: e.m, k: 0 };
+      say(c.seat, ROSTER[e.id].names[1]);
       await meal(v.shown.players[c.seat], c.seat, e.m);
       api.sound('crunch');
       cheer(fighter(c.seat, e.m));
       await wait(260);
-      await STEP.fill(e, c);
+    },
+    /** The arena lights up and says its name. What it gives comes in the steps after this one. */
+    async reward(e, c) {
+      const { arena } = v.shown, { name, reward } = ARENAS[arena], b = boardBox(), at = spot(place), light = lightOf(arena);
+      say(c.seat, el('b', {}, `${name} `), wordsFor(reward));
+      api.sound('cosmos');
+      run(flare, [{ opacity: 0 }, { opacity: 0.75, offset: 0.2 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' });
+      pop(place);
+      fx.ring(at.x, at.y, at.r, at.r * 2.6, light, 420, 5);
+      fx.light(at.x, at.y, at.r * 3, light, 620, 0, 0.7);
+      banner({ x: b.x + b.w / 2, y: b.y + b.h * 0.18 }, [name, prize(arena, (g) => gemSVG(sheet, g))]).classList.add('is-arena');
+      await wait(pace.calm ? 600 : c.mine ? 380 : 560);
+    },
+    async charge(e, c) {
+      const from = spot(place), { team } = v.shown.players[c.seat];
+      api.sound('charge');
+      await Promise.all(e.gain.map(async ([m, g, n]) => {
+        await deliver([from], fighter(c.seat, m).stock.heap(g), n, 420);
+        if (team[m]) team[m].charge[g] = (team[m].charge[g] ?? 0) + n;
+        v.paintMonster(c.seat, m);
+      }));
+      await wait(pace.calm ? 600 : 200);
     },
     async fill(e, c) {
       const mon = v.shown.players[c.seat].team[e.m], f = fighter(c.seat, e.m), at = body(c.seat, e.m), now = Object.entries(e.charge).filter(([g]) => mon && g in mon.charge);
@@ -365,6 +395,17 @@ export function createPlayer(v) {
   };
 
   const pop = (node) => run(node, [{ scale: 1 }, { scale: 1.45, offset: 0.35 }, { scale: 1 }], { duration: 360, easing: 'ease-out' });
+
+  /** What the arena sends to somebody comes out of the sky, on both monsters. */
+  async function rain(seat, shape, tone, gem, sound) {
+    api.sound(sound);
+    [0, 1].forEach((m) => {
+      const b = body(seat, m), delay = m * 80;
+      fx.throwIt({ x: b.x + b.r * 2.4, y: b.y - b.r * 5 }, b, 340, fx.piece(shape, b.r * 0.34, tone.main, 3), { delay, lift: 0 });
+      wait(340 + delay).then(() => { fx.impact(b, tone, gem, 0.6); flinch(fighter(seat, m), { x: b.x + 60, y: b.y - 90 }, 0.6); });
+    });
+    await wait(340);
+  }
 
   /** Four berries and a swap go into a monster. */
   async function meal(p, seat, m) {
@@ -407,11 +448,13 @@ export function createPlayer(v) {
     if (by === 'colour') { api.sound('cosmos'); at.forEach((s, i) => { fx.ring(s.x, s.y, s.r * 1.5, s.r * 0.2, tone.light, 380, 6, i * 40); fx.light(s.x, s.y, s.r * 1.8, tone.glow, 420, i * 40, 0.7); }); await wait(380); }
   }
 
-  function banner(f, name, tone) {
-    const at = spot(f.art), node = el('b', { class: 'mm-call', style: { left: `${at.x}px`, top: `${at.y - at.r * 0.95}px`, '--tone': tone.main, '--tone-dark': tone.dark } }, name);
+  const over = (f) => { const at = spot(f.art); return { x: at.x, y: at.y - at.r * 0.95 }; };
+  function banner(at, name, tone) {
+    const node = el('b', { class: 'mm-call', style: { left: `${at.x}px`, top: `${at.y}px`, ...(tone && { '--tone': tone.main, '--tone-dark': tone.dark }) } }, name);
     pops.append(node);
     run(node, [{ transform: 'translate(-50%,-20%) scale(.5)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1.08)', opacity: 1, offset: 0.2 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.8 }, { transform: 'translate(-50%,-90%) scale(1)', opacity: 0 }], { duration: 1000, easing: 'ease-out', fill: 'both' });
     wait(1000).then(() => node.remove());
+    return node;
   }
 
   /** The last blow. */

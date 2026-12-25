@@ -2,6 +2,7 @@
 // exhibition. Click one to see it large, drawn again stroke by stroke.
 import { clamp, el, render } from '../../core/dom.js';
 import { ICONS } from './art.js';
+import { createCanvas } from './canvas.js';
 import { H, W, sheet, count } from './ink.js';
 import { Painter, wayOf } from './raster.js';
 
@@ -10,24 +11,26 @@ const TILT = [-1.1, 0.7, -0.4, 1.2, -0.8, 0.5, 1, -1.3, 0.3, -0.6, 0.9, -0.9, 0.
 const CROOKED = [5.5, -6, 6.5, -5, 7, -6.5];
 export const tiltOf = (i, lit) => (lit ? TILT[i % TILT.length] : CROOKED[i % CROOKED.length]);
 
-/** A sheet of W x H pixels that is never on screen, and a painter for it. Works in short slices, so that nothing stutters. */
-export function createStudio() {
-  let painter = null, canvas = null, ctx = null, image = null, words = null;
+/**
+ * A sheet of W x H pixels that is never on screen, and a painter for it. Works in short slices, so that nothing stutters.
+ * @param {() => void} [onLost]    its canvas was gone for a while (canvas.js): what was copied from it may be blank
+ */
+export function createStudio(onLost = () => {}) {
+  let painter = null, own = null, image = null, words = null;
   const open = () => {
     if (painter) return;
     painter = new Painter();
-    canvas = el('canvas', { width: W, height: H });
-    ctx = canvas.getContext('2d');
-    image = ctx.createImageData(W, H);
+    own = createCanvas({ width: W, height: H }, () => { painter.raster.markAll(); onLost(); });
+    image = new ImageData(W, H);
     words = new Uint32Array(image.data.buffer);
   };
   return {
-    get canvas() { open(); return canvas; },
+    get ctx() { open(); return own.ctx; },
     get painter() { open(); return painter; },
     start(drawing) { open(); painter.open(drawing); },
-    /** True once everything is painted. The canvas is only up to date then, or after show(). */
+    /** True once everything is painted. Its canvas is only up to date after show(). */
     step(points, ms) { return painter.step(points, ms); },
-    show(target = ctx) {
+    show(target = own.ctx) {
       const b = painter.raster.takeBox();
       if (!b) return;
       painter.raster.copyTo(words, b);
@@ -63,18 +66,19 @@ export function fit(n, { x, y, w, h }, { head, ratio, gapX, gapY, max = Infinity
  */
 export function createWall({ get, version, name, sound, calm }) {
   const node = el('div', { class: 'dg-wall', 'data-testid': 'dg-wall' });
-  const studio = createStudio();
+  const studio = createStudio(again);
   let frames = [], entries = [], flying = new Set(), waiting = null, timer = 0, dead = false;
 
   // ---------------------------------------------------------------- frames
 
   function build(total) {
     frames = Array.from({ length: total }, (_, i) => {
-      const thumb = el('canvas', { width: THUMB.w, height: THUMB.h });
+      const thumb = createCanvas({ width: THUMB.w, height: THUMB.h }, () => { f.painted = null; queue(); });
       const plate = el('span', { class: 'dg-plate' }), said = el('span', { class: 'dg-said' });
       const button = el('button', { type: 'button', class: 'dg-frame', 'data-testid': `dg-frame-${i}`, 'data-wood': i % 4, 'data-state': 'empty', disabled: true, onclick: () => viewer.open(i) },
-        el('span', { class: 'dg-picture' }, el('i', { class: 'dg-lamp' }), el('i', { class: 'dg-shine' }), thumb), plate, said);
-      return { button, thumb, plate, said, painted: null, state: 'empty' };
+        el('span', { class: 'dg-picture' }, el('i', { class: 'dg-lamp' }), el('i', { class: 'dg-shine' }), thumb.canvas), plate, said);
+      const f = { button, thumb, plate, said, painted: null, state: 'empty' };
+      return f;
     });
     render(node, frames.map((f) => f.button));
   }
@@ -103,6 +107,8 @@ export function createWall({ get, version, name, sound, calm }) {
 
   /** Thumbnails of drawings that changed or that this page has not painted yet, one short slice at a time. */
   function queue() { if (!timer && !dead) timer = setTimeout(work, 16); }
+  /** All of them once more. */
+  function again() { for (const f of frames) f.painted = null; queue(); }
   function work() {
     timer = 0;
     if (viewer.isOpen || dead) return;
@@ -116,29 +122,31 @@ export function createWall({ get, version, name, sound, calm }) {
       const { i, d, v } = waiting;
       waiting = null;
       studio.show();
-      if (entries[i]?.d === d) copy(studio.canvas, frames[i].thumb);
+      if (entries[i]?.d === d) copy(studio.ctx, frames[i].thumb.ctx);
       if (frames[i]) frames[i].painted = v;
     }
     queue();
   }
+  /** Between contexts, because they know whether their canvas is lost (canvas.js). False if there is nothing to copy. */
   function copy(from, to) {
-    const c = to.getContext('2d');
-    c.imageSmoothingQuality = 'high';
-    c.clearRect(0, 0, to.width, to.height);
-    c.drawImage(from, 0, 0, to.width, to.height);
+    if (from.isContextLost?.()) return false;
+    const { width, height } = to.canvas;
+    to.imageSmoothingQuality = 'high';
+    to.clearRect(0, 0, width, height);
+    to.drawImage(from.canvas, 0, 0, width, height);
+    return true;
   }
 
   /**
    * A finished drawing leaves the easel for its frame.
    * @param {{ d: number, lit: boolean }} entry
-   * @param {HTMLCanvasElement} from    the easel's canvas
-   * @param {DOMRect} box               where the paper is, relative to `layer`
+   * @param {CanvasRenderingContext2D} from    the easel's canvas
+   * @param {DOMRect} box                      where the paper is, relative to `layer`
    */
   function hang(entry, from, box, layer, onDone) {
     const i = entries.findIndex((e) => e.d === entry.d), f = frames[i];
     if (!f) return onDone();
-    copy(from, f.thumb);
-    f.painted = version(entry.d);
+    f.painted = copy(from, f.thumb.ctx) ? version(entry.d) : null; // null: painted from the ink as soon as it hangs
     const land = () => {
       flying.delete(entry.d);
       if (dead) return;
@@ -150,9 +158,9 @@ export function createWall({ get, version, name, sound, calm }) {
     const target = f.button.querySelector('canvas').getBoundingClientRect(), home = layer.getBoundingClientRect();
     if (calm.matches || document.hidden || !target.width) return land();
     flying.add(entry.d);
-    const copyOf = el('canvas', { width: 640, height: 480 });
-    copy(from, copyOf);
-    const sheetOf = el('div', { class: 'dg-flying', style: { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` } }, copyOf);
+    const copyOf = createCanvas({ width: 640, height: 480 });
+    copy(from, copyOf.ctx);
+    const sheetOf = el('div', { class: 'dg-flying', style: { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` } }, copyOf.canvas);
     layer.append(sheetOf);
     const k = target.width / box.width, tilt = tiltOf(i, entry.lit); // from middle to middle
     const dx = target.x + target.width / 2 - home.x - box.x - box.width / 2, dy = target.y + target.height / 2 - home.y - box.y - box.height / 2;
@@ -167,12 +175,12 @@ export function createWall({ get, version, name, sound, calm }) {
   // ---------------------------------------------------------------- one drawing, large
 
   const viewer = (() => {
-    const canvas = el('canvas', { width: W, height: H }), ctx = canvas.getContext('2d');
+    const large = createCanvas({ width: W, height: H }, repaint);
     const title = el('b'), said = el('span', { class: 'dg-said' });
     const arrow = (by, label) => el('button', { type: 'button', class: `dg-turn dg-turn--${by < 0 ? 'back' : 'on'}`, 'aria-label': label, 'data-testid': by < 0 ? 'dg-viewer-back' : 'dg-viewer-next', onclick: (e) => { e.stopPropagation(); step(by); } }, el('span', { html: ICONS.send }));
     const back = arrow(-1, 'Previous drawing'), on = arrow(1, 'Next drawing');
     const layer = el('div', { class: 'dg-viewer', role: 'dialog', 'aria-label': 'Drawing', tabindex: '-1', hidden: true, 'data-testid': 'dg-viewer', onclick: () => close() },
-      el('div', { class: 'dg-large' }, el('div', { class: 'dg-large-art' }, canvas), el('div', { class: 'dg-large-text' }, title, said)), back, on,
+      el('div', { class: 'dg-large' }, el('div', { class: 'dg-large-art' }, large.canvas), el('div', { class: 'dg-large-text' }, title, said)), back, on,
       el('button', { type: 'button', class: 'dg-close', 'aria-label': 'Close', 'data-testid': 'dg-viewer-close', html: ICONS.close }));
     let at = -1, raf = 0, returnTo = null;
 
@@ -197,7 +205,7 @@ export function createWall({ get, version, name, sound, calm }) {
     /** All its lines again, one after the other, in a few seconds. */
     function play(drawing) {
       cancelAnimationFrame(raf);
-      ctx.clearRect(0, 0, W, H);
+      large.ctx.clearRect(0, 0, W, H);
       studio.start(drawing);
       const points = drawing.ops.reduce((n, op) => n + 1 + (op.k === 's' ? count(op.p) : 0), 0);
       const ms = calm.matches ? 1 : clamp(wayOf(drawing) / 1.5, 2000, 8000);
@@ -209,13 +217,17 @@ export function createWall({ get, version, name, sound, calm }) {
         const n = Math.floor(owed);
         owed -= n;
         done += n;
-        const ready = n > 0 && studio.step(n, 14);
-        studio.show(ctx);
+        const ready = !points || (n > 0 && studio.step(n, 14));
+        studio.show(large.ctx);
         if (!ready && !dead) raf = requestAnimationFrame(tick); else layer.dataset.done = '1';
       };
       layer.dataset.done = '';
       raf = requestAnimationFrame(tick);
     }
+    /** Opened right after a refresh, before the partner had sent the ink. */
+    function changed(d) { if (!layer.hidden && entries[at]?.d === d) play({ ops: sheet(get(d)) }); }
+    /** Only while it is open: otherwise the studio is painting something else. */
+    function repaint() { if (!layer.hidden) { studio.painter.raster.markAll(); studio.show(large.ctx); } }
     function close() {
       if (layer.hidden) return;
       layer.hidden = true;
@@ -229,12 +241,16 @@ export function createWall({ get, version, name, sound, calm }) {
       e.preventDefault();
     };
     document.addEventListener('keydown', onKey);
-    return { layer, open, close, get isOpen() { return !layer.hidden; }, canvas, destroy() { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); } };
+    return { layer, open, close, changed, repaint, get isOpen() { return !layer.hidden; }, destroy() { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); } };
   })();
 
   return {
     node, viewer: viewer.layer, studio, sync, hang, queue,
     openViewer: viewer.open, closeViewer: viewer.close,
+    /** The ink of drawing d is different now. */
+    changed(d) { viewer.changed(d); queue(); },
+    /** Every picture again, from the ink. */
+    repaint() { again(); viewer.repaint(); },
     get isViewing() { return viewer.isOpen; },
     /** Nothing in the air and every thumbnail painted. */
     get isSettled() { return !flying.size && !waiting && !timer; },

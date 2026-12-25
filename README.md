@@ -12,6 +12,21 @@ Games so far:
 - **Metal Market**: collect six metals and sell them before the price drops.
 - **Draw and Guess**: take turns drawing and hang ten pictures together.
 - **Monster Match**: match gems to power your two monsters, evolve them and win the battle.
+- **Lantern Rush**: spot three lantern cards that belong together before your partner does.
+
+Beside every game: reactions with any emoji or your own stickers, and a small chat.
+
+## Stickers from WhatsApp
+
+No web page can open the sticker collection of WhatsApp, but the picture files work. React > Add takes them, once: they stay in that browser.
+
+- **Android**: Add > Files > internal storage > Android > media > com.whatsapp > WhatsApp > Media > WhatsApp Stickers. The newest `STK-….webp` are
+  the ones you got last.
+- **iPhone**: send the stickers to yourself, then export that chat with its media, save it to Files and open the zip. Add > Choose Files.
+- **Computer**: in WhatsApp Web, right-click a sticker > Save image as, then add the file or drop it on the page. Copy image and Paste works too,
+  but a moving sticker then stands still.
+
+As of December 2026. Some of WhatsApp's own animated packs are not picture files (`.was`), those cannot be added.
 
 ## Run it locally
 

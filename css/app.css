@@ -123,12 +123,12 @@ button { touch-action: manipulation; }
 .swatch { width: 34px; height: 34px; padding: 0; border: 3px solid transparent; border-radius: 50%; background: var(--c) content-box; cursor: pointer; transition: border-color .15s, transform .15s var(--ease); }
 .swatch:hover { transform: scale(1.1); }
 .swatch[aria-pressed="true"] { border-color: var(--text); }
-.flag-picker { display: grid; grid-template-columns: repeat(6, 42px); }
+.flag-picker { display: grid; grid-template-columns: repeat(6, minmax(0, 42px)); }
 .flag { display: inline-block; width: 20px; height: 20px; flex: none; }
 .flag svg { width: 100%; height: 100%; display: block; }
 .flag-choice .flag { display: block; width: 100%; height: 100%; }
 .flag--big { width: 64px; height: 64px; }
-.flag-choice { width: 42px; height: 42px; padding: 5px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--bg) 55%, transparent); cursor: pointer; }
+.flag-choice { width: 100%; aspect-ratio: 1; padding: 5px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--bg) 55%, transparent); cursor: pointer; }
 .flag-choice:hover { border-color: var(--line); }
 .flag-choice[aria-pressed="true"] { border-color: var(--text); background: var(--bg); }
 
@@ -152,12 +152,62 @@ button { touch-action: manipulation; }
 .box--pick:hover { background: var(--surface); }
 .box--pick[aria-pressed="true"] { border-color: var(--accent); background: var(--surface); box-shadow: inset 0 0 0 2px var(--accent); }
 
+/* ---------------------------------------------------------------- a room: the screen that is on, and the chat beside or below it */
+
+.room { position: relative; flex: 1; min-height: 0; display: grid; grid-template: 'bar bar' auto 'banner banner' auto 'stage chat' minmax(0, 1fr) / minmax(0, 1fr) auto; }
+.screen { display: contents; }
+.topbar, .lobby-head { grid-area: bar; }
+.banner { grid-area: banner; }
+.stage, .floats { grid-area: stage; }
+.room .page { grid-area: 1 / 1 / -1 / 2; } /* the lamps hang behind the bar of the lobby */
+.room[data-screen="message"] .chat { display: none; }
+
+.chat { grid-area: chat; position: relative; z-index: 33; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; width: clamp(240px, 22vw, 340px); min-height: 0; overflow: hidden; padding-right: env(safe-area-inset-right); border-left: 1px solid var(--line); background: var(--bg-raised); }
+.chat-head { display: flex; align-items: center; height: 44px; padding: 0 4px 0 14px; }
+.chat-head h2 { font-size: 1.0625rem; font-weight: 650; }
+.chat-log { grid-row: 2; display: flex; flex-direction: column; gap: 4px; overflow: hidden auto; padding: 4px 12px 10px; overscroll-behavior: contain; }
+.chat-log:focus-visible { outline-offset: -3px; }
+.chat-log::before { content: ''; margin-top: auto; } /* few messages stand at the bottom, next to the line */
+.msg { --c: var(--p0); align-self: flex-start; display: grid; justify-items: start; max-width: 90%; }
+.msg[data-seat="1"] { --c: var(--p1); }
+.msg[data-mine="true"] { align-self: flex-end; justify-items: end; }
+.msg-name { margin: 5px 0 2px 3px; color: color-mix(in srgb, var(--c) 72%, var(--text)); font-size: .8125rem; line-height: 1.3; }
+.msg p { max-width: 100%; padding: 6px 12px 7px; border-radius: 4px 15px 15px; background: color-mix(in srgb, var(--c) 24%, var(--surface)); line-height: 1.4; overflow: hidden; overflow-wrap: anywhere; }
+.msg[data-mine="true"] p { border-radius: 15px 4px 15px 15px; }
+.msg-late { max-height: 1.4rem; overflow: hidden; padding: 1px 3px; color: var(--muted); font-size: .8125rem; }
+.chat:not([data-away]) .msg-late { animation: late .01s 1s backwards; } /* on its way: only worth a word if it takes long */
+@keyframes late { from { max-height: 0; padding-block: 0; } }
+.chat-away { grid-row: 3; padding: 0 14px 8px; color: var(--muted); font-size: .875rem; }
+.chat-away:empty { display: none; }
+.chat-form { grid-row: 4; display: flex; gap: 4px; padding: 8px 6px max(8px, env(safe-area-inset-bottom)) 8px; border-top: 1px solid var(--line); }
+.chat-form .icon-btn { width: 44px; height: 44px; color: var(--accent); }
+.chat-button { position: relative; }
+.badge { position: absolute; right: 0; top: 0; min-width: 18px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font: 700 .6875rem/18px var(--font-body); font-variant-numeric: tabular-nums; }
+@media (max-aspect-ratio: 1/1) { /* higher than wide: the chat goes below */
+  .room { grid-template: 'bar' auto 'banner' auto 'stage' minmax(0, 1fr) 'chat' auto / minmax(0, 1fr); }
+  .room .page { grid-area: 1 / 1 / 4 / 2; }
+  .chat { width: auto; height: clamp(196px, calc(100dvh - 640px), 340px); padding-right: 0; border-width: 1px 0 0; border-top: 1px solid var(--line); }
+  .chat-head { position: absolute; z-index: 1; right: 8px; top: 5px; height: auto; padding: 0; } /* only the cross, above the button that sends: the room is for messages */
+  .chat-head h2 { display: none; }
+  .chat-log { padding: 8px 54px 10px 12px; }
+}
+/* A game is made for 360 x 592 and more. Where the chat would leave less than that, it lies over a part of the game, which keeps its size. */
+@media (max-aspect-ratio: 1/1) and (max-height: 835px) {
+  .stage { grid-row: 3 / -1; }
+  .chat { height: clamp(196px, 42dvh, 340px); }
+}
+@media (min-aspect-ratio: 1/1) and (max-width: 839px) and (max-height: 639px) { .stage { grid-column: 1 / -1; } }
+/* With a phone keyboard open there is room for one of them, see chat.js. */
+:root[data-keyboard] .chat[data-typing] { grid-area: 3 / 1 / -1 / -1; width: auto; height: auto; border: 0; }
+:root[data-keyboard] .chat:not([data-typing]), :root[data-keyboard] .chat-head { display: none; }
+
 /* ---------------------------------------------------------------- lobby */
 
 .lobby { padding-bottom: 0; }
-.lobby .scene { height: clamp(84px, 15vh, 132px); margin-top: -52px; }
-.lobby-head { position: relative; z-index: 2; display: flex; align-items: center; height: 52px; }
-.lobby-head .btn { background: var(--bg); }
+.lobby .scene { height: clamp(84px, 15vh, 132px); }
+.lobby-head { position: relative; z-index: 40; display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); border-bottom: 1px solid transparent; }
+.lobby-head.is-over { background: var(--bg); border-color: var(--line); }
+.lobby-head > .btn, .lobby-head > .icon-btn:not(:hover, [aria-expanded="true"]) { background: var(--bg); }
 .invite { display: grid; gap: 12px; }
 .link { font: 500 .9375rem var(--font-mono); text-overflow: ellipsis; }
 .invite-actions { display: flex; gap: 8px; }
@@ -170,9 +220,12 @@ button { touch-action: manipulation; }
 .profile + .hint { margin: 12px 0 0; }
 
 .choose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin-block: 24px; align-items: stretch; }
-.choose-list { display: flex; flex-direction: column; }
+.choose-list { display: flex; flex-direction: column; container-type: inline-size; }
+@container (max-width: 430px) { .choose .boxes { --per: 3; } }
 .choose-detail { display: flex; flex-direction: column; gap: 20px; padding: 20px; margin-top: calc(1.25rem * 1.15 + 12px); }
 .detail { flex: 1; }
+.detail--cover { display: grid; place-items: center; }
+.choose .detail--cover .cover { width: min(56%, 220px); }
 .options { display: grid; gap: 16px; }
 .opt { display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 4px 14px; align-items: center; }
 .opt-label { font-weight: 600; font-size: .9375rem; }
@@ -218,8 +271,35 @@ button { touch-action: manipulation; }
 .topbar .conn { background: transparent; padding-inline: 6px; }
 .tools { display: flex; }
 .tool-label, .more { display: none; }
-.reactions { position: absolute; right: 8px; top: calc(100% + 6px); display: flex; gap: 2px; padding: 5px; box-shadow: var(--shadow); }
-.reactions .icon-btn { width: 44px; height: 44px; font-size: 1.5rem; }
+
+.reactions { position: absolute; right: 8px; top: calc(100% + 6px); display: grid; grid-template-rows: auto minmax(90px, 1fr) auto; width: min(350px, calc(100vw - 16px)); max-height: min(460px, calc(var(--seen, 100dvh) * .64)); overflow: hidden auto; box-shadow: var(--shadow); }
+:root[data-keyboard] .reactions { max-height: calc(var(--seen, 100dvh) - 60px); }
+@media (max-height: 480px) { .reactions { max-height: calc(var(--seen, 100dvh) - 60px); } }
+.reactions-back { display: none; position: fixed; inset: 0; z-index: -1; }
+@media (pointer: coarse) { .reactions-back { display: block; } } /* a finger beside the panel closes it, and touches nothing in the game */
+.reactions.is-over { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.reactions > .emoji-grid { padding: 6px; border-bottom: 1px solid var(--line); }
+.reactions-more { padding: 2px 6px 6px; overflow: hidden auto; overscroll-behavior: contain; }
+.reactions-head { display: flex; align-items: center; justify-content: space-between; min-height: 38px; }
+.reactions h3 { padding: 4px 7px; color: var(--muted); font: 600 .8125rem/1.3 var(--font-body); }
+.emoji-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.emoji-grid .icon-btn { width: auto; height: 44px; font-size: 1.5rem; }
+.emoji-group { padding-top: 6px; content-visibility: auto; contain-intrinsic-size: auto 480px; }
+.any-emoji { position: sticky; bottom: 6px; width: auto; margin: 6px; overflow: hidden; white-space: nowrap; }
+.any-emoji:empty::before { content: attr(data-placeholder); color: var(--muted); }
+.any-emoji img { height: 1.5em; }
+.sticker-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.sticker { position: relative; display: grid; place-items: center; align-content: center; aspect-ratio: 1; min-width: 0; padding: 3px; border: 1px solid transparent; border-radius: 12px; background: transparent; cursor: pointer; transition: background .15s; }
+.sticker:hover { background: var(--surface-2); }
+.sticker img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.sticker--tool { gap: 3px; border: 1px dashed var(--line); color: var(--muted); font-weight: 600; font-size: .8125rem; line-height: 1.2; }
+.sticker--tool:hover { color: var(--text); }
+.sticker--busy { background: var(--surface-2); cursor: progress; animation: pulse 1.2s ease-in-out infinite; }
+.sticker-moves, .sticker-cross { position: absolute; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--bg); }
+.sticker-moves { right: 2px; bottom: 2px; }
+.sticker-moves .icon { width: 11px; height: 11px; }
+.sticker-cross { right: 0; top: 0; width: 22px; height: 22px; background: var(--danger); color: #1d0907; }
+.sticker-cross .icon { width: 15px; height: 15px; }
 
 .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .game-root { position: absolute; inset: 0; overflow: hidden; }
@@ -230,12 +310,17 @@ button { touch-action: manipulation; }
 .prompt-actions { display: flex; gap: 8px; }
 @keyframes drop { from { transform: translateY(-16px); opacity: 0; } }
 
-.float { position: absolute; z-index: 32; bottom: 12%; display: grid; justify-items: center; gap: 2px; pointer-events: none; animation: float 2.3s cubic-bezier(.2,.6,.4,1) forwards; }
+.floats { position: relative; z-index: 45; overflow: hidden; pointer-events: none; container-type: size; }
+.float { position: absolute; bottom: 12%; display: grid; justify-items: center; gap: 2px; pointer-events: none; animation: float 2.3s cubic-bezier(.2,.6,.4,1) forwards; }
 .float[data-seat="0"] { left: var(--x); }
 .float[data-seat="1"] { right: var(--x); }
 .float-emoji { font-size: 3rem; line-height: 1.1; }
 .float-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 9px; border-radius: 99px; background: var(--c); color: #14161c; font-weight: 600; font-size: .8125rem; }
 @keyframes float { 0% { transform: translate(0, 30px) scale(.5); opacity: 0; } 12% { transform: translate(0, 0) scale(1.12); opacity: 1; } 20% { transform: scale(1); } 75% { opacity: 1; } 100% { transform: translate(var(--drift), -42vh); opacity: 0; } }
+
+.float--sticker { bottom: 5%; gap: 5px; animation: sticker 3.6s linear forwards; }
+.float--sticker > :first-child { width: clamp(112px, 40cqmin, 220px); height: clamp(112px, 40cqmin, 220px); object-fit: contain; filter: drop-shadow(0 4px 10px rgb(0 0 0 / .45)); }
+@keyframes sticker { 0% { transform: translateY(40px) scale(.3) rotate(-14deg); opacity: 0; } 6% { opacity: 1; } 8% { transform: scale(1.1) rotate(4deg); } 12% { transform: none; } 92% { transform: none; opacity: 1; } 100% { transform: scale(.85); opacity: 0; } }
 
 /* Result panel */
 .result-wrap { position: absolute; z-index: 25; inset: auto 0 max(16px, env(safe-area-inset-bottom)); display: grid; justify-items: center; padding: 0 12px; pointer-events: none; }
@@ -361,8 +446,8 @@ button { touch-action: manipulation; }
   .swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 34px)); justify-content: space-between; }
   .swatch { width: 100%; height: auto; aspect-ratio: 1; }
   .flag-picker { display: grid; grid-template-columns: repeat(6, minmax(0, 46px)); justify-content: space-between; }
-  .flag-choice { width: 100%; height: 40px; }
-  .lobby .scene { height: 92px; margin-top: -14px; }
+  .flag-choice { height: 40px; aspect-ratio: auto; }
+  .lobby .scene { height: 92px; margin-top: 38px; }
   .lobby .table.waiting-first .seat:not(.on) { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
   .lobby .table.waiting-first .seat.on { border-top: 0; }
   .shelf { margin-top: 24px; }
@@ -373,6 +458,8 @@ button { touch-action: manipulation; }
   .choose, .choose-detail { display: contents; }
   .choose-list { margin-top: 20px; }
   .detail { margin: 12px 0 16px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
+  .detail--cover { height: 16px; margin: 0; padding: 0; border: 0; }
+  .choose .detail--cover .cover { display: none; }
   .start-row { z-index: 3; margin: 0 -16px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); border-radius: 0; background: var(--bg-raised); }
   .waiting-first ~ .choose .start-row { position: static; }
   .start-row > .btn:first-child { padding-inline: 14px; }
@@ -388,13 +475,14 @@ button { touch-action: manipulation; }
   .tag-you, .tag-away, .tag[data-mark="turn"] .tag-mark { display: none; } /* the name needs the room, and the colour says it too */
   .tag.is-me .tag-name { text-decoration: underline 2px var(--c); text-underline-offset: 4px; }
   .tag.is-me[data-mark="turn"] .tag-name { text-decoration-color: #15121c; }
-  .topbar .conn-text { display: none; }
+  .topbar .conn-text, .lobby-head .conn-text { display: none; }
   .btn--big { padding-inline: 12px; }
   .invite-actions .btn { white-space: nowrap; }
   .result { padding: 28px 14px 14px; }
   .result-actions .btn { padding-inline: 14px; }
 }
 @media (min-width: 560px) and (max-width: 900px) { .boxes, .shelf .boxes { --per: 4; } }
+@media (min-width: 721px) and (max-width: 1080px) { .lobby .scene { margin-top: 36px; } } /* here the lamp would hang into the buttons of the bar */
 @media (max-width: 720px) and (max-height: 700px) { .home .scene { height: 88px; } }
 @media (max-height: 460px) { .scene { height: 72px; } }
 @media (min-width: 721px) and (max-height: 800px) {
@@ -407,7 +495,7 @@ button { touch-action: manipulation; }
   .choose .cover { width: 86%; justify-self: center; font-size: 3rem; }
   .start-row { margin: 0 -18px -14px; padding: 12px 18px 14px; }
 }
-@media (min-width: 2200px) and (min-height: 1100px) { .page > * { zoom: 1.3; } }
+@media (min-width: 2200px) and (min-height: 1100px) { .page > *, .lobby-head { zoom: 1.3; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

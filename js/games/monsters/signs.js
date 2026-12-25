@@ -1,7 +1,8 @@
 // Everything that is still running, as a chip: a sign, a number, and one dot for each turn it has left. And what its card says.
 import { el } from '../../core/dom.js';
+import { ARENAS } from './arenas.js';
 import { SIGNS } from './art.js';
-import { coming, count, fewer, people } from './effects.js';
+import { coming, count, fewer, kindOf, people } from './effects.js';
 
 const turns = (n) => count(n, 'turn');
 
@@ -26,15 +27,26 @@ export function chip(key, n, burn = 0) {
   return el('span', { class: `mm-chip is-${key}`, role: 'img', 'aria-label': title }, el('i', { html: SIGNS[sign] }), text && el('b', {}, text), dots(left));
 }
 
+/** What an arena can give: [sign, or the letter of a gem, number beside it, turns it lasts] */
+const GIVES = {
+  heal: ({ heal }) => ['heart', `+${heal}`], shield: ({ shield }) => ['shield', `+${shield}`], blast: ({ blast }) => ['burst', `−${blast}`], burn: ({ burn, turns }) => ['flame', `−${burn}`, turns],
+  charge: ({ charge }) => ['charge', `+${charge}`], slow: ({ slow }) => ['swap', `−${slow}`], paint: ({ paint, n }) => [paint, `${n}`],
+};
+export const prizesOf = (arena) => ARENAS[arena].reward.map((e) => GIVES[kindOf(e)](e));
+/** The same drawn, and one sign that stands for all of it. `gem(g)` draws a gem. */
+export const prize = (arena, gem) => prizesOf(arena).flatMap(([sign, text, left]) => [el('i', { html: SIGNS[sign] ?? gem(sign) }), el('b', {}, text), dots(left)]);
+export const emblem = (arena, gem) => { const [[sign]] = prizesOf(arena); return SIGNS[sign] ?? gem(sign); };
+
 /** What the card of a chip says. `who`: { mine, name } of the player it runs for. */
 export function signCard(key, n, who, burn = 0) {
   const [, , , title, ...lines] = RUNNING[key](n, people(who.mine, who.name), burn);
   return { title, lines };
 }
 /** The same for the history, where it is only a word for what it was. */
-export const pastCard = (key, n) => ({
-  title: key === 'steal' ? `${n} ${n === 1 ? 'berry' : 'berries'} stolen` : key === 'drain' ? `${n} charge taken away` : key === 'ice' ? `${n} ${n === 1 ? 'gem' : 'gems'} frozen` : RUNNING[key](n, people(true), 0)[3],
-  lines: [],
-});
+const WAS = {
+  steal: (n) => `${n} ${n === 1 ? 'berry' : 'berries'} stolen`, drain: (n) => `${n} charge taken away`, ice: (n) => `${count(n, 'gem')} frozen`,
+  charge: (n) => `${n} charge from the arena`, paint: (n) => `${count(n, 'gem')} turned into rainbow gems`,
+};
+export const pastCard = (key, n) => ({ title: WAS[key]?.(n) ?? RUNNING[key](n, people(true), 0)[3], lines: [] });
 export const shieldCard = (n, who) => ({ title: `${n} shield`, lines: [`Takes damage before ${people(who.mine, who.name).your} health does, and stays until it is used up.`] });
 export const moonCard = (left) => ({ title: 'The red moon', lines: left > 0 ? [`Rises in ${turns(left)}.`, 'From then on every attack deals double damage.'] : ['Every attack deals double damage.'] });

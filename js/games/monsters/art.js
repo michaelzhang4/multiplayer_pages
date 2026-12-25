@@ -1,4 +1,4 @@
-// Everything drawn that is not a monster: gems, signs, the arena. And the loader for the monsters in art/<id>.js.
+// Everything drawn that is not a monster or an arena: gems and signs. And the loader for the monsters in art/<id>.js.
 // All of this is our own fixed markup. What comes from the partner only ever chooses between these drawings, after vet.js.
 import { isMonster, ROSTER } from './roster.js';
 
@@ -62,46 +62,10 @@ export const SIGNS = {
   snow: sign('<path d="M12 2.500V21.500M3.800 7.250L20.200 16.750M20.200 7.250L3.800 16.750M9.500 4L12 6.500L14.500 4M9.500 20L12 17.500L14.500 20M4 10.500L7 9L6.500 5.800M20 13.500L17 15L17.500 18.200M20 10.500L17 9L17.500 5.800M4 13.500L7 15L6.500 18.200" stroke-width="1.900"/>'),
   again: sign('<path d="M19.500 12A7.500 7.500 0 1 1 16.500 6M17 2.500V6.500H13"/>'),
   double: sign('<path d="M3.500 8L10 16M10 8L3.500 16"/><path d="M14 10.500C14 8.800 15.300 8 17 8C18.800 8 20 9 20 10.500C20 12.500 14.500 14 14 16H20.500"/>'),
+  burst: sign('<path d="M12.500 1.500L14.500 7.500L20.500 4L18 10L23 12.500L17.500 14.500L19.500 20.500L14 17.300L11.500 22.500L9.500 17L3.500 19.500L6.300 13.800L1 11.500L6.800 9.500L4.500 4L10.300 7.300Z" fill="currentColor" stroke="none"/>'),
+  charge: sign('<path d="M12 2.500L16.300 7.300L12 12L7.700 7.300ZM6.500 11.500L10.800 16.300L6.500 21L2.200 16.300ZM17.500 11.500L21.800 16.300L17.500 21L13.200 16.300Z" fill="currentColor" stroke-width="1.200"/>'),
+  drain: sign('<path d="M12 3L16 7.300L12 11.500L8 7.300ZM6.500 12L10.500 16.300L6.500 20.500L2.500 16.300ZM17.500 12L21.500 16.300L17.500 20.500L13.500 16.300Z" stroke-width="2"/>'),
 };
-
-// ---------------------------------------------------------------- the arena at night
-
-const rand = (seed) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-function stars() {
-  const r = rand(11);
-  return Array.from({ length: 90 }, () => { const s = r(); return `<circle cx="${Math.round(r() * 1600)}" cy="${Math.round(r() ** 1.4 * 470)}" r="${(0.8 + s * 1.5).toFixed(1)}" opacity="${(0.35 + s * 0.6).toFixed(2)}"/>`; }).join('');
-}
-function firs(y, from, to, size, seed) {
-  const r = rand(seed);
-  let d = `M${from} ${y + 60}`;
-  for (let x = from; x < to;) { const w = size * (0.5 + r() * 0.5), h = size * (1.1 + r() * 1.4); d += `L${Math.round(x)} ${y}L${Math.round(x + w / 2)} ${Math.round(y - h)}L${Math.round(x + w)} ${y}`; x += w * 0.92; }
-  return `${d}L${to} ${y + 60}Z`;
-}
-/** Lanterns along the wall: the left half burns in my colour, the right half in my partner's. */
-const lanterns = [90, 250, 410, 570, 1030, 1190, 1350, 1510].map((x, i) => {
-  const y = Math.round(556 - 36 * (Math.abs(x - 800) / 800) ** 2 * 1.6);
-  return `<g transform="translate(${x} ${y})" class="${i < 4 ? 'is-mine' : 'is-theirs'}"><circle class="mm-halo" r="92" cy="-22" fill="url(#mm-halo-${i < 4 ? 'm' : 't'})"/><path d="M-5 26V-8H5V26Z" fill="#17142f"/><path d="M-11 -34H11L8 -8H-8Z" fill="currentColor"/><path class="mm-core" d="M-4 -30H3L2 -12H-3Z" fill="#fff"/><path d="M-14 -34L0 -44L14 -34Z" fill="#17142f"/></g>`;
-}).join('');
-
-export const ARENA_SVG = `<svg class="mm-arena" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<defs>
-<linearGradient id="mm-sky" x2="0" y2="1"><stop offset="0" stop-color="#0c0d2b"/><stop offset=".34" stop-color="#1e1d52"/><stop offset=".6" stop-color="#43337a"/><stop offset=".72" stop-color="#7d4b8c"/></linearGradient>
-<linearGradient id="mm-ground" x2="0" y2="1"><stop offset="0" stop-color="#2d3f63"/><stop offset=".45" stop-color="#1e2a4b"/><stop offset="1" stop-color="#10142b"/></linearGradient>
-${['m', 't'].map((k) => `<radialGradient id="mm-halo-${k}" class="${k === 'm' ? 'is-mine' : 'is-theirs'}"><stop offset="0" stop-color="currentColor" stop-opacity=".75"/><stop offset=".3" stop-color="currentColor" stop-opacity=".3"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>`).join('')}
-<radialGradient id="mm-field" cx=".5" cy=".3" r=".7"><stop offset="0" stop-color="#5a7da6" stop-opacity=".55"/><stop offset="1" stop-color="#31456f" stop-opacity="0"/></radialGradient>
-</defs>
-<path fill="url(#mm-sky)" d="M0 0H1600V900H0z"/>
-<g fill="#fff">${stars()}</g>
-<path d="M0 520L130 400L240 470L380 330L520 460L640 380L760 480L900 350L1040 470L1170 390L1300 480L1430 350L1600 470V640H0Z" fill="#33296a"/>
-<path d="M380 330L430 376L400 392L368 372L342 368ZM900 350L942 388L912 402L884 384L866 386ZM1430 350L1474 384L1440 400L1412 380L1398 378Z" fill="#8f7cc4" opacity=".6"/>
-<path d="${firs(560, -20, 1620, 46, 5)}" fill="#241d52"/>
-<path d="${firs(590, -20, 1620, 66, 9)}" fill="#1a1642"/>
-<path d="M0 520C400 584 1200 584 1600 520V660H0Z" fill="#231f4b"/><path d="M0 520C400 584 1200 584 1600 520V536C1200 600 400 600 0 536Z" fill="#3d3674"/>
-${lanterns}
-<path d="M0 604C400 640 1200 640 1600 604V900H0Z" fill="url(#mm-ground)"/><path d="M0 604C400 640 1200 640 1600 604V612C1200 648 400 648 0 612Z" fill="#48618f" opacity=".7"/>
-<ellipse cx="800" cy="770" rx="760" ry="126" fill="url(#mm-field)"/>
-<g fill="none" stroke="#a9c8ea" stroke-opacity=".3" stroke-width="5"><ellipse cx="800" cy="768" rx="700" ry="106"/><ellipse cx="800" cy="768" rx="180" ry="30"/><path d="M800 662V738M800 798V874"/></g>
-</svg>`;
 
 // ---------------------------------------------------------------- monsters
 

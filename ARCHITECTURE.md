@@ -20,9 +20,12 @@ js/core/guide-art.js       signs for the pictures in "How to play"
 js/core/sound.js           sound effects: made with WebAudio, or a recording where one fits better
 js/core/clips.js           which effect plays which recording in sounds/*.wav (sources: sounds/SOURCES.md)
 js/core/session.js         host-authoritative game sync over a transport
+js/core/talk.js            reactions, stickers and chat between the two pages, see "Talk"
+js/core/emoji.js           the emoji on offer, and the check that something is one
+js/core/picture.js         reads PNG, GIF, WebP and JPEG by their bytes and copies nothing but the image
 js/core/overlay.js         shared drawing + live partner cursor over any board
 js/core/flags.js           player flag/emblem artwork
-js/core/shell/*            home, lobby, top bar, game host
+js/core/shell/*            home, lobby, top bar, game host, the panels for reactions and chat, the stickers of this browser
 js/core/net/index.js       createTransport(): WebRTC (Trystero) + encrypted relay fallback
 js/core/net/config.js      relay lists, STUN/TURN servers (add your own TURN here)
 js/core/net/local.js       BroadcastChannel transport for dev/tests (?net=local)
@@ -39,7 +42,9 @@ dev/harness.html           both players side by side in one page (two iframes, l
 tests/unit/*.test.mjs      node --test
 tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site,
                            guide.mjs reads every guide, sound.mjs measures how loud every effect is, hover.mjs and comeback.mjs check
-                           what is said about hovering and about a partner who comes back below, in every game
+                           what is said about hovering and about a partner who comes back below, in every game, talk.mjs is about
+                           reactions, stickers and chat, also through a relay with a packet limit
+tests/fixtures/*           pictures with a place, a camera or a text hidden in them, and a writer of moving GIFs
 ```
 
 ## Adding a game
@@ -154,14 +159,24 @@ beeps, nothing that slides upwards. `tests/e2e/sound.mjs` measures how loud each
 **Hovering.** What moves under the mouse has to stay under it: a card that rises away from a pointer at its lower edge drops back, rises again,
 and trembles. Either let it grow (`scale`), or let the place it rose from still belong to it (`:hover::after` below it).
 
+**Pressing.** A click is lost if its button leaves the page before the mouse lets go, even if the same one or an equal one takes its place at
+once. And your partner may do something at any moment. So where both can act at the same time, do not draw what can be pressed anew with every
+change of the state: keep the element and change what is different, or remember what it was drawn from. A flag such as "this click was the end of a
+drag" is for the mouse only: a click by keyboard has `detail` 0 and always counts.
+
 ### Lifecycle
 
 - `mount(root, api)` runs once per match. `root` is a positioned element filling everything under the top bar; `root` never causes
   page scroll. Support 360×640 through 2560×1440; size from `root` (ResizeObserver or container queries), not `window`.
+- **`root` changes its size during a match**: the chat opens beside it in a wide window and below it in a high one. It never leaves less than
+  360×592, or 600 px of width in a wide window; where there is no room for that, the chat lies over a part of `root`, which keeps its size.
+- **Keys and focus.** Listen for keys on `document` in the bubbling phase only. What is typed in the chat or in the reactions stops before it gets
+  there. If you put the focus on a field of yours when a turn begins, the chat takes it back while somebody is writing in it.
 - **Phone keyboard.** While it is open, the shell shrinks `root` to the part of the page that can still be seen (`js/core/shell/keyboard.js`,
   visualViewport), about half of its height. A game that follows the size of `root` needs nothing else: make its layout work down to about
   360×300. Text fields need a font size of at least 16 px, or iPhones zoom in. A button that belongs to a field keeps the keyboard open by
-  calling `preventDefault()` on `mousedown`. CSS can ask for `:root[data-keyboard]`.
+  calling `preventDefault()` on `mousedown`. CSS can ask for `:root[data-keyboard]`. An open chat makes way for the keyboard of a game, and
+  the game for the keyboard of the chat.
 - `update(state, info)` follows immediately, then after every change. `info = { initial, pending }`: `initial` is true on first paint and
   after a resync (render, but play no effects); `pending` is the number of my actions the host has not confirmed yet. A resync also comes when
   the partner's page has reloaded, usually with what is already on screen. Then nothing of mine may be lost: a raised card stays raised, a line
@@ -186,7 +201,7 @@ The room creator's browser is the **host** (seat 0) and holds the authoritative 
 - `predict: false` (hidden information or turn-based; e.g. Hanabi): the host reduces and sends each seat `view(state, seat)`.
 
 The host snapshots the match to `localStorage` so a refresh on either side resumes the game. Snapshots are deleted when the room ends
-or after 24 hours. No results, history or analytics are stored.
+or after 24 hours. No results, history or analytics are stored. What people write to each other stays in their tab until the room ends, see "Talk".
 
 ### Versions
 
@@ -225,12 +240,47 @@ path:  'p2p' | 'relay' | 'local' | null       rtt: ms | null       detail: short
 - The room code lives in the URL fragment (never sent to any server). Topic names and encryption keys are derived from it by hashing.
   Relays only ever see opaque hashes and ciphertext: no player names, no project name.
 
+## Talk (`js/core/talk.js`)
+
+Reactions, stickers and chat belong to the room. They work in the lobby and in every game, also in those whose rules ask for silence, and no game
+hears of them.
+
+```ts
+const talk = createTalk({ session, storage })      // storage: sessionStorage. No DOM in here, it also runs in Node
+talk.react('😛')                                   // shows here at once, and there if somebody is there
+talk.sticker({ id, type, bytes, moving })          // one from js/core/shell/stickers.js
+talk.say(text): boolean                            // false if there is nothing to send
+talk.log: { id, seat, text, name?, sent? }[]       // sent, on mine: the partner's page has confirmed it
+talk.unread, talk.read(), talk.forget()            // forget: the room is gone, and with it what was said
+talk.on('react' | 'sticker' | 'chat', fn): off
+```
+
+Everything travels as `session.tell(kind, payload)`, beside the messages of the game. The kinds are listed at the top of the file.
+
+- **Reactions.** The emoji itself is sent, and `isEmoji()` decides on arrival whether it is one. What somebody uses most comes first in their
+  panel (`localStorage`, `mp.reactions`).
+- **Stickers** are picture files that were picked, pasted, dropped or inserted by a phone keyboard. They stay in this browser (IndexedDB `mp`, at
+  most 60) until they are removed. `picture.js` copies only the parts of a file that make up the image, once when it is added and once more when it
+  arrives, so a place, a camera or anything behind the end stays behind.
+- **Limits of a sticker**: PNG, GIF, WebP or JPEG by its bytes, 500 KB, 1024 px, 600 frames. A still one is made smaller to 512 px and about
+  120 KB. A moving one that fits stays as it is; a larger one becomes a smaller WebP of its first 5 seconds where the browser has `ImageDecoder`,
+  and is refused with a reason where it has not.
+- **On its way.** Using one sends its id and size. A page that does not know it asks for the pieces: 12,000 characters each, four on their way at a
+  time, 30 ms apart, so a move of the game never waits behind a long queue. It then stays in the memory of that page, and the id is enough. Each
+  use lets the partner fetch it once, and nobody can fetch one that was not used. Through the public relays 185 KB took 1.0 s and 494 KB 2.3 s
+  (December 2026; the MQTT brokers returned packets of 100,000 bytes, the backup relays state 131,072 and more).
+- **Chat.** The last 200 messages, up to 500 characters each, in `sessionStorage` (`mp:chat:<seat>`). They survive a rematch, another game and a
+  refresh. They end with the room: for whoever leaves it, for both when the host does, and when that tab opens another one. A message says "Not sent
+  yet" until the partner's page has confirmed it. If that page was away it goes out again, and one that arrives twice is recognised by its id.
+- **Too much at once.** What arrives together is stored and painted together, ten times a second. At most 13 things float at a time, one sticker of
+  each player among them.
+
 ## URLs
 
 - `./` home. `./#r=<code>` a room.
 - Dev query params: `?net=local|auto|p2p|relay`, `&role=host|guest`, `&cid=<clientId>`, `&name=<name>`, `&lag=<ms>` (local transport),
   `&auto=<gameId>` (host starts it once both are in), `&opts=<json>`, `&seed=<seed>`, `&debug=1` (exposes `window.__mp`).
-- `window.__mp = { session, transport, api, state }` in debug: `state` is always the latest state passed to `update`.
+- `window.__mp = { session, transport, talk, api, state }` in debug: `state` is always the latest state passed to `update`.
 - `dev/harness.html?game=<id>&lag=80&seed=1&opts={...}` embeds host (left, `?role=host&cid=A`) and guest (right, `?role=guest&cid=B`).
 
 ## Overlay (`js/core/overlay.js`)
@@ -272,7 +322,8 @@ Runtime variables on `:root`: `--p0`, `--p1` (player colours by seat), `--me`, `
 - Vanilla ES modules, modern evergreen browsers. No framework, no runtime CDN requests.
 - Everything from the partner's page is untrusted, including the state a host sends: names and text go into text nodes only, and a value
   from the state enters markup only after checking it against a fixed list or as a number. The Content-Security-Policy in `index.html`
-  is the second lock: no inline scripts or handlers, no code from elsewhere. `tests/e2e/safety.mjs` plays a hostile partner.
+  is the second lock: no inline scripts or handlers, no code from elsewhere. A picture counts only after `picture.js` has read its bytes: never
+  SVG, whatever it is called. `tests/e2e/safety.mjs` plays a hostile partner.
 - Never rely on colour alone. Keyboard focus visible. Respect `prefers-reduced-motion`.
 - `data-testid` on every control a test needs.
 - UI copy: plain, short, sentence case. Say what a button does.

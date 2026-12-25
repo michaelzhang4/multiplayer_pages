@@ -27,4 +27,23 @@ function append(node, children) {
 /** Replace all children. */
 export function render(node, ...children) { node.replaceChildren(); append(node, children); return node; }
 
+/**
+ * `box` holds exactly these elements, in this order. As few of them as possible are moved, and the others are not touched: whatever leaves the page,
+ * even for a moment, loses the focus and the click of a mouse button that is down on it.
+ */
+export function arrange(box, nodes) {
+  for (const n of [...box.childNodes]) if (!nodes.includes(n)) n.remove();
+  const at = new Map([...box.childNodes].map((n, i) => [n, i])), long = [], before = [];
+  let last = -1;
+  nodes.forEach((n, i) => { // the longest row of those that already stand in the right order; if there are several, the one in which more keep their place
+    const one = at.has(n) ? nodes.length + 1 + (at.get(n) === i) : 0;
+    long[i] = one; before[i] = -1;
+    for (let k = 0; k < i && one; k++) if (long[k] + one > long[i] && at.get(nodes[k]) < at.get(n)) { long[i] = long[k] + one; before[i] = k; }
+    if (long[i] > (long[last] ?? 0)) last = i;
+  });
+  const stay = new Set();
+  for (let i = last; i >= 0; i = before[i]) stay.add(nodes[i]);
+  for (let i = nodes.length - 1; i >= 0; i--) if (!stay.has(nodes[i])) box.insertBefore(nodes[i], nodes[i + 1] ?? null);
+}
+
 export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));

@@ -1,6 +1,7 @@
 // The paper on the easel. Shows a drawing as it grows, and while it is mine, turns the pen into ink.
 import { el, render } from '../../core/dom.js';
 import { BLINDFOLD, PEN, TWIST_NAMES, twistSVG } from './art.js';
+import { createCanvas } from './canvas.js';
 import { COLOURS, FLAG, H, RAINBOW, SIZES, W, count, inkUsed, point, sheet, xOf, yOf } from './ink.js';
 import { Painter } from './raster.js';
 
@@ -31,12 +32,11 @@ const WOBBLE = { size: 9, wave: 46, step: 7 };
  * @param {() => void} o.onInk    something about my drawing changed (the bottle, undo)
  */
 export function createEasel({ ink, tool, sound, onInk }) {
-  const canvas = el('canvas', { class: 'dg-ink', width: W, height: H, 'data-testid': 'dg-ink' });
-  const wet = el('canvas', { class: 'dg-wet', width: W, height: H });
-  const ctx = canvas.getContext('2d'), wetCtx = wet.getContext('2d');
-  const image = ctx.createImageData(W, H), words = new Uint32Array(image.data.buffer);
+  const dry = createCanvas({ class: 'dg-ink', width: W, height: H, 'data-testid': 'dg-ink' }, repaint);
+  const wet = createCanvas({ class: 'dg-wet', width: W, height: H });
+  const image = new ImageData(W, H), words = new Uint32Array(image.data.buffer);
   const pencil = el('span', { class: 'dg-pen', html: PEN });
-  const page = el('div', { class: 'dg-sheet' }, canvas, wet, el('i', { class: 'dg-fold' }), pencil);
+  const page = el('div', { class: 'dg-sheet' }, dry.canvas, wet.canvas, el('i', { class: 'dg-fold' }), pencil);
   const blind = el('div', { class: 'dg-blind', html: BLINDFOLD });
   const next = el('div', { class: 'dg-next' });
   const stamp = el('div', { class: 'dg-stamp', 'data-testid': 'dg-stamp', hidden: true });
@@ -68,11 +68,13 @@ export function createEasel({ ink, tool, sound, onInk }) {
     if (rush || painter.behind > 0) wake();
   }
   function blit() {
-    const b = painter.raster.takeBox();
+    const { ctx } = dry, b = painter.raster.takeBox();
     if (!b) return;
     painter.raster.copyTo(words, b);
     ctx.putImageData(image, 0, 0, b[0], b[1], b[2] - b[0] + 1, b[3] - b[1] + 1);
   }
+  /** All of it, in case the canvas lost what was on it. */
+  function repaint() { painter.raster.markAll(); blit(); }
   /** The partner's pencil. */
   function follow() {
     if (!painter.head) return;
@@ -225,17 +227,18 @@ export function createEasel({ ink, tool, sound, onInk }) {
 
   /** The last bit of my line, from the ink to the tip of the pen, so that nothing seems to lag behind. */
   function drip() {
-    if (wetBox) { wetCtx.clearRect(...wetBox); wetBox = null; }
+    const { ctx } = wet;
+    if (wetBox) { ctx.clearRect(...wetBox); wetBox = null; }
     const line = painter.raster.line;
     if (!pen || !pen.c || twist === 'dots' || twist === 'blind' || (!pen.from && !line)) return;
     const [x0, y0] = pen.from ?? [line.mx, line.my], middle = pen.from ?? [line.x, line.y], [x1, y1] = twist === 'wobble' ? middle : pen.tip;
     const r = pen.d / 2 + 2, xs = [x0, middle[0], x1], ys = [y0, middle[1], y1];
-    wetCtx.strokeStyle = COLOURS[line?.rainbow ? line.ink : pen.from && pen.f & FLAG.rainbow ? RAINBOW[0] : pen.c];
-    wetCtx.lineWidth = pen.d;
-    wetCtx.lineCap = wetCtx.lineJoin = 'round';
-    wetCtx.beginPath();
-    for (const m of twist === 'mirror' ? [false, true] : [false]) xs.forEach((x, i) => wetCtx[i ? 'lineTo' : 'moveTo'](m ? W - x : x, ys[i]));
-    wetCtx.stroke();
+    ctx.strokeStyle = COLOURS[line?.rainbow ? line.ink : pen.from && pen.f & FLAG.rainbow ? RAINBOW[0] : pen.c];
+    ctx.lineWidth = pen.d;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const m of twist === 'mirror' ? [false, true] : [false]) xs.forEach((x, i) => ctx[i ? 'lineTo' : 'moveTo'](m ? W - x : x, ys[i]));
+    ctx.stroke();
     const a = Math.min(...xs) - r, b = Math.max(...xs) + r, top = Math.min(...ys) - r, bottom = Math.max(...ys) + r;
     wetBox = twist === 'mirror' ? [0, top, W, bottom - top] : [a, top, b - a, bottom - top];
   }
@@ -262,7 +265,8 @@ export function createEasel({ ink, tool, sound, onInk }) {
   node.addEventListener('contextmenu', (e) => { if (mine && live) e.preventDefault(); });
 
   return {
-    node, canvas, wake, show, finish, announce, undo, clear, cursor,
+    node, wake, show, finish, announce, undo, clear, cursor, repaint,
+    get ctx() { return dry.ctx; },
     get drawing() { return drawing; },
     /** How much is left in the bottle, 0 to 1. */
     get bottle() { return pen && pen.left < Infinity ? Math.max(0, pen.left / INK_LIMIT) : drawing ? Math.max(0, 1 - inkUsed(drawing) / INK_LIMIT) : 1; },

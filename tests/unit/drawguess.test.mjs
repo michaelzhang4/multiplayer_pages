@@ -57,6 +57,14 @@ test('guesses that count', () => {
   ]) assert.ok(matches(word(w), tidy(text)), `"${text}" should count for ${w}`);
 });
 
+test('the exact answer always counts: every way to say it, and every silly combination', () => {
+  for (const [kind, list] of [['easy', EASY], ['hard', HARD]]) for (const { name, all } of list) for (const text of all) assert.ok(matches(lookup({ kind, name }).parts[0].all, text), `"${text}" should count for ${name}`);
+  for (const a of SUBJECTS) for (const b of SITUATIONS) {
+    const { text, parts } = lookup({ kind: 'silly', name: a.name, extra: b.name });
+    assert.ok(parts.every((p) => matches(p.all, text)), `"${text}" should count`);
+  }
+});
+
 test('guesses that do not count', () => {
   for (const [w, text] of [
     ['dog', 'hot dog'], ['snowman', 'snow'], ['star', 'starfish'], ['bridge', 'fridge'], ['fridge', 'bridge'], ['parrot', 'carrot'], ['clown', 'crown'], ['cat', 'caterpillar'], ['cat', 'car'], ['bat', 'cat'],
@@ -342,12 +350,12 @@ function pair() {
   let now = 0, id = 0;
   const jobs = [], sent = [], shelves = [new Map(), new Map()];
   const world = {
-    sent, pages: [null, null], online: true, state: { tag: 7, drawing: null, wall: [] },
+    sent, pages: [null, null], online: true, slow: 0, free: 0, state: { tag: 7, drawing: null, wall: [] }, // slow: ms that a piece of a whole drawing takes
     open(me, keep = true) {
       if (!keep) shelves[me].clear();
       const store = { get: (k) => shelves[me].get(k) ?? null, set: (k, v) => { shelves[me].set(k, v); }, reset: () => shelves[me].clear() };
       const page = createInk({ me, store, clock: () => now, later: (fn, ms) => { jobs.push({ at: now + ms, fn, id: ++id }); return id; }, cancel: (x) => { const i = jobs.findIndex((j) => j.id === x); if (i >= 0) jobs.splice(i, 1); },
-        send: (m) => { sent.push(m); const text = JSON.stringify(m); assert.ok(text.length < 40_000, `${text.length} characters`); const to = world.pages[1 - me]; if (world.online && to) jobs.push({ at: now + 5, id: ++id, fn: () => { if (world.pages[1 - me] === to) to.receive(JSON.parse(text)); } }); } });
+        send: (m) => { sent.push(m); const text = JSON.stringify(m); assert.ok(text.length < 40_000, `${text.length} characters`); const to = world.pages[1 - me], at = m.k === 'snap' && world.slow ? world.free = Math.max(world.free, now) + world.slow : now + 5; if (world.online && to) jobs.push({ at, id: ++id, fn: () => { if (world.pages[1 - me] === to) to.receive(JSON.parse(text)); } }); } });
       world.pages[me] = page;
       page.follow(world.state);
       page.hello();
@@ -455,6 +463,30 @@ test('sync: the longest drawing goes out in small messages', () => {
   w.same(1);
   const snaps = w.sent.filter((m) => m.k === 'snap');
   assert.ok(snaps.length >= 8 && snaps.every((m) => m.s.length <= PIECE));
+});
+
+test('sync: a slow line brings every drawing back in the end, and is not filled with copies', () => {
+  for (const [slow, copies] of [[1000, 1], [2500, 3]]) {
+    const w = pair(), wall = [];
+    for (let d = 1; d <= 10; d++) {
+      w.follow({ drawing: { d, by: 0 }, wall: [...wall] });
+      for (let k = 0; k < 5; k++) { scribble(w.pages[0], 1200, 100 + k * 90); w.pages[0].draw.end(); }
+      w.run(2000);
+      wall.push({ d, by: 0 });
+    }
+    w.follow({ drawing: null, wall });
+    w.run();
+    const pieces = wall.reduce((n, { d }) => n + Math.ceil(write(w.pages[0].get(d)).length / PIECE), 0);
+    w.sent.length = 0;
+    w.slow = slow;
+    w.open(1, false);                                        // the other page has lost everything
+    w.run(pieces * slow / 2);
+    assert.equal(w.pages[1].version(1), 0, 'it takes a while');
+    w.run(pieces * slow / 2 + 5000);
+    for (const { d } of wall) w.same(d);
+    const sent = w.sent.filter((m) => m.k === 'snap').length;
+    assert.ok(sent >= pieces && sent <= pieces * copies, `${sent} pieces sent, ${pieces} needed, one every ${slow} ms`);
+  }
 });
 
 test('sync: a hostile partner cannot replace my drawing or break the page', () => {

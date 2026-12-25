@@ -19,11 +19,16 @@ const id = (t) => `.g-drawguess [data-testid="${t}"]`;
 
 // ---------------------------------------------------------------- pages
 
-async function context(options = {}) {
-  const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...options });
+async function context({ on = browser, ...options } = {}) {
+  const c = await on.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...options });
   await c.addInitScript(() => {
-    // The size of every message, a clock that can be moved forward, and how busy the page is.
+    // The size of every message, a clock that can be moved forward, how busy the page is, its canvases, and how many of them it has lost.
     window.__largest = 0;
+    window.__canvases = new Set();
+    window.__lost = 0;
+    addEventListener('contextlost', () => { window.__lost++; }, true);
+    const paper = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (...a) { window.__canvases.add(this); return paper.apply(this, a); };
     const post = BroadcastChannel.prototype.postMessage;
     BroadcastChannel.prototype.postMessage = function (m) { window.__largest = Math.max(window.__largest, JSON.stringify(m).length); return post.call(this, m); };
     const now = Date.now.bind(Date), raf = window.requestAnimationFrame.bind(window);
@@ -336,6 +341,122 @@ const scenarios = {
     await find(seats, { guesser: seats[g], parts: now.parts });
     for (const f of seats) await hung(f, 0, 'lit');
     await h.close();
+  },
+
+  async 'a frame opened right after a refresh: the drawing appears in it, also when its ink comes late'() {
+    const h = await harness(query({}, 'early')), { seats } = h, now = await pick(seats, 0), a = (await agree(seats)).artist, g = 1 - a;
+    await pen(now.artist, ring(600, 400, 200), row(100, 800, 1100, 760));
+    const paper = await samePaper(seats, 'drawing', '0:0'), large = '.g-drawguess .dg-large-art canvas';
+    await find(seats, now);
+    for (const f of seats) await hung(f, 0, 'lit');
+    await pause(900);                                         // both pages have saved it
+    const look = async (note, meanwhile = () => {}) => {
+      const f = seats[g];
+      await f.evaluate(() => document.querySelector('[data-testid="dg-frame-0"]').click());
+      await meanwhile();
+      let seen;
+      for (let i = 0; i < 100; i++) { seen = await print(f, large); if (seen === paper) return; await pause(100); }
+      assert.equal(seen, paper, note);
+    };
+    await h.refresh(g);
+    await look('right after a refresh');
+    await seats[g].waitForSelector(`${id('dg-viewer')}[data-done="1"]`, { timeout: 8000 });
+    assert.equal(await print(seats[g], large), paper, 'and it stays');
+    // Without its own copy the page needs the partner's, and that one is held up.
+    await seats[g].evaluate((g) => { for (const k of Object.keys(sessionStorage)) if (k.startsWith(`mp:draw:${g}:`)) sessionStorage.removeItem(k); }, g);
+    await seats[a].evaluate(() => {
+      const { postMessage } = BroadcastChannel.prototype, held = [];
+      BroadcastChannel.prototype.postMessage = function (m) { if (m.d?.p?.k === 'snap') held.push(() => postMessage.call(this, m)); else postMessage.call(this, m); };
+      window.__release = () => { Object.assign(BroadcastChannel.prototype, { postMessage }); held.forEach((send) => send()); };
+    });
+    await h.refresh(g);
+    assert.equal(await print(seats[g], `${id('dg-frame-0')} canvas`), '0:0', 'the ink is not there yet');
+    await look('opened before the ink came', async () => { await pause(300); await seats[a].evaluate(() => window.__release()); });
+    await h.close();
+  },
+
+  async 'a phone stops the graphics process: every drawing is still there'() {
+    const own = await chromium.launch({ channel: 'chrome', headless: !flag('headed') }), cdp = await own.newBrowserCDPSession(); // the other scenarios would lose their canvases, too
+    const p = await pair({ width: 390, height: 844, touch: true }, query({}, 'lost'), { on: own }), { seats } = p, large = '.g-drawguess .dg-large-art canvas';
+    const middle = (k) => [220 + k * 150, 300 + (k % 3) * 120], frame = (k) => `${id(`dg-frame-${k}`)} canvas`;
+    /** Soon the ring of drawing k is on that canvas, and the line below it, and nothing in between. */
+    const shows = async (f, selector, k, note) => {
+      const [x, y] = middle(k), want = 'true,true,true,false';
+      let seen;
+      for (let i = 0; i < 40; i++) {
+        seen = await f.evaluate(([selector, at]) => { const n = document.querySelector(selector), c = n.getContext('2d'), s = n.width / 1200; return String(at.map(([x, y]) => c.getImageData(x * s, y * s, 1, 1).data[3] > 127)); }, [selector, [[x - 110, y], [x + 110, y], [600, 840], [x, y]]]);
+        if (seen === want) return;
+        await pause(250);
+      }
+      assert.equal(seen, want, note);
+    };
+    const wall = async (note) => { for (const [i, f] of seats.entries()) for (let k = 0; k < 6; k++) await shows(f, frame(k), k, `${note}: frame ${k + 1} of the ${i ? 'guest' : 'host'}`); };
+    let now;
+    for (let k = 0; k < 6; k++) {
+      now = await pick(seats, 0);
+      await pen(now.artist, ring(...middle(k), 110));
+      if (k === 5) break;
+      await pen(now.artist, row(100, 840, 1100, 840));
+      await find(seats, now);
+      for (const f of seats) await hung(f, k, 'lit');
+    }
+    await pause(600);
+    // Nobody has read a canvas until here: Chrome moves those that are read to main memory, and there they are safe.
+    // On the guest's side the browser never gives one back. It would also stop trying after 2.5 s.
+    await seats[1].evaluate(() => addEventListener('contextlost', (e) => e.preventDefault(), true));
+    await cdp.send('Browser.crashGpuProcess');
+    await pen(now.artist, row(100, 840, 1100, 840));          // the pen goes on
+    const lost = await Promise.all(seats.map((f) => f.waitForFunction(() => window.__lost, null, { timeout: 15_000 }).then((n) => n.jsonValue(), () => 0)));
+    console.log(`      canvases lost: ${lost.join(' and ')}${lost.includes(0) ? ' (this Chrome does not keep them in the graphics process)' : ''}`);
+    for (const [i, f] of seats.entries()) await shows(f, id('dg-ink'), 5, `the easel of the ${i ? 'guest' : 'host'}`);
+    await find(seats, now);
+    for (const f of seats) await f.waitForSelector('.g-drawguess[data-phase="show"]', { timeout: 15_000 });
+    await snap(seats[1], 'phone-lost-canvases');
+    await wall('the exhibition');
+
+    // Again, with a frame open on one side. The canvas off screen, from which the frames are painted, comes back last: until then they get empty pictures from it.
+    await seats[0].bringToFront();                            // behind another page it is painted once a second
+    await seats[0].evaluate(() => document.querySelector('[data-testid="dg-frame-2"]').click());
+    await seats[0].waitForSelector(`${id('dg-viewer')}[data-done="1"]`, { timeout: 20_000 });
+    for (const f of seats) await f.evaluate(async () => {
+      const all = [...window.__canvases], gone = new Set(all), type = CanvasRenderingContext2D.prototype, { putImageData, isContextLost } = type, { now } = performance;
+      type.isContextLost = function () { return gone.has(this.canvas); };
+      type.putImageData = function (...a) { if (!gone.has(this.canvas)) putImageData.apply(this, a); };
+      performance.now = () => 0;                              // as if they were new: canvas.js does not replace those
+      for (const c of all) { c.getContext('2d').reset(); c.dispatchEvent(new Event('contextlost')); }
+      for (const here of [true, false]) {
+        await new Promise((ok) => { setTimeout(ok, 500); });
+        for (const c of all) if (c.isConnected === here) { gone.delete(c); c.dispatchEvent(new Event('contextrestored')); }
+      }
+      performance.now = now;
+      Object.assign(type, { putImageData, isContextLost });
+    });
+    await shows(seats[0], large, 2, 'the large view');
+    await click(seats[0], 'dg-viewer-close');
+    await wall('lost at the exhibition');
+
+    // A browser that does not tell: the page paints again when it is shown again.
+    for (const f of seats) await f.evaluate(() => { for (const c of window.__canvases) c.getContext('2d').reset(); document.dispatchEvent(new Event('visibilitychange')); });
+    await wall('back from the background');
+
+    // A poster that was lost on the way is not saved as an empty picture, even if its canvas is back.
+    let saved = 0;
+    seats[0].on('download', () => { saved++; });
+    await seats[0].evaluate(() => { const { toBlob } = HTMLCanvasElement.prototype; HTMLCanvasElement.prototype.toBlob = function (...a) { for (const e of ['contextlost', 'contextrestored']) this.dispatchEvent(new Event(e)); return toBlob.apply(this, a); }; });
+    await click(seats[0], 'dg-save');
+    await seats[0].getByText('The picture could not be saved').waitFor({ timeout: 30_000 });
+    assert.equal(saved, 0);
+
+    // Safari gives no context at all while a page uses too much memory for canvases. The other frames do not suffer, and that one gets its picture when there is room.
+    await p.c.addInitScript(() => {
+      const { getContext } = HTMLCanvasElement.prototype;
+      let frames = 0;
+      HTMLCanvasElement.prototype.getContext = function (...a) { return this.width === 480 && ++frames === 3 ? null : getContext.apply(this, a); };
+    });
+    for (const f of seats) { await f.reload(); await f.waitForSelector('.g-drawguess[data-phase="show"]', { timeout: 20_000 }); }
+    await wall('one canvas refused');
+    await p.close();
+    await own.close();
   },
 
   async 'every twist'() {

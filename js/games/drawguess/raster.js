@@ -60,6 +60,8 @@ export class Raster {
   }
 
   takeBox() { const b = this.box; this.box = null; return b; }
+  /** The whole picture goes out with the next takeBox(). */
+  markAll() { this.box = [0, 0, W - 1, H - 1]; }
   #grow(x0, y0, x1, y1) {
     const b = this.box, m = this.marked;
     if (!b) this.box = [x0, y0, x1, y1]; else { if (x0 < b[0]) b[0] = x0; if (y0 < b[1]) b[1] = y0; if (x1 > b[2]) b[2] = x1; if (y1 > b[3]) b[3] = y1; }
@@ -76,14 +78,14 @@ export class Raster {
     this.top.fill(0); this.under.fill(0); this.cover.fill(0);
     this.#wipeMask();
     this.line = null;
-    this.box = [0, 0, W - 1, H - 1];
+    this.markAll();
   }
   save() { return { top: this.top.slice(), under: this.under.slice(), cover: this.cover.slice() }; }
   load(copy) {
     this.top.set(copy.top); this.under.set(copy.under); this.cover.set(copy.cover);
     this.#wipeMask();
     this.line = null;
-    this.box = [0, 0, W - 1, H - 1];
+    this.markAll();
   }
 
   // -------------------------------------------------------------- lines

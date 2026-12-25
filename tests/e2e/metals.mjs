@@ -312,8 +312,11 @@ async function movement() {
   const refused = async (seat, ids, label) => {
     const me = desk.seats[seat], before = JSON.stringify((await me.evaluate(() => window.__mp.state)));
     await heard(me);
-    for (const id of ids) { await press(desk, seat, id); await pause(60); }
-    assert.equal(await me.$eval(`[data-testid="${ids.at(-1)}"]`, (n) => n.classList.contains('is-no')), true, `${label}: it shakes`);
+    for (const id of ids) {
+      if (id === ids.at(-1)) await me.$eval(`[data-testid="${id}"]`, (n) => { window.__no = false; new MutationObserver((_, eye) => { if (n.classList.contains('is-no')) { window.__no = true; eye.disconnect(); } }).observe(n, { attributeFilter: ['class'] }); }); // it is over in a moment
+      await press(desk, seat, id); await pause(60);
+    }
+    assert.equal(await me.evaluate(() => window.__no), true, `${label}: it shakes`);
     await pause(500);
     assert.equal(JSON.stringify((await me.evaluate(() => window.__mp.state))), before, `${label}: nothing happened`);
     assert.deepEqual(await heard(me), ids.slice(1).map(() => 'click'), `${label}: raising clicks, a refusal makes no sound`);

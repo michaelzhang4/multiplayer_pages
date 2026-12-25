@@ -120,6 +120,9 @@ export const SITUATIONS = split(`
 // A silly part that is also a word of its own accepts the same answers as that word.
 const known = new Map([...EASY, ...HARD].map((w) => [w.name, w.all]));
 for (const part of [...SUBJECTS, ...SITUATIONS]) part.all = [...new Set([...part.all, ...(known.get(part.name) ?? [])])];
+// As a whole, "mowing the lawn" is another name for the lawn mower. It has to count here too, or the lawn in it would belong to that word alone.
+const answers = new Set([...known.values()].flat());
+for (const part of SITUATIONS) { const phrase = `${part.before}${part.name}${part.after}`; if (answers.has(phrase)) part.all.push(phrase); }
 
 const byName = (list) => new Map(list.map((w) => [w.name, w]));
 const LISTS = { easy: byName(EASY), hard: byName(HARD), subject: byName(SUBJECTS), situation: byName(SITUATIONS) };

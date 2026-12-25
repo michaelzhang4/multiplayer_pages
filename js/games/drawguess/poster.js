@@ -13,7 +13,8 @@ const pause = () => new Promise((r) => setTimeout(r));
 export async function savePoster({ entries, get, names, colours }) {
   const n = entries.length, cols = n <= 4 ? 2 : n <= 6 ? 3 : 4, rows = Math.ceil(n / cols);
   const w = EDGE * 2 + cols * CELL.w + (cols - 1) * CELL.gapX, h = TOP + rows * (CELL.h + CELL.text) + (rows - 1) * CELL.gapY + FOOT;
-  const canvas = el('canvas', { width: w, height: h }), c = canvas.getContext('2d');
+  let lost = false; // the browser has taken a canvas away (canvas.js): better no picture than an empty one
+  const canvas = el('canvas', { width: w, height: h, oncontextlost: () => { lost = true; } }), c = canvas.getContext('2d');
   await document.fonts?.load?.(`700 40px ${FONT}`).catch(() => {});
   const room = [Math.round(w / 2), Math.round(h / 2)];
   c.fillStyle = '#1b2134';
@@ -26,12 +27,13 @@ export async function savePoster({ entries, get, names, colours }) {
   });
   entries.forEach((e, i) => { if (e.lit) glow(c, ...places[i]); }); // the light falls on the wall, not on the picture above
   await paint(c, w, h, colours, `<svg viewBox="0 0 ${room.join(' ')}" width="${room[0]}" height="${room[1]}">${lights(room[0], 2, 17, 58)}</svg>`);
-  const studio = createStudio();
+  const studio = createStudio(() => { lost = true; });
   for (const [i, e] of entries.entries()) {
     studio.start({ ops: sheet(get(e.d) ?? { ops: [] }) });
     while (!studio.step(Infinity, 12)) await pause();
     studio.show();
-    frame(c, studio.canvas, ...places[i], i, e, colours);
+    lost ||= !!studio.ctx.isContextLost?.();
+    frame(c, studio.ctx.canvas, ...places[i], i, e, colours);
     await pause();
   }
   c.textAlign = 'center';
@@ -41,7 +43,7 @@ export async function savePoster({ entries, get, names, colours }) {
   c.textAlign = 'left';
   for (const [t, colour] of parts) { c.fillStyle = colour; c.fillText(t, x, h - 58); x += c.measureText(t).width; }
 
-  const blob = await new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('no picture'))), 'image/png'));
+  const blob = await new Promise((ok, fail) => canvas.toBlob((b) => (b && !lost ? ok(b) : fail(new Error('no picture'))), 'image/png'));
   const link = el('a', { href: URL.createObjectURL(blob), download: 'draw-and-guess.png' });
   document.body.append(link);
   link.click();

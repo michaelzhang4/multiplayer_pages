@@ -231,7 +231,7 @@ test('illegal actions do nothing; malformed messages are ignored', async () => {
   w.guest.session.dispatch(null);
   assert.equal(w.guest.updates.length, before);
   for (const junk of [null, 5, 'x', [], {}, { t: 'act' }, { t: 'act', m: w.host.session.match.id, n: 1, a: 'x' }, { t: 'want', k: 'pick', game: '../evil' },
-    { t: 'hello', profile: { name: { toString: 1 }, color: 'url(x)', flag: '<b>' } }, { t: 'side', y: 7 }, { t: 'do' }, { t: 'room', players: 'x' }]) {
+    { t: 'hello', profile: { name: { toString: 1 }, color: 'url(x)', flag: '<b>' } }, { t: 'side', y: 7 }, { t: 'tell' }, { t: 'tell', k: 7 }, { t: 'tell', k: 'x'.repeat(21), p: 1 }, { t: 'do' }, { t: 'room', players: 'x' }]) {
     w.host.end.fire('message', junk);
     w.guest.end.fire('message', junk);
   }
@@ -241,6 +241,19 @@ test('illegal actions do nothing; malformed messages are ignored', async () => {
   w.host.session.dispatch({ type: 'claim', i: 0 });
   await w.run();
   same(w);
+});
+
+test('what is said beside the game reaches the other page, not the game, and needs no match', async () => {
+  const w = world(), heard = { host: [], guest: [] };
+  for (const role of ['host', 'guest']) { w[role].session.on('tell', (kind, p) => heard[role].push([kind, p])); w[role].session.on('side', () => heard[role].push('side')); }
+  w.connect();
+  await w.run();
+  w.guest.session.tell('chat', { id: 'abcd', text: 'Hello' });
+  w.host.session.tell('react', '😛');
+  await w.run();
+  assert.deepEqual(heard, { host: [['chat', { id: 'abcd', text: 'Hello' }]], guest: [['react', '😛']] });
+  for (const k of [7, null, {}, 'x'.repeat(21)]) w.host.end.fire('message', { t: 'tell', k, p: 1 });
+  assert.equal(heard.host.length, 1);
 });
 
 test('hidden information never crosses the wire', async () => {
