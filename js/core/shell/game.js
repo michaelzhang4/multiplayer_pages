@@ -30,11 +30,11 @@ export function runMatch({ root, session, match, onState }) {
     sound: play,
     result(info) {
       if (!alive) return;
-      result ??= resultPanel(root.parentElement, { onAgain: () => api.rematch(), onChange: () => api.lobby() });
+      result ??= resultPanel(root.parentElement, { onAgain: () => api.rematch(), onNext: (options) => api.rematch(options), onChange: () => api.lobby() });
       result.set(info);
     },
-    rematch() {
-      const outcome = session.rematch();
+    rematch(options) {
+      const outcome = session.rematch(options);
       if (outcome === 'asked') toast(`Asked ${partnerName()} to restart`);
       if (outcome === 'offline') toast(`${partnerName()} is not connected right now`, { tone: 'bad' });
     },

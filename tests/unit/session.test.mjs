@@ -313,6 +313,58 @@ test('rematch: fresh seed, next round, other seat starts, and a double click res
   same(w);
 });
 
+test('rematch with other options: either player may ask for them, and they stay for the one after that', async () => {
+  const w = world(), size = () => [w.host.state.cells.length, w.host.session.match.options.size, w.guest.session.match.options.size];
+  await w.start();
+  assert.deepEqual(size(), [16, 16, 16]);
+  w.host.session.dispatch({ type: 'finish' });
+  await w.run();
+  assert.equal(w.guest.session.rematch({ size: 20 }), 'now');
+  assert.equal(w.guest.session.rematch({ size: 24 }), 'now');
+  await w.run();
+  assert.deepEqual([...size(), w.guest.session.match.round], [20, 20, 20, 2], 'the second click came too late');
+  w.guest.session.dispatch({ type: 'finish' });
+  await w.run();
+  assert.equal(w.host.session.rematch(), 'now');
+  await w.run();
+  assert.deepEqual([...size(), w.guest.session.match.round], [20, 20, 20, 3]);
+  w.guest.session.dispatch({ type: 'finish' });
+  await w.run();
+  assert.equal(w.host.session.rematch({ size: 8 }), 'now');
+  await w.run();
+  assert.deepEqual([...size(), w.guest.session.match.round], [8, 8, 8, 4]);
+  same(w);
+});
+
+test('rematch with other options: junk leaves everything as it was', async () => {
+  const w = world();
+  await w.start();
+  let round = 1;
+  for (const o of [{ size: 'big' }, { size: 1e9 }, { size: 7.3 }, { size: null, more: 5 }, { size: { value: 8 } }, JSON.parse('{"__proto__":{"size":8}}'), [8], 'size', 8, { ['x'.repeat(400)]: 1 }]) {
+    w.host.session.dispatch({ type: 'finish' });
+    await w.run();
+    w.host.end.fire('message', { t: 'want', w: ++round, k: 'rematch', m: w.host.session.match.id, o });
+    await w.run();
+    assert.deepEqual([w.host.session.match.round, w.host.session.match.options, w.guest.session.match.options], [round, { size: 16 }, { size: 16 }], JSON.stringify(o));
+  }
+  same(w);
+});
+
+test('rematch with other options: in the middle of a game nothing happens', async () => {
+  const w = world();
+  await w.start();
+  const { id } = w.host.session.match;
+  w.guest.session.dispatch({ type: 'claim', i: 3 });
+  await w.run();
+  assert.equal(w.guest.session.rematch({ size: 8 }), 'none');
+  assert.equal(w.host.session.rematch({ size: 8 }), 'none');
+  w.host.end.fire('message', { t: 'want', w: 5, k: 'rematch', m: id, o: { size: 8 } });
+  await w.run();
+  assert.deepEqual([w.host.session.match.id, w.guest.session.match.id, w.host.session.match.options.size, w.host.ask ?? null, w.guest.ask ?? null], [id, id, 16, null, null]);
+  assert.equal(w.guest.state.cells[3], 1, 'the game goes on');
+  same(w);
+});
+
 test('messages from an earlier match are ignored', async () => {
   const w = world();
   await w.start();

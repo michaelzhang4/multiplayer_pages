@@ -227,10 +227,70 @@ const EFFECTS = {
   pour() { noise({ from: 700, to: 1500, q: 2.2, dur: .75, gain: .17, attack: .09 }); for (let i = 0; i < 7; i++) tone(vary(420 + i * 45, .12), { to: vary(640 + i * 60, .1), at: .08 + i * vary(.085, .3), dur: .05, gain: .1 }); },
   /** Metal Market: two bars touch. */
   clink() { strike(vary(587.33), { gain: .2, dur: .5 }); strike(vary(783.99), { at: .055, gain: .12, dur: .4 }); },
+  // ---- Packmates: how pets grow, eggs, new lands, trophies, and what a fight between big ones sounds like
+  /** The second form: light gathers quickly ... */
+  grow() { [392, 493.88, 587.33, 783.99].forEach((f, i) => tone(f, { type: 'triangle', at: i * .14, dur: .34, gain: .1 + i * .02, attack: .05 })); tone(130.8, { to: 196, dur: .74, gain: .2, attack: .5 }); noise({ type: 'lowpass', from: 260, to: 1300, q: .6, dur: .74, gain: .12, attack: .6 }); },
+  /** ... and there it stands. */
+  grown() { [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, { type: 'triangle', at: i * .04, dur: i === 4 ? .9 : .5, gain: .15, attack: .005 })); tone(140, { to: 58, dur: .34, gain: .7, attack: .004 }); noise({ type: 'lowpass', from: 2400, to: 420, dur: .24, gain: .2, attack: .004 }); },
+  /** The last form: something enormous draws breath for a second and a quarter, falls into one point, and it is silent. */
+  gather() {
+    for (const f of [73.4, 110, 146.8]) tone(f, { dur: 1.32, gain: .2, attack: 1.2, wobble: 2 });
+    [220, 293.7, 370, 440, 587.3].forEach((f, i) => { const at = .2 + i * .19; tone(f, { type: 'triangle', at, dur: 1.32 - at, gain: .06, attack: (1.32 - at) * .88 }); });
+    noise({ type: 'lowpass', from: 160, to: 1500, q: .5, dur: 1.32, gain: .24, attack: 1.22 });
+  },
+  heartbeat() { for (const [at, loud] of [[0, 1], [.14, .55]]) { tone(84, { to: 42, at, dur: .22, gain: .85 * loud, attack: .008 }); noise({ type: 'lowpass', from: 240, to: 80, at, dur: .1, gain: .3 * loud, attack: .008 }); } },
+  /** ... and then it stands there. The greatest sound of the game. */
+  glory() {
+    tone(104, { to: 34, dur: 1.2, gain: .9, attack: .003 }); noise({ type: 'lowpass', from: 3600, to: 140, q: .5, dur: 1, gain: .75, attack: .003 });
+    [146.8, 220, 293.7, 370, 440, 587.3].forEach((f, i) => { tone(f, { type: 'triangle', at: i * .012, dur: 2.2, gain: .14, attack: .012 }); tone(f * 1.005, { type: 'triangle', at: .02 + i * .012, dur: 1.9, gain: .06, attack: .05 }); });
+    [587.3, 740, 880, 1174.7].forEach((f, i) => strike(f, { at: .2 + i * .12, gain: .11, dur: 1.5 }));
+  },
+  /** A present comes flying, and turns over as it does. */
+  egg() { for (let i = 0; i < 4; i++) noise({ type: 'lowpass', from: 330, to: 760, q: .6, at: i * .19, dur: .17, gain: .2 * (1 - i * .12), attack: .08 }); [392, 523.25, 659.25].forEach((f, i) => tone(f, { type: 'triangle', at: .02 + i * .11, dur: .42, gain: .13, attack: .012 })); },
+  crack() { for (const [at, f] of [[0, 1250], [.045, 900]]) { noise({ from: vary(f, .15), q: 1.3, at, dur: .024, gain: .4, attack: .001 }); tone(vary(260, .1), { to: 130, at, dur: .03, gain: .24, attack: .002 }); } },
+  /** The lid flies off, and somebody says hello. */
+  hatch() { noise({ type: 'lowpass', from: 1300, to: 320, dur: .1, gain: .4, attack: .003 }); tone(210, { to: 95, dur: .09, gain: .4, attack: .003 }); for (const [at, f] of [[.2, 784], [.33, 932]]) { tone(f, { to: f * 1.1, at, dur: .09, gain: .15, attack: .014 }); tone(f * 2, { to: f * 2.2, at, dur: .06, gain: .02, attack: .014 }); } },
+  /** A star falls, lands after a quarter of a second, and it gets warm. */
+  star() { [1174.7, 987.8, 784].forEach((f, i) => tone(f, { at: i * .07, dur: .1, gain: .05, attack: .01 })); [261.6, 329.6, 392].forEach((f) => tone(f, { type: 'triangle', at: .23, dur: 1, gain: .12, attack: .012 })); strike(1046.5, { at: .23, gain: .2, dur: 1.1 }); strike(1318.5, { at: .32, gain: .11, dur: .9 }); },
+  /** New lands: a wave runs up the beach, the mountain mumbles, the wind has a harp. */
+  arriveSea() { noise({ type: 'lowpass', from: 240, to: 820, q: .5, dur: 1.25, gain: .5, attack: .75 }); noise({ type: 'lowpass', from: 700, to: 240, q: .5, at: .85, dur: 1.3, gain: .36, attack: .25 }); [293.7, 440, 587.3, 740].forEach((f, i) => tone(f, { type: 'triangle', at: .1 + i * .1, dur: 1, gain: .13, attack: .012 })); },
+  arriveVolcano() { noise({ type: 'lowpass', from: 170, to: 75, q: .6, dur: 2, gain: .9, attack: .5 }); tone(55, { dur: 1.9, gain: .4, attack: .5, wobble: 2 }); for (let i = 0; i < 6; i++) tone(vary(120, .25), { to: vary(230, .2), at: .25 + i * vary(.21, .3), dur: .08, gain: .2, attack: .02 }); [220, 261.6, 329.6, 440].forEach((f, i) => tone(f, { type: 'triangle', at: .1 + i * .12, dur: 1.1, gain: .13, attack: .014 })); },
+  arriveSky() { noise({ type: 'lowpass', from: 480, to: 1100, q: .8, dur: 1.9, gain: .2, attack: 1 }); [392, 587.3, 659.3, 880, 1174.7].forEach((f, i) => { tone(f, { type: 'triangle', at: .08 + i * .085, dur: 1.2, gain: .12, attack: .008 }); tone(f / 2, { at: .08 + i * .085, dur: 1, gain: .05, attack: .02 }); }); },
+  /** Somebody large is there, in the dark. */
+  growl() { tone(74, { to: 55, type: 'sawtooth', dur: .85, gain: .1, attack: .25, wobble: 7 }); tone(76.5, { to: 56, type: 'sawtooth', dur: .85, gain: .08, attack: .28, wobble: 9 }); noise({ type: 'lowpass', from: 300, to: 110, q: 1.2, dur: .85, gain: .5, attack: .25 }); },
+  /** A ruler gets angry: large, round, and a little silly. */
+  roar() {
+    tone(105, { to: 165, type: 'sawtooth', dur: .42, gain: .13, attack: .08, wobble: 13 }); tone(165, { to: 68, type: 'sawtooth', at: .24, dur: .72, gain: .17, attack: .06, wobble: 11 }); tone(167, { to: 71, type: 'triangle', at: .24, dur: .72, gain: .3, attack: .06, wobble: 14 });
+    noise({ from: 360, to: 820, q: 1.3, dur: .4, gain: .6, attack: .1 }); noise({ from: 820, to: 210, q: 1.1, at: .26, dur: .7, gain: .7, attack: .05 }); tone(64, { to: 38, dur: .85, gain: .55, attack: .05 });
+  },
+  /** The light goes out. */
+  hush() { noise({ type: 'lowpass', from: 1100, to: 110, q: .5, dur: .3, gain: .5, attack: .02 }); tone(196, { to: 49, dur: .34, gain: .4, attack: .02 }); },
+  /** The power that was used against you is yours now. */
+  trophy() { tone(110, { to: 44, dur: .5, gain: .75, attack: .003 }); noise({ type: 'lowpass', from: 2200, to: 260, dur: .3, gain: .3, attack: .003 }); [[293.7, 0], [440, .11], [587.3, .22], [740, .36], [880, .36], [1174.7, .36]].forEach(([f, at]) => tone(f, { type: 'triangle', at, dur: at === .36 ? 1.4 : .3, gain: .15, attack: .008 })); strike(1174.7, { at: .36, gain: .16, dur: 1.6 }); strike(1760, { at: .5, gain: .08, dur: 1.2 }); },
+  /** The heaviest blow there is. */
+  wham() { noise({ from: 1900, to: 700, q: .7, dur: .045, gain: .8, attack: .001 }); tone(vary(185), { to: 34, dur: .5, gain: 1, attack: .002 }); noise({ type: 'lowpass', from: 2400, to: 90, dur: .3, gain: .75, attack: .002 }); noise({ type: 'lowpass', from: 150, to: 60, at: .1, dur: .5, gain: .7, attack: .06 }); },
+  /** A young wolf, sweet and proud. */
+  howl() { for (const [k, gain, type] of [[1, .15, 'triangle'], [2, .025, 'sine']]) { tone(330 * k, { to: 622 * k, type, dur: .36, gain, attack: .14 }); tone(622 * k, { type, at: .2, dur: .62, gain, attack: .14, wobble: 7 * k }); tone(622 * k, { to: 415 * k, type, at: .56, dur: .44, gain: gain * .8, attack: .12 }); } },
+  /** A crack, and then it rolls away. */
+  thunder() { for (const [at, gain] of [[0, .9], [.055, .6]]) noise({ type: 'lowpass', from: 4200, to: 500, q: .4, at, dur: .13, gain, attack: .001 }); tone(92, { to: 32, dur: .9, gain: .7, attack: .004 }); for (let i = 0; i < 6; i++) noise({ type: 'lowpass', from: vary(260, .3), to: 65, at: .12 + i * vary(.14, .3), dur: .34, gain: .8 * (1 - i * .14), attack: .05 }); },
+  /** The ground growls, and stones knock against each other. */
+  quake() { noise({ type: 'lowpass', from: 210, to: 80, q: .8, dur: .85, gain: .95, attack: .14 }); tone(54, { to: 43, dur: .85, gain: .6, attack: .12, wobble: 5 }); for (let i = 0; i < 7; i++) { const at = .05 + i * vary(.1, .35); tone(vary(270, .3), { to: 130, at, dur: .045, gain: .3, attack: .002 }); noise({ type: 'lowpass', from: vary(1100, .3), to: 400, at, dur: .035, gain: .28, attack: .002 }); } },
+  /** A whole team comes running to help. */
+  stampede() { for (let i = 0, at = 0; i < 15; at += .062 - i * .0012, i++) { const loud = .3 + i * .05; tone(vary(i % 2 ? 175 : 138, .08), { to: 72, at, dur: .06, gain: .6 * loud, attack: .003 }); noise({ type: 'lowpass', from: vary(620, .2), to: 220, at, dur: .045, gain: .4 * loud, attack: .003 }); } [392, 523.25, 659.25].forEach((f, i) => tone(f, { type: 'triangle', at: .42 + i * .1, dur: .34, gain: .11, attack: .015 })); },
+  /** Hit so hard that it flies over the horizon: it gets smaller, nothing, ting. */
+  twinkle() { tone(1175, { to: 330, dur: .55, gain: .15, attack: .05, wobble: 9 }); tone(590, { to: 165, type: 'triangle', dur: .5, gain: .08, attack: .05 }); strike(1568, { at: .68, gain: .3, dur: .7 }); },
+  /** Rubber, with a voice. */
+  quack() { tone(vary(470, .03), { to: 300, type: 'sawtooth', dur: .17, gain: .13, attack: .012, wobble: 24 }); noise({ from: 1000, to: 700, q: 4, dur: .15, gain: .6, attack: .01 }); tone(vary(235, .03), { to: 150, type: 'triangle', dur: .15, gain: .3, attack: .01 }); },
+  /** An old camera: click, clack, and it hands you the picture. */
+  shutter() { for (const [at, f, loud] of [[0, 1500, 1], [.075, 1050, .8]]) { noise({ from: f, to: f * .6, q: 1.1, at, dur: .03, gain: .75 * loud, attack: .001 }); tone(290, { to: 120, at, dur: .045, gain: .4 * loud, attack: .001 }); } tone(118, { to: 132, type: 'triangle', at: .24, dur: .5, gain: .1, attack: .05, wobble: 6 }); noise({ type: 'lowpass', from: 420, to: 760, q: .8, at: .24, dur: .5, gain: .22, attack: .05 }); },
+  /** Somebody gets a ribbon: ta, daa. */
+  award() { tone(392, { type: 'triangle', dur: .12, gain: .17, attack: .006 }); tone(196, { dur: .12, gain: .12, attack: .006 }); [523.25, 659.25, 783.99].forEach((f, i) => tone(f, { type: 'triangle', at: .13 + i * .008, dur: .62, gain: .12, attack: .008 })); tone(261.63, { at: .13, dur: .6, gain: .13, attack: .01 }); strike(1046.5, { at: .15, gain: .08, dur: .8 }); },
+  /** In, and out again with a little whistle. */
+  snore() { noise({ type: 'lowpass', from: 150, to: 420, q: 1.6, dur: .62, gain: .42, attack: .4 }); tone(68, { to: 92, type: 'triangle', dur: .6, gain: .16, attack: .3, wobble: 16 }); noise({ type: 'lowpass', from: 620, to: 260, q: .6, at: .82, dur: .6, gain: .16, attack: .14 }); tone(560, { to: 430, at: .84, dur: .5, gain: .05, attack: .12 }); },
 };
 
 /** How much each effect is turned up so that all sit well next to each other. Measured: node tests/e2e/sound.mjs --levels prints this line. */
-const LEVELS = { click: 0.19, pop: 0.19, flag: 0.19, unflag: 0.19, boom: 1.8, win: 0.99, lose: 1.9, card: 0.18, clue: 1.3, error: 0.8, turn: 0.99, ghost: 0.59, bell: 0.39, sting: 0.95, dice: 1, touchdown: 2, coin: 0.51, jelly: 1, cheer: 0.96, flame: 3.8, ping: 0.51, gem0: 0.63, gem1: 0.52, gem2: 0.47, gem3: 0.47, gem4: 0.49, gem5: 0.54, gem6: 0.56, gem7: 0.59, swap: 5, whoosh: 3, splash: 1.7, leaves: 4.8, zap: 1.3, cosmos: 0.96, ice: 2, guard: 0.63, hit: 5.5, thump: 2.9, mend: 0.81, charge: 1.5, drain: 0.59, crunch: 2.1, slash: 6, tick: 1.7, bass: 2.3, evolve: 1.5, bloom: 0.42, ding1: 0.26, ding2: 0.28, ding3: 0.29, ding4: 0.32, ding5: 0.37, burstRed: 0.33, burstYellow: 0.62, burstGreen: 0.53, burstBlue: 0.26, burstWhite: 0.31, lamp: 0.5, passer: 0.56, morse: 1.1, toggle: 0.67, radio: 1.1, pour: 1.7, clink: 0.2 };
+const LEVELS = { click: 0.19, pop: 0.19, flag: 0.19, unflag: 0.19, boom: 1.8, win: 0.99, lose: 1.9, card: 0.18, clue: 1.3, error: 0.8, turn: 0.99, ghost: 0.59, bell: 0.39, sting: 0.95, dice: 1, touchdown: 2, coin: 0.51, jelly: 1, cheer: 0.96, flame: 3.8, ping: 0.51, gem0: 0.63, gem1: 0.52, gem2: 0.47, gem3: 0.47, gem4: 0.49, gem5: 0.54, gem6: 0.56, gem7: 0.59, swap: 5, whoosh: 3, splash: 1.7, leaves: 4.8, zap: 1.3, cosmos: 0.96, ice: 2, guard: 0.63, hit: 5.5, thump: 2.9, mend: 0.81, charge: 1.5, drain: 0.59, crunch: 2.1, slash: 6, tick: 1.7, bass: 2.3, evolve: 1.5, bloom: 0.42, ding1: 0.26, ding2: 0.28, ding3: 0.29, ding4: 0.32, ding5: 0.37, burstRed: 0.33, burstYellow: 0.62, burstGreen: 0.53, burstBlue: 0.26, burstWhite: 0.31, lamp: 0.5, passer: 0.56, morse: 1.1, toggle: 0.67, radio: 1.1, pour: 1.7, clink: 0.2, grow: 0.78, grown: 0.5, gather: 1.4, heartbeat: 3.2, glory: 0.28, egg: 0.57, crack: 1.5, hatch: 1.6, star: 0.26, arriveSea: 0.79, arriveVolcano: 0.78, arriveSky: 0.67, growl: 2.2, roar: 0.76, hush: 0.91, trophy: 0.3, wham: 0.84, howl: 0.66, thunder: 0.87, quake: 0.88, stampede: 0.8, twinkle: 0.19, quack: 0.97, shutter: 1.2, award: 0.41, snore: 1 };
 
 export const sound = {
   get names() { return Object.keys(EFFECTS); },

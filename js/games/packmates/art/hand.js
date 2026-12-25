@@ -1,0 +1,3 @@
+// A hand with one finger out, 0 0 24 24. In the colour of a player it holds what that player holds, in white it shows how something is done.
+// The tip of the finger is at (9, 2.5).
+export const HAND = '<svg class="pm-hand" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.9 13.4V4.600a2.100 2.100 0 0 1 4.200 0V9.300c.7-.6 2.400-.5 2.900.7.8-.6 2.400-.4 2.800.8.9-.5 2.700-.1 2.700 1.700V16c0 3.700-2.500 6-5.900 6h-1.400c-2 0-3.500-.8-4.600-2.500L4.100 14.900c-.7-1.200-.2-2.500.9-2.800.8-.3 1.400.2 1.900 1.300z" fill="currentColor" stroke="var(--ink, #1b1636)" stroke-width="1.700" stroke-linejoin="round" paint-order="stroke"/></svg>';

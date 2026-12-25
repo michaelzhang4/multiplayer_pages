@@ -1,0 +1,96 @@
+/* The lands behind both boards (art/lands.js). Everything is measured in the height of both boards together: 1000 units are 100cqh.
+   Storeys, from far to near: the distance, the power of a ruler behind its body, the near ground of the lower board, the far ground of the upper one
+   with the edge that hangs over it, and what is in the air. */
+.g-packmates .pm-land-box { position: absolute; inset: calc(-1 * var(--pad, 0px)); overflow: hidden; pointer-events: none; contain: strict; }
+.g-packmates .pm-land-place { position: absolute; inset: 0; }
+.g-packmates .pm-land { position: absolute; inset: var(--pad, 0px); container: pm-land / size; pointer-events: none; --u0: .1cqh; --u: var(--u0); --top: 0; }
+.g-packmates .pm-land:is(.is-upper, .is-lower) { --u0: .2cqh; } .g-packmates .pm-land.is-lower { --top: 500; }
+.g-packmates .pm-land > div { position: absolute; inset: 0; }
+.g-packmates .pm-land > :is(.pm-land__far, .pm-land__up) { translate: 0 calc((var(--split, .5) - .5) * 100cqh); }
+.g-packmates .pm-land__far { transform-origin: 50% 10%; }
+.g-packmates .pm-land .pm-land__sheet { position: absolute; left: 0; display: block; width: 100%; overflow: visible; }
+/* What moves as a whole is a layer of its own: not wider than it must be. */
+.g-packmates .pm-land .pm-land__sheet:is(.is-rain, .is-drops) { width: calc(100% + 7cqh); overflow: hidden; } .g-packmates .pm-land .pm-land__sheet.is-a { overflow: hidden; }
+/* With one big creature the far ground ends in the middle: x = 0 of its drawing is where it ends. */
+.g-packmates .pm-land.is-together > .pm-land__up > .pm-land__sheet { translate: calc(var(--ledge, 48%) - 50%) 0; } .g-packmates .pm-land.is-camp.is-together > .pm-land__up > .pm-land__sheet { translate: calc(var(--ledge, 51%) - 50%) 0; }
+/* It stands between the two lines: the horizon stays, the far ground goes up, and what is behind it lies over the gap, down to the near ground. */
+.g-packmates .pm-land.is-between > .pm-land__far { translate: none; } .g-packmates .pm-land.is-between > .pm-land__up { z-index: 2; translate: 0 calc((var(--split, .27) - .5) * 100cqh); }
+.g-packmates .pm-land.is-between > .pm-land__his { z-index: 1; bottom: 35.4%; overflow: hidden; } .g-packmates .pm-land.is-between > .pm-land__all { z-index: 3; }
+/* Things that keep to an edge. In a high window only their outer part is seen. */
+.g-packmates .pm-land .pm-land__edge { position: absolute; top: 0; height: 100%; width: 50cqh; overflow: visible; } .g-packmates .pm-land__edge.is-left { left: 0; } .g-packmates .pm-land__edge.is-right { right: 0; }
+@container pm-land (max-aspect-ratio: 5/4) { .g-packmates .pm-land__edge.is-left { translate: -8cqh 0; } .g-packmates .pm-land__edge.is-right { translate: 8cqh 0; } }
+
+/* Small things by themselves. x, y: the middle of them. In a wide window some of them stand somewhere else, but never beyond the edge. */
+.g-packmates .pm-land__it { position: absolute; --X: calc(50% + var(--x) * var(--u)); --Y: var(--y); left: calc(var(--X) - var(--w) * var(--u) / 2); top: calc((var(--Y) - var(--top) - var(--h) / 2) * var(--u)); width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); }
+.g-packmates .pm-land__it > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+@container pm-land (min-aspect-ratio: 7/8) { .g-packmates .pm-land__it.has-two { --X: clamp((var(--w) / 2 + 8) * var(--u), 50% + var(--x2) * var(--u), 100% - (var(--w) / 2 + 8) * var(--u)); --Y: var(--y2); } }
+/* A sign of the ruler, far away: all its pieces hang on one point, and `--u` is as large as the sign needs it. */
+.g-packmates .pm-land__sign { position: absolute; left: var(--X1); top: calc((var(--y) - var(--top)) * var(--u0)); --u: calc(var(--k) * var(--u0)); } .g-packmates .pm-land__sign > .pm-land__it { --top: 0; }
+@container pm-land (max-aspect-ratio: 7/8) { .g-packmates .pm-land.is-fight .pm-land__sign.is-going { transform: translate(calc(85 * var(--u0)), calc(-90 * var(--u0))); } }
+@container pm-land (min-aspect-ratio: 7/8) { .g-packmates .pm-land__sign { left: var(--X2); top: calc((var(--y2) - var(--top)) * var(--u0)); --u: calc(var(--k2) * var(--u0)); } }
+/* What belongs to the big creature: 0, 0 is the middle of it and 100 (--hs) is as large as it is. These are the numbers of `place` and `sizeOf` in arena.js,
+   and those of `.pm-big` in style.css for the camp. `--gap` is the free column beside it, `--aside` the free place above those who wait, `--corner` the one beside an elite. */
+.g-packmates .pm-land > div { --hs: min(80cqh, 44cqw); --hx: calc(96cqw - .55 * var(--hs)); --hy: calc(100cqh - 4.1 * clamp(13px, min(3.75cqh, 6.6cqw), 36px) - .5 * var(--hs)); --gap: calc(66.5cqw - .525 * var(--hs)); --aside: max(56%, min(100% - 410 * var(--u0), 50% + 640 * var(--u0))); --corner: max(62%, min(100% - 212 * var(--u0), 50% + 800 * var(--u0))); }
+.g-packmates .pm-land.is-camp > div { --hs: min(86cqh, 43cqw); --hx: 76cqw; --hy: 49cqh; --gap: calc(62cqw - .25 * var(--hs)); }
+@container pm-land (max-aspect-ratio: 7/8) {
+  .g-packmates .pm-land > div { --hs: min(50cqh, 64cqw); --hx: calc(100cqw - .5 * var(--hs)); --hy: calc(min(50cqh + .62 * var(--hs), 100cqh - 6.35 * clamp(13px, min(3.75cqh, 6.6cqw), 36px)) - .5 * var(--hs)); }
+}
+.g-packmates .pm-land.is-between > div { --hs: min(60cqw, 47cqh); --hx: 67cqw; --hy: 50cqh; }
+.g-packmates .pm-land__it.is-his { --u: calc(var(--hs) / 100); --X: calc(var(--hx) + var(--x) * var(--u)); top: calc(var(--hy) + (var(--y) - var(--h) / 2) * var(--u)); }
+.g-packmates .pm-land__it.is-flat { scale: 1 .24; }
+.g-packmates .pm-land__it.is-boulder::before { content: ""; position: absolute; inset: 74% 2% -6%; border-radius: 50%; background: #22112e; opacity: .28; }
+.g-packmates .pm-land__it.is-boulder > svg { position: relative; }
+
+/* Camp and fight: the fire goes out, the view comes closer, the edges get dark and there is light where the first ones meet. Wilder still after half-time. */
+.g-packmates .pm-land.is-fight > .pm-land__far { transform: scale(1.1); } .g-packmates .pm-land.is-wild > .pm-land__far { transform: scale(1.17); }
+.g-packmates .pm-land__it.is-pool { opacity: 0; } .g-packmates .pm-land.is-fight .pm-land__it.is-pool { opacity: .75; }
+.g-packmates .pm-land.is-fight .pm-land__it.is-cosy { opacity: 0; animation: none; }
+.g-packmates :is(.pm-land__dusk, .pm-land__veil, .pm-land__sheen) { position: absolute; inset: 0; display: block; }
+.g-packmates .pm-land__dusk { opacity: 0; background: radial-gradient(ellipse 72% 84% at 50% 47%, transparent 45%, var(--dusk) 142%); } .g-packmates .pm-land.is-fight .pm-land__dusk { opacity: .8; } .g-packmates .pm-land.is-wild .pm-land__dusk { opacity: 1; }
+.g-packmates .pm-land__sheen { background: #fff3c4; opacity: 0; }
+.g-packmates .pm-land .pm-land__it.is-beam.is-two:not(.is-his) { opacity: .8; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .g-packmates :is(.pm-land > .pm-land__far, .pm-land > .pm-land__up, .pm-land__sign.is-going) { transition: translate .5s cubic-bezier(.3, .7, .3, 1), transform .9s cubic-bezier(.3, .7, .3, 1); }
+  .g-packmates :is(.pm-land__dusk, .pm-land__it.is-pool, .pm-land__it.is-cosy) { transition: opacity .7s; }
+  /* the land itself */
+  .g-packmates .pm-land__it.is-boat { animation: pm-land-rock 4.5s ease-in-out infinite alternate; transform-origin: 50% 80%; } @keyframes pm-land-rock { from { transform: rotate(-4deg); } to { transform: translateY(3%) rotate(4deg); } }
+  .g-packmates .pm-land__it.is-shoal { animation: pm-land-swim 24s ease-in-out infinite alternate; } @keyframes pm-land-swim { from { transform: translateX(16%); } to { transform: translateX(-42%); } }
+  .g-packmates .pm-land__it.is-cloud { animation: pm-land-drift 60s ease-in-out infinite alternate; } @keyframes pm-land-drift { from { transform: translateX(-18%); } to { transform: translateX(18%); } }
+  .g-packmates .pm-land__it.is-flame { animation: pm-land-flame .42s ease-in-out infinite alternate; transform-origin: 50% 88%; } @keyframes pm-land-flame { from { transform: scale(1.05, .9) skewX(-4deg); } to { transform: scale(.95, 1.09) skewX(5deg); } }
+  .g-packmates .pm-land__it.is-flame.is-star { animation-name: pm-land-breath; animation-duration: 1.7s; }
+  .g-packmates .pm-land__it.is-steam { animation: pm-land-steam 3.4s linear infinite; } @keyframes pm-land-steam { from { transform: translateY(24%) scale(.6); opacity: 0; } 35% { opacity: 1; } to { transform: translateY(-34%) scale(1.15); opacity: 0; } }
+  /* the rulers */
+  .g-packmates .pm-land__it.is-breath { animation: pm-land-breath 3.3s ease-in-out infinite alternate; } .g-packmates .pm-land__it.is-late { animation-delay: -1.6s; } @keyframes pm-land-breath { from { transform: scale(.965); opacity: .7; } to { transform: scale(1.035); opacity: 1; } }
+  .g-packmates .pm-land__it:is(.is-afloat, .is-adrift) { animation: pm-land-float 4.6s ease-in-out infinite alternate; } @keyframes pm-land-float { from { transform: translateY(-1.7%); } to { transform: translateY(1.7%); } }
+  .g-packmates .pm-land__it.is-adrift { animation-duration: 8s; }
+  .g-packmates .pm-land__it.is-beam { animation: pm-land-sweep 9s infinite; } @keyframes pm-land-sweep { 0%, 100% { transform: rotate(-5deg) scaleX(1); } 0%, 50% { animation-timing-function: cubic-bezier(.47, 0, .75, .72); } 25% { transform: rotate(-5deg) scaleX(0); } 25%, 75% { animation-timing-function: cubic-bezier(.39, .58, .57, 1); } 50% { transform: rotate(-5deg) scaleX(-1); } 75% { transform: rotate(-5deg) scaleX(0); } }
+  .g-packmates .pm-land__it.is-lamp { animation: pm-land-lamp 4.5s ease-in-out infinite; } @keyframes pm-land-lamp { 0%, 100% { transform: scale(.8); opacity: .75; } 50% { transform: scale(1.45); opacity: 1; } }
+  .g-packmates .pm-land__it.is-patch { animation: pm-land-patch 4.5s linear infinite; } @keyframes pm-land-patch { 0%, 22% { transform: translateX(-85%) scaleX(.6); opacity: 0; } 50% { transform: none; opacity: 1; } 78%, 100% { transform: translateX(85%) scaleX(.6); opacity: 0; } }
+  .g-packmates .pm-land__it.is-whirl { animation: pm-land-turn 24s linear infinite; } .g-packmates .pm-land__it.is-slow { animation-duration: 46s; } @keyframes pm-land-turn { to { transform: rotate(360deg); } }
+  .g-packmates .pm-land__it.is-corona { animation: pm-land-turn 100s linear infinite; }
+  .g-packmates .pm-land__it.is-mist { animation: pm-land-mist 13s ease-in-out infinite alternate; } .g-packmates .pm-land__it.is-mist.is-two { animation-duration: 17s; animation-direction: alternate-reverse; } @keyframes pm-land-mist { from { transform: translateX(-5%); } to { transform: translateX(5%); } }
+  .g-packmates .pm-land__it.is-feather { animation: pm-land-fall 13s linear var(--late, 0s) infinite; } @keyframes pm-land-fall { from { transform: translateY(calc((-70 - var(--Y)) * var(--u))); } to { transform: translateY(calc((1070 - var(--Y)) * var(--u))); } }
+  .g-packmates .pm-land__it.is-feather > svg { animation: pm-land-sway 2.1s ease-in-out var(--late, 0s) infinite alternate; } @keyframes pm-land-sway { from { transform: translateX(-75%) rotate(-52deg); } to { transform: translateX(75%) rotate(40deg); } }
+  .g-packmates .pm-land__it.is-embers { animation: pm-land-rise 7s linear infinite; } .g-packmates .pm-land__it.is-embers.is-two { animation-delay: -3.5s; } @keyframes pm-land-rise { from { transform: translateY(42%); opacity: 0; } 25%, 60% { opacity: 1; } to { transform: translate(5%, -72%); opacity: 0; } }
+  .g-packmates .pm-land__it.is-bands { animation: pm-land-bands 5s linear infinite alternate; } @keyframes pm-land-bands { from { transform: translate(-3%, -7%); } to { transform: translate(3%, 7%); } }
+  /* boom, boom, and a rest: everything on the same two beats */
+  .g-packmates .pm-land__it.is-boulder > svg { animation: pm-land-hop 2.4s infinite; } @keyframes pm-land-hop { 0%, 13%, 26%, 100% { transform: none; animation-timing-function: cubic-bezier(.2, .7, .4, 1); } 6% { transform: translateY(-62%) rotate(-9deg); animation-timing-function: cubic-bezier(.6, 0, .8, .4); } 19% { transform: translateY(-40%) rotate(7deg); animation-timing-function: cubic-bezier(.6, 0, .8, .4); } }
+  .g-packmates .pm-land__it.is-boulder.is-one > svg { animation-delay: .08s; } .g-packmates .pm-land__it.is-boulder.is-two > svg { animation-delay: .03s; }
+  .g-packmates .pm-land__it.is-dust { animation: pm-land-dust 2.4s infinite; } @keyframes pm-land-dust { from { transform: translateY(-26%); opacity: 0; } 5% { opacity: 1; } 45%, to { transform: translateY(44%); opacity: 0; } }
+  .g-packmates .pm-land__it.is-bob { animation: pm-land-bob 2.4s ease-in-out infinite; transform-origin: 50% 100%; } @keyframes pm-land-bob { 0%, 13%, 26%, 100% { transform: scaleY(1); } 6% { transform: scaleY(.95); } 19% { transform: scaleY(.965); } }
+  .g-packmates .pm-land__it.is-key { animation: pm-land-key 2.4s infinite; } .g-packmates .pm-land__it.is-key.is-two { animation-delay: .31s; } .g-packmates .pm-land__it.is-key.is-three { animation-duration: 1.2s; } @keyframes pm-land-key { 0%, 72%, 100% { transform: none; animation-timing-function: cubic-bezier(.2, .7, .4, 1); } 8% { transform: translateY(-9%); animation-timing-function: ease-in; } }
+  .g-packmates .pm-land__it.is-spot { animation: pm-land-spot 4.8s ease-in-out infinite alternate; transform-origin: 50% 0; } .g-packmates .pm-land__it.is-spot.is-two { animation-direction: alternate-reverse; } @keyframes pm-land-spot { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+  .g-packmates .pm-land__it.is-cracks { animation: pm-land-cracks 2.4s infinite; } @keyframes pm-land-cracks { 0%, 60%, 100% { opacity: .4; } 6%, 19% { opacity: 1; } 13% { opacity: .6; } }
+  .g-packmates .pm-land__sheet.is-rain { animation: pm-land-rain .55s linear infinite; } @keyframes pm-land-rain { to { transform: translate(-6.3cqh, 35cqh); } }
+  .g-packmates .pm-land__it.is-stream { animation: pm-land-stream 44s linear -9s infinite; } .g-packmates .pm-land__it.is-stream.is-two { animation-duration: 57s; animation-delay: -40s; } .g-packmates .pm-land__it.is-stream > svg { animation: pm-land-rock 2.6s ease-in-out infinite alternate; transform-origin: 50% 90%; }
+  @keyframes pm-land-stream { from { transform: translateX(62cqw); } to { transform: translateX(-62cqw); } }
+  .g-packmates .pm-land__it.is-shadow { animation: pm-land-pass 15s linear infinite; } @keyframes pm-land-pass { from { transform: translate(150%, -8%); } to { transform: translate(-150%, 10%); } }
+  .g-packmates .pm-land__it.is-bolt { animation: pm-land-bolt 6.4s infinite; } .g-packmates .pm-land__it.is-bolt.is-two { animation-delay: -3.7s; } @keyframes pm-land-bolt { 0%, 24%, 100% { opacity: .5; } 3% { opacity: 1; } 6% { opacity: .6; } 9%, 13% { opacity: 1; } }
+  .g-packmates .pm-land__sheen { animation: pm-land-sheen 6.4s infinite; } @keyframes pm-land-sheen { 0%, 6%, 20%, 100% { opacity: 0; } 3% { opacity: .1; } 9% { opacity: .16; } }
+  .g-packmates .pm-land__it.is-gaze { animation: pm-land-gaze 9s ease-in-out infinite; } @keyframes pm-land-gaze { 0%, 22%, 100% { transform: translateX(-24cqw); } 28%, 50% { transform: translateX(26cqw); } 56%, 78% { transform: none; } }
+  .g-packmates .pm-land__pupil { animation: pm-land-look 9s ease-in-out infinite; } @keyframes pm-land-look { 0%, 22%, 100% { transform: translate(-11px, 2px); } 28%, 50% { transform: translate(12px, 3px); } 56%, 78% { transform: translate(0, 7px); } }
+  /* after half-time the ruler is in a hurry */
+  .g-packmates .pm-land.is-wild :is(.is-beam, .is-gaze, .pm-land__pupil) { animation-duration: 6s; } .g-packmates .pm-land.is-wild :is(.is-lamp, .is-patch) { animation-duration: 3s; } .g-packmates .pm-land.is-wild .is-whirl { animation-duration: 11s; } .g-packmates .pm-land.is-wild .is-slow { animation-duration: 24s; } .g-packmates .pm-land.is-wild .is-corona { animation-duration: 45s; }
+  .g-packmates .pm-land.is-wild :is(.is-bolt, .pm-land__sheen, .is-embers) { animation-duration: 3.8s; } .g-packmates .pm-land.is-wild :is(.is-boulder > svg, .is-dust, .is-cracks, .is-bob, .is-key) { animation-duration: 1.7s; } .g-packmates .pm-land.is-wild .is-key.is-three { animation-duration: .85s; } .g-packmates .pm-land.is-wild .is-spot { animation-duration: 3.4s; } .g-packmates .pm-land.is-wild .is-rain { animation-duration: .4s; }
+}

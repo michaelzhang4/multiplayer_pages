@@ -1,0 +1,83 @@
+/* The fight (arena.js, play.js, acts.js, fx.js). Everything is placed by transforms, in px of the stage. All classes start with pmb-. */
+.g-packmates .pmb { position: absolute; inset: 0; overflow: hidden; container: pmb / size; font-family: var(--font-body); --ink: #1b1636; user-select: none; -webkit-user-select: none; }
+.g-packmates .pmb :is(i, b) { font-style: normal; } .g-packmates .pmb svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.g-packmates .pmb :where(.pmb-scene, .pmb-fx, .pmb-bodies, .pmb-numbers, .pmb-mood, .pmb-signs, .pmb-shout) { position: absolute; inset: 0; pointer-events: none; }
+.g-packmates .pmb :is(.pmb-bodies, .pmb-fx, .pmb-numbers) { isolation: isolate; } .g-packmates .pmb-fx { overflow: hidden; } .g-packmates .pmb-scene { transform-origin: 50% 50%; } .g-packmates .pmb :is(.pmb-one, .pmb-nums) { contain: layout style; } .g-packmates .pmb-shout { z-index: 6; }
+
+/* In the camp the stage is there already, as large as it will be, but nobody sees it. So whatever a fight needs is laid out before it begins, see `prepare` in
+   play.js. What is different here must not be passed on to what is inside: otherwise everything in there would be reckoned anew at the start. */
+.g-packmates.pm[data-mode="now"] .pm-stage > .pm-arena { display: block; content-visibility: hidden; translate: -300cqw 0; --top: 44px; --their: 0px; --shop: 0px; } .g-packmates.pm.is-wide[data-mode="now"] .pm-stage > .pm-arena { --top: clamp(58px, 9cqh, 88px); --bar: 60px; } .g-packmates.pm.is-low[data-mode="now"] .pm-stage > .pm-arena { --top: 34px; --their: 40px; --shop: calc(100cqh - var(--their) - var(--bar)); --col: calc(116px + var(--sr)); }
+@supports not (content-visibility: hidden) { .g-packmates.pm[data-mode="now"] .pm-stage > .pm-arena { visibility: hidden; } }
+
+/* ---------------------------------------------------------------- light and dark over the land, a board on which nobody fights any more, the place where they wait on a phone */
+.g-packmates .pmb-mood { inset: -24px; opacity: 0; transition: opacity .35s; background: #171238; } .g-packmates .pmb-mood.is-on { opacity: var(--deep, .5); }
+.g-packmates .pmb-mood[data-mood='night'] { background: #141545; --deep: .55; } .g-packmates .pmb-mood[data-mood='storm'] { background: #211d3f; --deep: .55; } .g-packmates .pmb-mood[data-mood='eclipse'] { background: #1a0f33; --deep: .42; }
+.g-packmates .pmb-mood[data-mood='dusk'] { background: linear-gradient(#241a4e, #7c3a52); --deep: .5; } .g-packmates .pmb-mood[data-mood='rain'] { background: #3b4a78; --deep: .34; } .g-packmates .pmb-mood[data-mood='focus'] { background: #120e2c; --deep: .46; } .g-packmates .pmb-mood[data-mood='rage'] { background: #6d1030; --deep: .3; }
+.g-packmates .pmb-shade { position: absolute; left: 0; right: 0; height: 54%; opacity: 0; transition: opacity .5s; } .g-packmates .pmb-shade.is-on { opacity: .5; }
+.g-packmates .pmb-shade.is-upper { top: 0; background: linear-gradient(#1a1440 92%, transparent); } .g-packmates .pmb-shade.is-lower { bottom: 0; background: linear-gradient(transparent, #1a1440 14%); }
+.g-packmates .pmb-bench { position: absolute; width: 40%; height: 13px; margin-top: -5px; border-radius: 0 9px 14px 0; opacity: 0; transition: opacity .35s, translate .35s; translate: -100% 0; background: linear-gradient(#f7ead0 5px, #dcc08e 5px); left: 0; }
+.g-packmates .pmb-bench.is-right { left: auto; right: 0; border-radius: 9px 0 0 14px; translate: 100% 0; } .g-packmates .pmb-bench.is-on { opacity: 1; translate: 0 0; }
+.g-packmates .pmb[data-region='volcano'] .pmb-bench { background: linear-gradient(#d3b9c0 5px, #8b6d86 5px); } .g-packmates .pmb[data-region='sky'] .pmb-bench { background: linear-gradient(#ffffff 6px, #c3d4f3 6px); border-radius: 0 13px 13px 0; } .g-packmates .pmb[data-region='sky'] .pmb-bench.is-right { border-radius: 13px 0 0 13px; } .g-packmates .pmb[data-region='sky'][data-step='2'] .pmb-bench { background: linear-gradient(#d8cbe0 6px, #a394bd 6px); } .g-packmates .pmb[data-region='sky'][data-step='3'] .pmb-bench { background: linear-gradient(#a3a0c6 6px, #706d9c 6px); }
+
+/* ---------------------------------------------------------------- somebody */
+:where(.g-packmates .pm-figure) { position: absolute; inset: 0; display: block; pointer-events: none; } /* a creature as a picture (art/picture.js), here and everywhere else */
+.g-packmates .pmb-one { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; transform-origin: 50% 100%; pointer-events: auto; cursor: help; -webkit-tap-highlight-color: transparent; }
+.g-packmates .pmb-act, .g-packmates .pmb-idle, .g-packmates .pmb-marks, .g-packmates .pmb-idle > * { position: absolute; inset: 0; display: block; pointer-events: none; transform-origin: 50% 94%; }
+.g-packmates .pmb-ground { position: absolute; inset: 0; display: block; } .g-packmates .pmb-shadow.is-dent { left: 3%; right: 3%; bottom: -.5%; height: 15%; background: #1c1236; opacity: .62; }
+.g-packmates .pmb-one.is-frozen .pmb-idle { animation-play-state: paused; }
+.g-packmates .pmb-shadow { position: absolute; left: 14%; right: 14%; bottom: 1%; height: 11%; border-radius: 50%; background: #1b1040; opacity: .26; pointer-events: none; }
+.g-packmates .pmb-one:focus-visible { outline: 3px solid #fff; outline-offset: 2px; border-radius: 12px; }
+.g-packmates .pmb-one.is-acting .pmb-shadow { background: #fff6c8; opacity: .8; }
+/* What moves has a layer of its own from the beginning. The big one turns its head to whoever it is about to hit */
+.g-packmates .pmb :is(.pmb-scene, .pmb-one, .pmb-act, .pmb-idle, .pmb-shadow, .pmb-nums) { will-change: transform; } .g-packmates .pmb-one .is-head { transition: transform .28s; }
+
+/* Marks that stay on somebody for a while */
+.g-packmates .pmb-mark { position: absolute; pointer-events: none; } .g-packmates .pmb-mark.is-ice { inset: -11% -8% -4%; } .g-packmates .pmb-mark.is-dizzy { left: 12%; right: 12%; top: -10%; height: 30%; } .g-packmates .pmb-mark.is-dizzy b { position: absolute; left: 36%; top: 50%; width: 28%; aspect-ratio: 1; margin-top: -14%; transform: translate(-125%, 5%); } .g-packmates .pmb-mark.is-dizzy b:nth-child(2) { transform: translate(0, -45%) scale(.75); } .g-packmates .pmb-mark.is-dizzy b:nth-child(3) { transform: translate(125%, 5%); }
+.g-packmates .pmb-mark.is-plaster { width: 24%; height: 24%; } .g-packmates .pmb-mark.is-kite { width: 40%; height: 40%; left: -4%; top: -28%; } .g-packmates .pmb-one.is-wild .pmb-mark.is-kite { left: auto; right: -4%; } .g-packmates .pmb-mark.is-anger { width: 24%; height: 24%; left: 10%; top: 4%; }
+
+/* ---------------------------------------------------------------- numbers: the most important thing about everybody */
+.g-packmates .pmb-numbers { transition: opacity .2s; } .g-packmates .pmb.is-party .pmb-numbers { opacity: 0; }
+.g-packmates .pmb-nums { position: absolute; left: 0; top: 0; width: 0; height: 0; display: flex; justify-content: center; font: 850 var(--num)/1 var(--font-display); transform-origin: 0 0; }
+.g-packmates .pmb-num { position: relative; flex: none; display: grid; place-items: center; width: 2em; height: 1.9em; margin: 0 -.05em; font-weight: inherit; }
+.g-packmates .pmb-num > i { position: absolute; inset: 0; } .g-packmates .pmb-num > i:not(.pmb-guard) path { stroke: var(--ink); stroke-width: 1.6; paint-order: stroke; }
+.g-packmates .pmb-num.is-atk > i { color: #ff9a3d; } .g-packmates .pmb-num.is-hp .is-fill { color: #f0446a; } .g-packmates .pmb-num.is-hp .is-empty { color: #5b2145; }
+.g-packmates .pmb-num span { position: relative; color: #fff; -webkit-text-stroke: .28em #3a1230; paint-order: stroke fill; } .g-packmates .pmb-num.is-hp span { top: -.06em; } .g-packmates .pmb-num.is-long span { font-size: .8em; }
+.g-packmates .pmb-nums:not(.is-first, .is-big) .pmb-num { width: 1.7em; margin: 0 -.03em; } .g-packmates .pmb-nums:not(.is-first, .is-big) .pmb-num span { letter-spacing: -.03em; -webkit-text-stroke-width: .24em; }
+.g-packmates .pmb-num > .pmb-guard { inset: auto -.36em auto auto; top: -.42em; width: 1.12em; height: 1.12em; z-index: 1; --a: #7ed957; --b: #3fae4a; --c: #1f6e3a; }
+.g-packmates .pmb-type { position: relative; flex: none; width: 1.15em; height: 1.15em; margin: .1em -.3em 0 0; z-index: 1; display: none; } .g-packmates .pmb-type i { position: absolute; left: -34%; bottom: -30%; width: 78%; height: 78%; } .g-packmates .pmb-nums.is-first .pmb-type { display: block; } .g-packmates .pmb-nums.is-told:not(.is-first, .is-big) .pmb-type { display: block; position: absolute; left: -2.5em; top: -1.4em; width: 1.75em; height: 1.75em; margin: 0; z-index: 2; }
+/* The big one: its name, then type, attack, a bar with a notch at half, health */
+.g-packmates .pmb-nums.is-big { align-items: center; } .g-packmates .pmb-who { position: absolute; top: -.05em; font: 800 .78em/1 var(--font-display); color: #fff; -webkit-text-stroke: .26em var(--ink); paint-order: stroke fill; white-space: nowrap; }
+.g-packmates .pmb-nums.is-big > :not(.pmb-who) { top: 1.75em; } .g-packmates .pmb-nums.is-big .pmb-num { z-index: 1; } .g-packmates .pmb-nums.is-big .pmb-num > span { top: auto; }
+.g-packmates .pmb-bar { position: relative; flex: none; width: var(--bar); height: .82em; margin: 0 -.5em; border: .1em solid var(--ink); border-radius: .3em; background: #4b2140; overflow: hidden; }
+.g-packmates .pmb-bar i { position: absolute; inset: 0; transform-origin: 0 50%; } .g-packmates .pmb-bar .is-left { background: linear-gradient(#ff7391 45%, #e63660 45%); transition: transform .18s; } .g-packmates .pmb-bar .is-late { background: #ffe9b0; transition: transform .5s .35s; } .g-packmates .pmb-bar .is-notch { inset: 0 auto 0 50%; width: .14em; margin-left: -.07em; background: #fff; }
+
+/* ---------------------------------------------------------------- names, relics, the sign of the rule */
+.g-packmates .pmb-head { position: absolute; left: 6px; z-index: 2; display: flex; align-items: center; gap: 5px; height: var(--shelf); --side: var(--partner, var(--p1)); } .g-packmates .pmb-head.is-upper { top: 3px; } .g-packmates .pmb-head.is-lower { top: calc(50% + 3px); --side: var(--me, var(--p0)); }
+.g-packmates .pmb-name { max-width: 28cqw; padding: 2px 9px 3px; border-radius: 8px; background: var(--side); color: #17131f; font: 800 clamp(12.5px, calc(var(--shelf) * .42), 18px)/1.25 var(--font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-packmates .pmb-relics { display: flex; gap: 2px; } .g-packmates .pmb-relic { width: calc(var(--shelf) * .92); height: calc(var(--shelf) * .92); padding: 0; border: 0; background: none; cursor: help; pointer-events: auto; }
+.g-packmates .pmb-relic { transition: opacity .3s; } .g-packmates .pmb-relic.is-spent { opacity: .4; }
+.g-packmates .pmb-signs { inset: auto; left: 50%; top: calc(50% + var(--shelf) * .5 + 2px); display: flex; gap: 8px; transform: translate(-50%, -50%); z-index: 3; } .g-packmates .pmb.is-tall .pmb-signs { left: auto; right: 10px; transform: translateY(-50%); } .g-packmates .pmb.is-together .pmb-signs { left: auto; right: 8px; top: 8px; transform: none; }
+.g-packmates .pmb-sign { position: relative; width: var(--sign); height: var(--sign); } .g-packmates .pmb-sign .is-sign { display: block; width: 100%; height: 100%; }
+.g-packmates .pmb-pips { position: absolute; left: 0; right: 0; bottom: -5px; display: flex; justify-content: center; gap: 3px; } .g-packmates .pmb-pips i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--ink); background: #5d5680; } .g-packmates .pmb-pips i.is-on { background: #ffd84a; }
+
+/* ---------------------------------------------------------------- what is seen for a moment is painted on these three (fx.js) */
+.g-packmates .pmb-plane { position: absolute; left: 0; top: 0; width: 100%; height: 100%; visibility: hidden; pointer-events: none; }
+
+/* The last word of a fight, as large as there is room for it */
+.g-packmates .pmb-word { position: absolute; display: flex; flex-direction: column; align-items: center; width: max-content; transform: translate(-50%, -50%); --light: #ffe16b; --dark: #4a1338; }
+.g-packmates .pmb-word__big { display: block; font: 850 60px/1 var(--font-display); letter-spacing: -.015em; white-space: nowrap; color: var(--light); -webkit-text-stroke: .17em var(--dark); paint-order: stroke fill; text-shadow: 0 .06em 0 var(--dark); } .g-packmates .pmb-word__big > span { display: inline-block; white-space: pre; }
+.g-packmates .pmb-word__line { margin-top: .35em; padding: .22em .8em .32em; border: 3px solid var(--ink); border-radius: 12px; background: #fff8e6; color: #17131f; font: 800 clamp(13px, min(3.7cqw, 4.2cqh), 25px)/1.15 var(--font-display); white-space: nowrap; }
+.g-packmates .pmb-word__line.is-mine { background: var(--me, var(--p0)); } .g-packmates .pmb-word__line.is-theirs { background: var(--partner, var(--p1)); } .g-packmates .pmb-word.is-quiet { --light: #ffeeda; --dark: #33204f; }
+
+/* Something both should hear about: help arrives, what the rule is */
+.g-packmates .pmb-banner { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; gap: .5em; width: max-content; max-width: 94cqw; padding: .32em .8em .4em; border: 3px solid var(--ink); border-radius: 14px; background: #fff8e6; color: #17131f; font: 850 clamp(17px, min(5.4cqw, 6cqh), 34px)/1.12 var(--font-display); text-align: center; box-shadow: 0 5px 0 rgba(27, 22, 54, .5); transform: translate(-50%, -50%); }
+.g-packmates .pmb-banner.is-mine { background: var(--me, var(--p0)); } .g-packmates .pmb-banner.is-theirs { background: var(--partner, var(--p1)); } .g-packmates .pmb-banner i { flex: none; width: 1.9em; height: 1.9em; margin: -.2em 0 -.2em -.3em; } .g-packmates .pmb-banner.is-foes { background: #3a1230; color: #ffe3e8; } .g-packmates .pmb-banner.is-boss { flex-direction: column; gap: .1em; } .g-packmates .pmb-banner.is-boss > b { font-size: 1.5em; line-height: 1; } .g-packmates .pmb-banner.is-boss > div { display: flex; align-items: center; gap: .35em; font-size: .82em; } .g-packmates .pmb-banner.is-boss > div > span { margin-right: .5em; } .g-packmates .pmb-banner small { display: block; font: 600 .62em/1.25 var(--font-body); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .g-packmates .pmb-idle { animation: pmb-breathe 2.9s ease-in-out var(--late, 0s) infinite alternate; } .g-packmates .pmb-idle.is-afloat { animation: pmb-float 2.4s ease-in-out var(--late, 0s) infinite alternate; }
+  .g-packmates .pmb-one.is-angry .pmb-idle { animation-duration: 1s; } .g-packmates .pmb-mark.is-anger { animation: pmb-throb .5s ease-in-out infinite alternate; } .g-packmates .pmb-mark.is-dizzy b { animation: pmb-round 1.2s linear infinite; } .g-packmates .pmb-mark.is-dizzy b:nth-child(2) { animation-delay: -.4s; } .g-packmates .pmb-mark.is-dizzy b:nth-child(3) { animation-delay: -.8s; } .g-packmates .pmb-mark.is-kite { animation: pmb-kite 1.1s ease-in-out infinite alternate; }
+  .g-packmates .pmb-num.is-guarded .pmb-guard { animation: pmb-throb 1.4s ease-in-out infinite alternate; }
+  @keyframes pmb-breathe { from { transform: scale(1, 1); } to { transform: scale(.985, 1.028); } } @keyframes pmb-float { from { transform: translateY(1.5%); } to { transform: translateY(-3.5%); } }
+  @keyframes pmb-throb { from { transform: scale(.94); } to { transform: scale(1.12); } } @keyframes pmb-round { 0%, 100% { transform: translate(125%, 0) scale(.9); } 12.5% { transform: translate(88%, 30%); } 25% { transform: translate(0, 42%) scale(1.1); } 37.5% { transform: translate(-88%, 30%); } 50% { transform: translate(-125%, 0) scale(.9); } 62.5% { transform: translate(-88%, -30%) scale(.75); } 75% { transform: translate(0, -42%) scale(.68); } 87.5% { transform: translate(88%, -30%) scale(.75); } } @keyframes pmb-kite { from { transform: translateY(5%) rotate(-7deg); } to { transform: translateY(-6%) rotate(6deg); } }
+}
+@media (prefers-reduced-motion: reduce) { .g-packmates .pmb :is(.pmb-mood, .pmb-shade, .pmb-bench, .pmb-bar i, .is-head) { transition: none !important; } }

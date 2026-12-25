@@ -357,6 +357,8 @@ button { touch-action: manipulation; }
   .is-docked .result h2 { font-size: 1.25rem; }
   .is-docked .result-sub { grid-column: 1; font-size: .875rem; }
   .is-docked .result-actions { grid-area: auto; margin-top: 8px; }
+  .is-docked .result-actions.has-next { flex-wrap: wrap; gap: 6px; }
+  .is-docked .result-actions.has-next .btn { padding-inline: 11px; }
 }
 .result-pill { border-radius: 99px; box-shadow: var(--shadow); pointer-events: auto; }
 

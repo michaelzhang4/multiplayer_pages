@@ -276,10 +276,11 @@ export function createSession({
     });
   }
 
-  function hostRematch(matchId, force = false) {
+  /** `changes`: options that are different this time. Whatever does not fit stays as it was. */
+  function hostRematch(matchId, force = false, changes = null) {
     if (!match || match.id !== matchId || (!match.over && !force)) return;
-    const { def, game, options, round } = match;
-    hostBegin(def, game, options, round + 1);
+    const { def, game, options, round } = match, wanted = { ...options, ...shallowOptions(changes) }, fits = normalizeOptions(def.options, wanted);
+    hostBegin(def, game, Object.fromEntries(Object.keys(fits).map((k) => [k, fits[k] === wanted[k] ? fits[k] : options[k]])), round + 1);
   }
 
   function hostLobby(matchId) {
@@ -495,7 +496,7 @@ export function createSession({
         if (msg.k === 'pick') return hostPick(msg.game);
         if (msg.k === 'options') return hostOptions(msg.game, msg.options);
         if (msg.k === 'start') return void hostStart();
-        if (msg.k === 'rematch') return hostRematch(msg.m);
+        if (msg.k === 'rematch') return hostRematch(msg.m, false, msg.o);
         if (msg.k === 'lobby') return hostLobby(msg.m);
         return;
     }
@@ -667,15 +668,16 @@ export function createSession({
         if (isHost) hostApply(0, action, 0); else guestDispatch(action);
       });
     },
-    /** Over: restart now. Mid-game: ask the partner. Returns 'now' | 'asked' | 'offline' | 'none'. */
-    rematch() {
+    /** Over: restart now, with `changes` to the options if there are any. Mid-game: ask the partner, and only for the same again. Returns 'now' | 'asked' | 'offline' | 'none'. */
+    rematch(changes = null) {
       if (!match) return 'none';
       if (match.over) {
         const { id } = match;
-        if (isHost) run(() => hostRematch(id));
-        else { if (!partnerOnline()) return 'offline'; run(() => want('rematch', { m: id })); }
+        if (isHost) run(() => hostRematch(id, false, changes));
+        else { if (!partnerOnline()) return 'offline'; run(() => want('rematch', { m: id, ...(changes && { o: shallowOptions(changes) }) })); }
         return 'now';
       }
+      if (changes) return 'none';
       if (!partnerOnline()) return 'offline';
       ask = { id: randomId(8), what: 'rematch', mine: true };
       send({ t: 'ask', id: ask.id, what: 'rematch', m: match.id });

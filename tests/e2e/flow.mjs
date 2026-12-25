@@ -8,6 +8,8 @@ import { botMove } from '../unit/metals-bot.mjs';
 import { createCrew } from '../unit/landing-bot.mjs';
 import { decide } from '../../dev/monsters-balance.mjs';
 import { findTrio } from '../../js/games/lanterns/logic.js';
+import { canMatch } from '../../js/games/packmates/logic.js';
+import { PLACES } from '../../js/games/packmates/fight.js';
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const filters = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -549,6 +551,80 @@ const scenarios = {
     s = await table();
     assert.deepEqual(s.score, [0, 0]);
     assert.notEqual(s.table.join(), first, 'a new deal');
+  },
+
+  async 'main path: Packmates up to the second land with real clicks and a reload on each side'(t) {
+    const g = await twoPlayers(t), PM = '.g-packmates.pm';
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' });
+    await startGame(g, 'packmates', g.guest);
+    /** Both show the same state in one of these phases, and take clicks. */
+    const calm = async (...phases) => {
+      const look = ([root, all]) => { const n = document.querySelector(root); return n?.dataset.awake === 'true' && n.dataset.mode !== 'fight' && all.includes(n.dataset.phase) && JSON.stringify(window.__mp.state); };
+      for (const end = Date.now() + 90000; ; await sleep(60)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.page.evaluate(look, [PM, phases]).catch(() => false))); // while a page loads, there is nothing to look at
+        if (a && a === b) return JSON.parse(a);
+        if (Date.now() > end) assert.fail(`the seats never agreed on ${phases.join(' or ')}: ${await Promise.all(g.both.map((p) => p.page.evaluate((root) => JSON.stringify([document.querySelector(root)?.dataset, window.__mp?.state?.last]), PM)))}`);
+      }
+    };
+    const thing = (p, u) => p.page.locator(`${PM} [data-u="${u}"]`).first();
+    const middle = async (where, y = .5) => { const b = await where.boundingBox(); return [b.x + b.width / 2, b.y + b.height * y]; };
+    /** For a moment after a big scene the page takes nothing. Whoever pressed too early presses again. */
+    const press = async (p, clicks, happened, value) => {
+      for (let tries = 4; ; tries--) {
+        await clicks(p);
+        if (await p.until(happened, value, tries > 1 ? 3000 : 20000).then(() => true, () => false)) return;
+        assert.ok(tries > 1, `a click of ${p.name} does nothing: ${await p.page.evaluate((root) => JSON.stringify([document.querySelector(root)?.dataset, window.__mp?.state?.last]), PM)}`);
+      }
+    };
+    const act = async (seat, clicks, ...phases) => {
+      const [me, friend] = [g.both[seat], g.both[1 - seat]], { last: { n } } = await me.state(), more = (n) => window.__mp.state.last.n > n;
+      await press(me, clicks, more, n);
+      await friend.until(more, n);
+      return phases.length ? calm(...phases) : null;
+    };
+    /** Matches what fits, and fills the free places. The first pet of the host goes to the friend. */
+    const shopping = async (s, seat, gift) => {
+      for (;;) {
+        const { gold, line, shop } = s.teams[seat], goods = shop.pets.filter(Boolean), twin = goods.find((x) => line.some((p) => canMatch(p, x)));
+        if (gold < 3 || !goods.length || (!twin && line.length >= PLACES)) return s;
+        const item = gift ? goods[0] : twin ?? goods[0], to = !gift && twin && line.find((p) => canMatch(p, twin)), free = `spot-${gift ? 'theirs' : 'mine'}-${s.teams[gift ? 1 - seat : seat].line.length}`;
+        s = await act(seat, async (p) => {
+          if (!to) { await thing(p, item.u).click({ timeout: 8000 }); return p.page.mouse.click(...await middle(p.id(free), .9)); }
+          await thing(p, item.u).hover({ timeout: 8000 });
+          await p.page.mouse.down();
+          await p.page.mouse.move(...await middle(thing(p, to.u)), { steps: 6 });
+          await sleep(80);
+          await p.page.mouse.up();
+        }, 'camp');
+        gift = false;
+      }
+    };
+    const ready = async () => { for (const seat of [0, 1]) await act(seat, (p) => p.click('ready')); };
+    const picks = async ([mine, yours], phase) => { await act(0, (p) => p.click(`pick-${mine}`)); return act(1, (p) => p.click(`pick-${yours}`), phase); };
+    let s = await calm('starter'), fights = 0, reloads = 0;
+    for (const phase of ['relic', 'camp']) {
+      const wanted = s.offer.slice(0, 2);
+      s = await picks(wanted, phase);
+      if (phase === 'relic') assert.deepEqual(s.teams.map((x) => x.line[0].id), wanted, 'everybody has the pet they took');
+    }
+    while (s.phase !== 'over' && s.day < 4) {
+      if (fights === s.day && reloads < 2 && s.day > reloads * 2) { await g.both[1 - reloads++].page.reload(); assert.deepEqual(await calm('camp'), s, 'the same camp after a reload'); }
+      s = await shopping(s, 0, s.morning === 1);
+      s = await shopping(s, 1);
+      await ready();
+      for (;;) { // a boss has two halves
+        await Promise.all(g.both.map((p) => p.until((root) => document.querySelector(root)?.dataset.mode === 'fight', PM, 30000)));
+        for (const p of g.both) await p.click('skip'); // it ends when both want that
+        s = await calm('spoils', 'lost', 'half', 'over');
+        if (s.phase !== 'half') break;
+        await ready();
+      }
+      fights++;
+      if (s.phase === 'spoils') s = await picks(s.offer, 'camp');
+      else if (s.phase === 'camp') { for (const p of g.both) await press(p, () => p.click('next'), (root) => document.querySelector(root).dataset.phase === 'camp', PM); s = await calm('camp'); }
+    }
+    t.note(`${fights} fights, ${s.day} of them won, ${s.hearts} hearts left`);
+    assert.ok(s.day > 0 && fights >= 4);
   },
 
   async 'reloading and reopening in the middle of both games'(t) {

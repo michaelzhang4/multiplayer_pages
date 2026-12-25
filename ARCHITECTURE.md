@@ -137,8 +137,9 @@ api.on(type, (payload) => {}): off                   // receive it (payload only
 api.onPlayers((players) => {}): off                  // name/colour/connection changed
 api.toast(text, { tone: 'info' | 'good' | 'bad', ms })
 api.sound(name)                 // win lose card … and the sounds of each game's own world (EFFECTS in js/core/sound.js). No name: silence. See "Sound"
-api.result({ tone: 'win' | 'lose' | 'neutral', title, subtitle }) // standard end panel: Play again / Change game / View board
-api.rematch()                   // game over: restarts for both at once. Mid-game: asks the partner first
+api.result({ tone: 'win' | 'lose' | 'neutral', title, subtitle, next }) // standard end panel: Play again / Change game / View board
+                                // next: { label, options } adds a button: the same game again with these options changed, say the next level
+api.rematch(options)            // game over: restarts for both at once, with these options changed. Mid-game: asks the partner first, only without options
 api.lobby()                     // back to game selection for both (confirms if mid-game)
 ```
 

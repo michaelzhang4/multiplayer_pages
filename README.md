@@ -13,6 +13,7 @@ Games so far:
 - **Draw and Guess**: take turns drawing and hang ten pictures together.
 - **Monster Match**: match gems to power your two monsters, evolve them and win the battle. Each of the six arenas has a race of its own and asks for another plan.
 - **Lantern Rush**: spot three lantern cards that belong together before your partner does.
+- **Packmates**: raise two teams of little creatures side by side, trade pets and relics, and win nine fights together, through the sea, the volcano and the sky. Three hearts for both.
 
 Beside every game: reactions with any emoji or your own stickers, and a small chat.
 

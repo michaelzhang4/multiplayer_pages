@@ -58,14 +58,16 @@ export function modal({ title, body = null, actions = [{ label: 'Close', value: 
  * so nothing is covered. Everywhere else it floats, and can be folded away to look at the board and brought back.
  * @returns {{ set(result): void, remove(): void }}
  */
-export function resultPanel(host, { onAgain, onChange }) {
+export function resultPanel(host, { onAgain, onNext, onChange }) {
   const title = el('h2', { 'data-testid': 'result-title' });
   const subtitle = el('p', { class: 'result-sub' });
   const again = el('button', { type: 'button', class: 'btn btn--primary', 'data-testid': 'play-again', onclick: onAgain }, 'Play again');
-  const panel = el('section', { class: 'result panel', 'data-testid': 'result', 'aria-live': 'polite' }, el('div', { class: 'result-lamps', 'aria-hidden': 'true' }), title, subtitle,
-    el('div', { class: 'result-actions' }, again,
-      el('button', { type: 'button', class: 'btn', 'data-testid': 'change-game', onclick: onChange }, 'Change game'),
-      el('button', { type: 'button', class: 'btn btn--ghost', 'data-testid': 'view-board', onclick: () => fold(true) }, 'View board')));
+  let options = null; // of the next one, when the game offers one
+  const next = el('button', { type: 'button', class: 'btn', 'data-testid': 'play-next', hidden: true, onclick: () => onNext(options) });
+  const actions = el('div', { class: 'result-actions' }, again, next,
+    el('button', { type: 'button', class: 'btn', 'data-testid': 'change-game', onclick: onChange }, 'Change game'),
+    el('button', { type: 'button', class: 'btn btn--ghost', 'data-testid': 'view-board', onclick: () => fold(true) }, 'View board'));
+  const panel = el('section', { class: 'result panel', 'data-testid': 'result', 'aria-live': 'polite' }, el('div', { class: 'result-lamps', 'aria-hidden': 'true' }), title, subtitle, actions);
   const pill = el('button', { type: 'button', class: 'btn result-pill', 'data-testid': 'show-result', hidden: true, onclick: () => fold(false) });
   const dock = host.querySelector('[data-result-dock]');
   const wrap = el('div', { class: `result-wrap${dock ? ' is-docked' : ''}` }, panel, pill);
@@ -78,11 +80,15 @@ export function resultPanel(host, { onAgain, onChange }) {
     (folded ? pill : again).focus({ preventScroll: true });
   }
   return {
-    set({ tone = 'neutral', title: t = 'Game over', subtitle: s = '' } = {}) {
+    set({ tone = 'neutral', title: t = 'Game over', subtitle: s = '', next: more = null } = {}) {
       wrap.dataset.tone = tone;
       render(title, String(t));
       render(subtitle, String(s ?? ''));
       subtitle.hidden = !s;
+      next.hidden = !more;
+      actions.classList.toggle('has-next', !!more);
+      options = more?.options ?? null;
+      render(next, String(more?.label ?? ''));
       render(pill, `${t} · options`);
     },
     fold,

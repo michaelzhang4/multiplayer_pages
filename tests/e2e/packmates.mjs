@@ -1,0 +1,835 @@
+// Plays Packmates through the real UI on both seats: node tests/e2e/packmates.mjs [part ...] [--one] [--shots=dir] [--headed] [--size=390x844]
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright';
+import { advise } from '../../dev/packmates-bots.mjs';
+import { startServer } from '../../dev/serve.mjs';
+import { ROOM, canMatch, floorOf, heartsOf, reduce, setup } from '../../js/games/packmates/logic.js';
+import { CHILI, formOf } from '../../js/games/packmates/roster.js';
+
+const PORT = Number(process.env.PACKMATES_PORT ?? 5284);
+const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
+const filters = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const shots = flag('shots')?.split('=')[1] ?? null;
+if (shots) await mkdir(shots, { recursive: true });
+
+const server = await startServer(PORT);
+const browser = await chromium.launch({ channel: 'chrome', headless: !flag('headed') });
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const SPEED = 14; // the playback, see pace.js
+const ROOT = '.g-packmates.pm';
+
+// ---------------------------------------------------------------- opening it
+
+function watch(page, problems) {
+  page.on('pageerror', (e) => problems.push(`page error: ${e.stack ?? e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) problems.push(`console: ${m.text()}`); });
+}
+/** Runs in both pages: a fast playback, and a comparison of what it led to with what the rules say. */
+const prepare = (speed) => {
+  window.__drift = []; window.__played = [];
+  try { // the host keeps the match in its storage and looks there when its page loads: see put()
+    const wanted = localStorage.getItem('test:state'), key = wanted && new URLSearchParams(location.search).get('role') === 'host' && Object.keys(localStorage).find((k) => k.startsWith('mp:room:'));
+    if (key) { const saved = JSON.parse(localStorage.getItem(key)); saved.match.state = JSON.parse(wanted); localStorage.setItem(key, JSON.stringify(saved)); localStorage.removeItem('test:state'); }
+  } catch { /* no storage, no match */ }
+  const wait = setInterval(() => {
+    if (!window.__mp) return;
+    clearInterval(wait);
+    window.__mp.speed = speed;
+    window.__mp.audit = (day, shown, meant) => {
+      window.__played.push(day);
+      if (JSON.stringify(shown) !== JSON.stringify(meant)) window.__drift.push(`day ${day}: the playback ends with ${JSON.stringify(shown)}, the rules with ${JSON.stringify(meant)}`);
+    };
+  }, 5);
+};
+/** Runs in both pages: counts whatever really sounds. */
+const listen = (muted) => {
+  if (muted && localStorage.getItem('mp.muted') === null) localStorage.setItem('mp.muted', '1');
+  const real = AudioScheduledSourceNode.prototype.start;
+  window.__heard = 0;
+  AudioScheduledSourceNode.prototype.start = function start(...a) { window.__heard++; return real.apply(this, a); };
+};
+const ready = (seat) => seat.waitForSelector(ROOT, { timeout: 60000 });
+
+/** Both players on screens of their own. */
+async function pair(t, { width, height, touch = false, query = '', reducedMotion = 'no-preference', speed = SPEED, muted = false }) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1, reducedMotion });
+  t.contexts.push(context);
+  await context.addInitScript(prepare, speed);
+  await context.addInitScript(listen, muted);
+  const code = Array.from({ length: 12 }, () => 'abcdefghjkmnpqrstuvwxyz'[Math.floor(Math.random() * 23)]).join(''), seats = [];
+  for (const [role, cid, name] of [['host', 'A', 'Ana'], ['guest', 'B', 'Maximiliana-Bernadette']]) {
+    const page = await context.newPage();
+    watch(page, t.problems);
+    await page.goto(`http://localhost:${PORT}/index.html?net=local&debug=1&auto=packmates&role=${role}&cid=${cid}&name=${name}${query}#r=${code}`);
+    seats.push(page);
+  }
+  for (const page of seats) { await page.bringToFront(); await ready(page); }
+  return { seats };
+}
+const snap = async (page, name) => { if (shots) { await page.bringToFront?.(); await page.waitForTimeout(700); await page.screenshot({ path: `${shots}/${name}.png` }); } };
+
+// ---------------------------------------------------------------- watching and playing
+
+const stateOf = (seat) => seat.evaluate(() => window.__mp?.state ?? null);
+/** Waits until both have the same state after action number `atLeast`. */
+async function both(g, atLeast = 0, timeout = 30000) {
+  for (const end = Date.now() + timeout; ; await pause(15)) {
+    const [a, b] = await Promise.all(g.seats.map((s) => stateOf(s).catch(() => null)));
+    if (a && b && a.last.n >= atLeast && JSON.stringify(a) === JSON.stringify(b)) return a;
+    if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+  }
+}
+/** The page shows this phase (camp, half, spoils, lost, over …) and takes clicks. */
+async function shows(seat, phase) { await seat.bringToFront?.(); return seat.waitForSelector(`${ROOT}[data-phase="${phase}"][data-awake="true"]`, { timeout: 90000 }); }
+const at = (id) => `${ROOT} [data-testid="${id}"]`;
+const named = (u) => `${ROOT} [data-u="${u}"]`;
+async function click(seat, selector, more) { await seat.bringToFront?.(); await seat.click(/^[\w-]+$/.test(selector) ? at(selector) : selector, { timeout: 20000, ...more }); }
+
+/** What a page shows, read off its elements. */
+const seen = (seat) => seat.evaluate((root) => {
+  const all = (s, n = document.querySelector(root)) => [...n.querySelectorAll(s)], text = (n, s) => all(s, n)[0]?.textContent ?? '', out = { mine: {}, theirs: {} };
+  const one = (n) => ({ u: n.dataset.u, id: all('.pm-art', n)[0].dataset.creature ?? '', form: Number(all('.pm-art', n)[0].dataset.form ?? 0), atk: Number(text(n, '.is-atk span')), hp: Number(text(n, '.is-hp span')) });
+  for (const side of ['mine', 'theirs']) {
+    const lane = all(`.pm-lane.is-${side}`)[0], shop = all(`.pm-market.is-${side}`)[0];
+    out[side] = { line: all('.pm-pets .pm-one', lane).map(one), foes: all('.pm-foes .pm-one', lane).map(one), relics: all('.pm-relics .pm-one', lane).map((n) => n.dataset.u), shop: all('.pm-one', shop).map((n) => n.dataset.u), gold: Number(all(`[data-testid="gold-${side}"] b`)[0].textContent) };
+  }
+  return { ...out, big: all('.pm-big .pm-one').map(one), beach: all('.pm-beach__thing .pm-one').map((n) => n.dataset.u), hearts: all('.pm-hearts i:not(.is-gone)').length, step: all('.pm-stop.is-done').length, offer: all('.pm-pick').map((n) => n.dataset.id) };
+}, ROOT);
+/** The same out of the state. */
+function meant(s, seat) {
+  const open = s.phase === 'camp', half = s.phase === 'half', foes = half ? s.half.foes : s.foes, live = open || half;
+  const wild = (row) => row.map((m) => ({ u: m.u, id: m.id, form: 1, atk: m.atk, hp: m.hp }));
+  const side = (i) => {
+    const t = s.teams[i], line = half ? s.half.lines[i] : t.line;
+    return {
+      line: live ? line.map((p) => ({ u: p.u, id: p.id, form: formOf(p.steps), atk: p.atk + (open ? CHILI * p.chili : 0), hp: p.hp })) : [], foes: live && !foes.together ? wild(foes.boards[i]) : [], relics: live ? t.relics.map((r) => r.id) : [],
+      shop: open ? [...t.shop.pets, ...t.shop.foods, ...t.shop.eggs, ...t.shop.treats].filter(Boolean).map((x) => x.u) : half ? s.half.snacks[i].map((x) => x.u) : [], gold: t.gold,
+    };
+  };
+  return { mine: side(seat), theirs: side(1 - seat), big: live && foes.together ? wild(foes.boards[0]) : [], beach: open && s.beach ? [s.beach.u] : [], hearts: s.hearts, step: s.phase === 'spoils' || s.won ? (s.battle.day % 3) + 1 : s.day % 3, offer: s.offer };
+}
+/** Both screens show the state, each from its own side, once every number has risen. */
+async function compare(g, s) {
+  for (const seat of [0, 1]) {
+    await shows(g.seats[seat], s.phase);
+    const want = meant(s, seat);
+    for (const end = Date.now() + 8000; ; await pause(30)) {
+      const shown = await seen(g.seats[seat]);
+      if (!['camp', 'half'].includes(s.phase)) for (const x of ['mine', 'theirs']) shown[x].gold = want[x].gold; // the purses are not on screen
+      for (const x of [...Object.values(shown), ...Object.values(want)]) x.shop?.sort(); // what costs nothing keeps its place, also when something before it is gone
+      if (JSON.stringify(shown) === JSON.stringify(want)) break;
+      if (Date.now() > end) assert.deepEqual(shown, want, `day ${s.day}, ${s.phase}, seat ${seat}`);
+    }
+  }
+}
+
+const linesOf = (s) => (s.phase === 'half' ? s.half.lines : s.teams.map((t) => t.line));
+/** With the mouse from one thing onto another. */
+async function drag(page, from, to) {
+  await page.locator(from).hover({ timeout: 20000 });
+  await page.mouse.down();
+  const [x, y] = Array.isArray(to) ? to : await middle(page, to);
+  await page.mouse.move(x, y, { steps: 6 });
+  await page.waitForTimeout(60); // the finger rests a moment
+  await page.mouse.up();
+}
+/** One action, done the way a player does it: a free place is pressed, onto somebody it is dragged. */
+async function perform(g, s, seat, a) {
+  const page = g.seats[seat], side = (i) => (i === seat ? 'mine' : 'theirs');
+  await shows(page, s.phase);
+  if (a.type === 'pick') return click(page, `pick-${a.id}`);
+  if (['roll', 'ready'].includes(a.type)) return click(page, a.type);
+  if (a.type === 'coin') { await click(page, 'gold-mine'); await page.mouse.click(...await onGround(page, 'lane-theirs')); return page.keyboard.press('Escape'); }
+  if (a.type === 'give') { await page.locator(at(`relic-${a.id}`)).waitFor(); return drag(page, at(`relic-${a.id}`), await onGround(page, 'lane-theirs')); }
+  const line = a.seat === undefined ? [] : linesOf(s)[a.seat], onto = a.type === 'feed' ? a.to : a.type === 'offer' ? a.for : a.onto ?? line[a.at]?.u;
+  if (onto && a.type !== 'swap') return drag(page, named(a.u), named(onto));
+  await click(page, named(a.u));
+  if (['sell', 'pin', 'please', 'swap'].includes(a.type)) return click(page, a.type);
+  return page.mouse.click(...await ring(page, `spot-${side(a.seat)}-${line.length}`));
+}
+let again = 0; // how often a click had to be repeated
+/** The same in the rules. The pages must end up there, too. */
+async function act(g, s, seat, a) {
+  const next = reduce(s, a, { seat, now: 0 });
+  assert.notEqual(next, s, `${JSON.stringify(a)} is allowed`);
+  // For a moment after a big scene the page takes nothing. Whoever presses just then sees that nothing has happened, and presses again
+  for (let more = 2; ; more--) {
+    await perform(g, s, seat, a);
+    if (await g.seats[seat].waitForFunction((n) => window.__mp.state.last.n >= n, next.last.n, { timeout: more ? 4000 : 25000 }).then(() => true, () => false)) break;
+    assert.ok(more, `${JSON.stringify(a)} of seat ${seat} (day ${s.day}, ${s.phase}) does nothing`);
+    again++;
+    await g.seats[seat].keyboard.press('Escape');
+  }
+  const there = await both(g, next.last.n);
+  assert.deepEqual(there, next, `after ${JSON.stringify(a)} of seat ${seat}`);
+  return next;
+}
+
+/** Can it be done on the page? On one of its kind a pet does not stand, but matches, and an egg does not tell who is in it as long as there is room. */
+function clickable(s, a) {
+  if (a.type !== 'buy' && a.type !== 'move') return true;
+  const x = [...s.teams.flatMap((t) => [...t.line, ...t.shop.pets, ...t.shop.eggs]), s.beach].find((y) => y?.u === a.u), egg = s.teams.some((t) => t.shop.eggs.includes(x));
+  if (a.onto) return !egg || linesOf(s).every((l) => l.length >= ROOM);
+  const there = linesOf(s)[a.seat][a.at];
+  return !there || there.u === a.u || s.phase === 'half' || !canMatch(there, x);
+}
+/** What a good player would do in this phase, up to the moment before both are ready. */
+async function advised(g, s) {
+  const { acts, lines } = advise(s);
+  for (const [seat, a] of acts) if (reduce(s, a, { seat, now: 0 }) !== s && clickable(s, a)) s = await act(g, s, seat, a);
+  if (lines) for (const seat of [0, 1]) for (const [i, u] of lines[seat].entries()) {
+    const { line } = s.teams[seat], a = { type: 'move', u, seat, at: i };
+    if (line[i] && line[i].u !== u && line.some((p) => p.u === u) && clickable(s, a)) s = await act(g, s, seat, a);
+  }
+  return s;
+}
+/** Both are ready, and both watch what comes of it. */
+async function battle(g, s) {
+  const half = s.phase === 'half';
+  for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning, ...(half && { half: true }) });
+  for (const seat of g.seats) await shows(seat, s.phase === 'over' ? 'over' : s.phase === 'half' ? 'half' : s.battle.won ? 'spoils' : 'lost');
+  if (s.phase === 'camp') for (const seat of g.seats) await click(seat, 'next');
+  return s;
+}
+
+// ---------------------------------------------------------------- states, fingers, and what a page may not do
+
+/** A run that two bots play among themselves, with the state at every moment: camp:4, bought:4, half:5, picked:spoils:3, over:0 … How far they get changes
+ *  with every number in the rules, so this looks for a run in which all these moments happen. */
+function record(level, ...needed) {
+  for (let i = 0; i < 80; i++) { const run = played(`first${i || ''}`, level); if (needed.every((m) => run[m])) return run; }
+  return assert.fail(`level ${level}: no run has ${needed}`);
+}
+const runs = new Map();
+function played(seed, level) {
+  const known = runs.get(`${seed}.${level}`);
+  if (known) return known;
+  let s = setup({ seed, startingSeat: 0, options: { level } });
+  const out = {}, keep = (name) => { out[name] ??= s; }, go = (seat, a) => { s = reduce(s, a, { seat, now: 0 }); };
+  while (s.phase !== 'over') {
+    const day = s.phase === 'spoils' ? s.battle.day : s.day, half = s.phase === 'half', picking = s.offer.length > 0, { acts, lines } = advise(s);
+    keep(`${s.phase}:${day}`);
+    for (const [i, [seat, a]] of acts.entries()) { go(seat, a); if (picking && !i) keep(`picked:${s.phase}:${day}`); }
+    if (picking) continue;
+    if (lines) for (const seat of [0, 1]) lines[seat].forEach((u, i) => { const l = s.teams[seat].line, p = l.find((x) => x.u === u); if (p && l[i].u !== u && !canMatch(l[i], p)) go(seat, { type: 'move', u, seat, at: i }); });
+    keep(`${half ? 'fed' : 'bought'}:${day}`);
+    for (const seat of [0, 1]) go(seat, { type: 'ready', on: true, morning: s.morning, ...(half && { half: true }) });
+  }
+  keep('over:0');
+  runs.set(`${seed}.${level}`, out);
+  return out;
+}
+/** The first moment of any run that is like this. */
+function moment(like, level = 1) {
+  for (let i = 0; i < 80; i++) { const s = Object.values(played(`first${i || ''}`, level)).find(like); if (s) return s; }
+  return assert.fail(`level ${level}: no run has such a moment`);
+}
+/** As much in both shops as the rules allow: the last floor with the star chart, three eggs, and a basket and honey from the spoils. And each of us wants somebody of the other side. */
+const full = (s) => ({ ...s, teams: s.teams.map((t, seat) => {
+  const pets = t.shop.pets.filter(Boolean), name = (what, i) => `f${seat}.${what}${i}`, line = t.line.map((p) => ({ ...p, sent: false }));
+  return { ...t, line, offer: { u: line.at(-1).u, for: s.teams[1 - seat].line[0].u }, shop: { n: t.shop.n, pets: Array.from({ length: 5 }, (_, i) => ({ ...pets[i % pets.length], u: name('p', i), pinned: i === 1 })), foods: ['chili', 'nut', 'soup'].map((id, i) => ({ id, u: name('f', i) })), eggs: pets.slice(0, 3).map(({ pinned, ...p }, i) => ({ ...p, u: name('e', i) })), treats: ['berry', 'honey'].map((id, i) => ({ id, u: name('t', i) })) } };
+}) });
+/** The same teams, but so few that the fight is lost. With the last heart it was the last one. */
+const weak = (s, hearts) => ({ ...s, hearts, teams: s.teams.map((t) => ({ ...t, line: t.line.slice(-1).map((p) => ({ ...p, atk: 1, hp: 1 })) })) });
+
+/** Puts a state into the match that is running: the host finds it in its storage when its page loads (see prepare), and the guest gets it from the host. */
+async function put(g, state) {
+  const [host] = g.seats;
+  await host.evaluate((s) => localStorage.setItem('test:state', s), JSON.stringify(state));
+  await host.reload();
+  await ready(host);
+  for (const end = Date.now() + 20000; Date.now() < end; await pause(20)) { const s = await stateOf(g.seats[1]).catch(() => null); if (s && s.last.n === state.last.n && s.phase === state.phase && s.day === state.day) break; }
+  return both(g, state.last.n);
+}
+
+/** The middle of something, in pixels of the window. */
+async function middle(page, selector) {
+  const b = await page.locator(/^[\w-]+$/.test(selector) ? at(selector) : selector).boundingBox();
+  assert.ok(b, `${selector} is there`);
+  return [b.x + b.width / 2, b.y + b.height / 2];
+}
+/** Where the ring of a free place lies on the ground. */
+async function ring(page, id) { await page.waitForSelector(`${at(id)}.is-target`, { timeout: 8000 }); const b = await page.locator(at(id)).boundingBox(); return [b.x + b.width / 2, b.y + b.height * 0.9]; }
+/** A point of this board on which nobody stands, whatever is chosen. */
+const onGround = (page, id) => page.evaluate((s) => {
+  const b = document.querySelector(s).getBoundingClientRect();
+  for (let y = b.bottom - 14; y > b.top + 8; y -= 9) for (let x = b.right - 12; x > b.left + 8; x -= 9) if ([[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]].every(([dx, dy]) => !document.elementFromPoint(x + dx, y + dy)?.closest('button'))) return [x, y];
+  throw new Error('no ground');
+}, at(id));
+/** A real finger: Chrome makes the same pointer events out of it as a phone. */
+async function finger(page) {
+  const cdp = await page.context().newCDPSession(page), send = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x, y, id: 1 })) });
+  let now = [0, 0];
+  const hand = {
+    async down(p) { now = p; await send('touchStart', p); },
+    async move(p, steps = 8) { const from = now; for (let i = 1; i <= steps; i++) { now = [from[0] + ((p[0] - from[0]) * i) / steps, from[1] + ((p[1] - from[1]) * i) / steps]; await send('touchMove', now); await pause(12); } },
+    async up() { await send('touchEnd'); },
+    async tap(p) { await hand.down(p); await pause(30); await hand.up(); await pause(60); },
+    async drag(from, to) { await hand.down(from); await pause(30); await hand.move(to); await pause(60); await hand.up(); await pause(40); },
+  };
+  return hand;
+}
+/** Nothing is on its way to its place any more. */
+async function settled(page) { await page.waitForFunction((r) => !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime) && document.querySelector(r)?.contains(a.effect.target)), ROOT, { timeout: 15000, polling: 60 }).catch(() => {}); await pause(120); }
+
+/** Runs in the page: what does not fit. Whatever can be pressed is on the page as a whole and lies on top, words are not cut, and nothing scrolls. */
+function misfits(root) {
+  const wrap = document.querySelector(root), game = wrap.parentElement.getBoundingClientRect(), wrong = [], seen = (n) => n.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && n.getBoundingClientRect().width > 0;
+  const say = (n) => n.dataset.testid ?? n.dataset.u ?? (n.textContent.trim().slice(0, 24) || n.className), chat = document.querySelector('[data-testid="chat-panel"]:not([hidden])')?.getBoundingClientRect();
+  for (const n of [document.scrollingElement, wrap, wrap.firstElementChild]) if (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) if (getComputedStyle(n).overflow !== 'hidden' && getComputedStyle(n).overflow !== 'clip') wrong.push(`${n.className || n.tagName} scrolls`);
+  const fronts = wrap.querySelectorAll('.pm-lane [data-testid="pet-mine-0"], .pm-lane [data-testid="pet-theirs-0"]'), first = [...wrap.querySelectorAll('.pm-one__held b')].filter(seen).map((n) => n.textContent).sort().join();
+  if (wrap.dataset.mode === 'now' && first !== (wrap.dataset.together === 'true' && fronts.length === 2 ? '1,2' : '')) wrong.push(`who hits first: ${first}`);
+  for (const n of wrap.querySelectorAll('button')) {
+    if (!seen(n) || n.closest('.pmm-end__page')) continue;
+    const b = n.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+    if (b.left < game.left - 1 || b.top < game.top - 1 || b.right > game.right + 1 || b.bottom > game.bottom + 1) wrong.push(`${say(n)} is not on the page as a whole: ${[b.left - game.left, b.top - game.top, b.right - game.right, b.bottom - game.bottom].map(Math.round)}`);
+    if (chat && x > chat.left && x < chat.right && y > chat.top && y < chat.bottom) continue; // where there is no room for both the chat lies on top, see ARCHITECTURE.md
+    const top = document.elementFromPoint(x, y), hit = (k) => n.contains(document.elementFromPoint(b.left + b.width * k, y));
+    if (n.closest('.pm-market.is-theirs') && [0.1, 0.25, 0.75, 0.9].some(hit)) continue; // in the partner's shop they may stand one behind the other
+    if (!n.contains(top) && getComputedStyle(n).pointerEvents !== 'none') wrong.push(`${say(n)} lies under ${top ? say(top) : 'nothing'}`);
+    if (matchMedia('(pointer: coarse)').matches && n.matches('.pm-btn, .pm-pick') && Math.min(b.width, b.height) < 34) wrong.push(`${say(n)} is too small for a finger: ${Math.round(b.width)} × ${Math.round(b.height)}`);
+  }
+  for (const n of wrap.querySelectorAll('.pm-btn, .pm-pick, .pm-pick__name, .pm-pick__words, .pm-trick, .pm-floor, .pm-rule > span, .pm-news, .pm-verdict, .pm-offer h2, .pm-num span, .pmm-award p, .pmm-photo figcaption, .result')) {
+    if (seen(n) && n.offsetWidth > 1 && getComputedStyle(n).display !== 'inline' && (n.scrollWidth > n.clientWidth + 1 || (n.scrollHeight > n.clientHeight + 2 && !n.matches('.pm-num span, .pm-pick')))) wrong.push(`"${n.textContent.trim().slice(0, 40)}" is cut: ${n.scrollWidth} × ${n.scrollHeight} in ${n.clientWidth} × ${n.clientHeight}`);
+  }
+  for (const n of wrap.querySelectorAll('.pm-trick, .pm-news')) if (seen(n)) for (const m of wrap.querySelectorAll('.pm-name, .pm-relics .pm-one, .pm-pets .pm-num, .pm-foes .pm-num, .pm-bar .pm-btn')) {
+    if (!seen(m)) continue;
+    const a = n.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    if (over > 3 && n.textContent) wrong.push(`"${n.textContent.slice(0, 30)}" lies ${Math.round(over)} px on ${say(m)}`);
+  }
+  for (const n of wrap.querySelectorAll('.pm-vs')) if (seen(n)) for (const m of wrap.querySelectorAll('.pm-lane .pm-num, .pm-big .pm-num')) {
+    if (!seen(m)) continue;
+    const a = n.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    if (over > 5) wrong.push(`an arrow lies ${Math.round(over)} px on the ${m.textContent} of ${say(m.closest('.pm-one'))}`);
+  }
+  const raft = wrap.querySelector('.pm-beach .pm-one');
+  if (raft && seen(raft)) for (const m of wrap.querySelectorAll('.pm-lane :is(.pm-one__stand, .pm-num, .pm-one__type i)')) {
+    if (!seen(m)) continue;
+    const a = raft.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    if (over > 9) wrong.push(`the raft lies ${Math.round(over)} px on ${say(m.closest('.pm-one'))} (${m.className})`);
+  }
+  for (const n of wrap.querySelectorAll('.pm-lane :is(.pm-one__deal, .pm-one__flag)')) if (seen(n)) for (const m of wrap.querySelectorAll('.pm-lane .pm-num, .pm-big .pm-num')) {
+    if (!seen(m)) continue;
+    const a = n.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    if (over > 5) wrong.push(`what is wanted lies ${Math.round(over)} px on the ${m.textContent} of ${say(m.closest('.pm-one'))}`);
+  }
+  if (wrap.dataset.phase === 'half') for (const n of wrap.querySelectorAll('.pm-market.is-mine .is-food')) if (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) wrong.push(`the words of ${say(n)} are cut`);
+  const page = wrap.querySelector('.pmm-end__page');
+  if (page && page.scrollHeight > page.clientHeight + 1 && (page.clientHeight > 330 || getComputedStyle(page).overflowY !== 'auto')) wrong.push(`the page of the end scrolls: ${page.scrollHeight} in ${page.clientHeight}`);
+  return [...new Set(wrong)];
+}
+
+// ---------------------------------------------------------------- the parts
+
+const parts = {
+  'a whole run, played by hand on both pages': async (t) => {
+    const g = await pair(t, { width: 1280, height: 800, query: '&seed=first' });
+    let s = await both(g), fights = 0;
+    assert.equal(s.phase, 'starter');
+    while (s.phase !== 'over') {
+      await compare(g, s);
+      if (s.offer.length) { for (const [seat, a] of advise(s).acts) s = await act(g, s, seat, a); continue; }
+      s = await advised(g, s);
+      await compare(g, s);
+      if (s.phase === 'camp') fights++;
+      if (['camp:0', 'camp:4', 'half:5', 'camp:7'].includes(`${s.phase}:${s.day}`)) await snap(g.seats[1], `run-${s.phase}-${s.day}`);
+      s = await battle(g, s);
+    }
+    assert.equal(s.hearts, s.won ? s.hearts : 0);
+    assert.ok(s.hearts <= heartsOf(s.level) && floorOf(s.day) <= 3);
+    for (const seat of g.seats) {
+      await seat.bringToFront();
+      await seat.waitForSelector(`${at('pm-end')}[data-now="done"]`, { timeout: 60000 }); // the photo and the awards
+      assert.equal(await seat.locator('[data-testid="result-title"]').innerText(), s.won ? 'You made it!' : 'The run is over');
+      assert.equal(await seat.evaluate(() => window.__played.length), fights, 'every fight was played back to its end');
+    }
+    await snap(g.seats[0], 'run-over');
+    assert.ok(again < 6, `${again} clicks did nothing`);
+  },
+
+  'after a won run the next level is one press away': async (t) => {
+    const g = await pair(t, { width: 390, height: 844 }), won = moment((x) => x.phase === 'over' && x.won), lost = moment((x) => x.phase === 'over' && !x.won, 5), [me, friend] = g.seats, next = (page) => page.locator(at('play-next'));
+    await both(g);
+    for (const [s, label] of [[lost, null], [{ ...won, level: 5 }, null], [won, 'Level 2']]) {
+      await put(g, s);
+      await friend.reload(); await ready(friend); // a match has only one end
+      for (const page of g.seats) {
+        await page.bringToFront();
+        await page.waitForSelector(`${at('pm-end')}[data-now="done"]`, { timeout: 60000 });
+        assert.deepEqual([await next(page).isVisible(), await page.locator(at('play-again')).isVisible()], [!!label, true], `level ${s.level}, ${s.won ? 'won' : 'lost'}`);
+        if (label) assert.equal(await next(page).innerText(), label);
+      }
+    }
+    await snap(friend, 'next-level');
+    await next(friend).click();
+    for (const page of g.seats) await page.waitForFunction(() => window.__mp?.state?.phase === 'starter' && window.__mp.state.level === 2 && window.__mp.api.options.level === '2', null, { timeout: 10000 });
+    assert.deepEqual(await stateOf(me), await stateOf(friend));
+  },
+
+  'a reload of either page at any moment': async (t) => {
+    const names = ['starter:0', 'picked:starter:0', 'relic:0', 'camp:1', 'picked:spoils:2', 'bought:4', 'half:5', 'spoils:5', 'camp:6', 'over:0'], g = await pair(t, { width: 1280, height: 800 }), run = record(1, ...names);
+    await both(g);
+    for (const name of names) {
+      const s = await put(g, run[name]); // the page of the host has just been loaded again
+      await compare(g, s);
+      await g.seats[1].reload();
+      await ready(g.seats[1]);
+      assert.deepEqual(await both(g, s.last.n), s, `${name} after a reload of the guest`);
+      await compare(g, s);
+      const id = s.offer.find((x) => !s.picks.includes(x)), a = id ? { type: 'pick', id } : { type: 'roll', n: s.teams[1].shop.n };
+      if (reduce(s, a, { seat: 1, now: 0 }) !== s) await act(g, s, 1, a); // and both go on
+    }
+    // In the middle of a fight. Whoever comes back sees it from the beginning, and the other one does not notice
+    for (const [name, back] of [['bought:3', 1], ['bought:2', 1], ['bought:3', 0]]) {
+      let s = await put(g, run[name]);
+      for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+      await g.seats[back].bringToFront();
+      await g.seats[back].reload();
+      await ready(g.seats[back]);
+      for (const seat of g.seats) await shows(seat, s.phase);
+      await compare(g, s);
+    }
+    // After one that was lost: what it was like is still there, and then comes the next morning
+    let s = await put(g, weak(run['bought:3'], 2));
+    for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+    assert.equal(s.battle.won, false);
+    for (const page of g.seats) { await shows(page, 'lost'); await page.reload(); await ready(page); await shows(page, 'lost'); assert.match(await page.locator(at('verdict')).innerText(), /stronger[^]*health/); await click(page, 'next'); }
+    await compare(g, s);
+    // And the last heart
+    s = await put(g, weak(run['bought:3'], 1));
+    for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+    assert.deepEqual([s.phase, s.won], ['over', false]);
+    for (const page of g.seats) { await page.bringToFront(); await page.waitForSelector(`${at('pm-end')}[data-now="done"]`, { timeout: 60000 }); await page.reload(); await ready(page); await page.waitForSelector(`${at('pm-end')}[data-now="done"]`, { timeout: 60000 }); assert.equal(await page.locator('[data-testid="result-title"]').innerText(), 'The run is over'); }
+  },
+
+  'a finger: whatever is marked can be tapped, and dragging does the same': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true }), [me] = g.seats;
+    await both(g);
+    let s = await put(g, moment((x) => x.phase === 'camp' && x.day === 3 && x.teams[1].line.length < ROOM - 1 && x.teams[0].line.length > 1 && x.teams[0].line.length < ROOM && x.teams[0].gold > 5 && x.teams[0].relics.length > 0 && x.teams[0].shop.foods.some(Boolean), 5));
+    await compare(g, s);
+    await me.bringToFront();
+    const hand = await finger(me), here = (id) => middle(me, id), next = async (a) => { const n = reduce(s, a, { seat: 0, now: 0 }); assert.notEqual(n, s, JSON.stringify(a)); assert.deepEqual(await both(g, n.last.n), n, JSON.stringify(a)); s = n; await settled(me); };
+    const pet = s.teams[0].shop.pets.find((p) => p && s.teams[1].line.length < ROOM), at0 = s.teams[0].shop.pets.indexOf(pet);
+    // From my shop straight into the line of my friend
+    const place = s.teams[1].line.length;
+    await hand.drag(await here(`shop-mine-${at0}`), await here(`spot-theirs-${place}`));
+    await next({ type: 'buy', u: pet.u, seat: 1, at: place });
+    // Letting go of something where there is no place for it: it goes back
+    const before = JSON.stringify(s), home = await here('pet-mine-0');
+    await hand.drag(home, [195, 60]);
+    await settled(me);
+    assert.equal(JSON.stringify(await stateOf(me)), before);
+    assert.equal(await me.evaluate((r) => document.querySelector(r).matches('.is-choosing, :has(.is-dragged)'), ROOT), false);
+    assert.ok(Math.hypot(...(await here('pet-mine-0')).map((v, i) => v - home[i])) < 2, 'it is back in its place');
+    // The first one of mine changes its place with the last one, and the last one goes to the shop and is sold
+    const line = () => s.teams[0].line, [first] = line(), end = line().length - 1, last = line()[end];
+    await hand.drag(await here('pet-mine-0'), await here(`pet-mine-${end}`));
+    await next({ type: 'move', u: first.u, ...(canMatch(last, first) ? { onto: last.u } : { seat: 0, at: end }) });
+    const gone = line().at(-1);
+    await hand.drag(await here(`pet-mine-${line().length - 1}`), await here('shop-mine'));
+    await next({ type: 'sell', u: gone.u });
+    // Whoever looks at one after the other moves nothing: neither pets, nor food, nor a relic
+    const card = () => me.evaluate((r) => document.querySelector(`${r} .pm-tip:not([hidden]) b`)?.textContent ?? '', ROOT), chosen = () => me.evaluate((r) => document.querySelector(`${r} .is-chosen`)?.dataset.u ?? '', ROOT), still = JSON.stringify(s);
+    const looked = [`shop-mine-${s.teams[0].shop.pets.findIndex(Boolean)}`, 'pet-mine-0', 'pet-theirs-0', 'pet-mine-0', `food-mine-${s.teams[0].shop.foods.findIndex(Boolean)}`, 'pet-mine-0', 'pet-theirs-0', `relic-${s.teams[0].relics[0].id}`, 'lane-theirs'];
+    const marked = (id) => me.locator(`${at(id)}.is-target`).count();
+    for (const id of looked) { if (await marked(id)) await hand.tap(await onGround(me, 'lane-mine')); await hand.tap(id === 'lane-theirs' ? await onGround(me, id) : await here(id)); if (id !== 'lane-theirs') { assert.ok(await card(), `${id} says what it is`); assert.equal(await chosen(), await me.locator(at(id)).getAttribute('data-u')); }
+      if (id.startsWith('food')) { // everybody who can have it shows what it would bring, and nobody else
+        const { u } = s.teams[0].shop.foods.find(Boolean), who = s.teams.flatMap((x) => x.line).filter((p) => reduce(s, { type: 'feed', u, to: p.u }, { seat: 0, now: 0 }) !== s).map((p) => p.u).sort();
+        assert.ok(who.length > 0);
+        for (const what of ['.is-target', ':has(.pm-one__gift:not(:empty))']) assert.deepEqual(await me.evaluate(([r, w]) => [...document.querySelectorAll(`${r} .pm-pets .pm-one${w}`)].map((n) => n.dataset.u).sort(), [ROOT, what]), who, what);
+      } }
+    assert.deepEqual([JSON.stringify(await stateOf(me)), await chosen(), await card()], [still, '', ''], 'nothing has moved, and the ground lets go');
+    // A tap on whoever is marked: a food is eaten, and a pet from my shop matches its twin, here and over there
+    const food = s.teams[0].shop.foods.findIndex(Boolean), eats = s.teams[0].line.findIndex((p) => reduce(s, { type: 'feed', u: s.teams[0].shop.foods[food].u, to: p.u }, { seat: 0, now: 0 }) !== s), meal = { type: 'feed', u: s.teams[0].shop.foods[food].u, to: s.teams[0].line[eats].u };
+    await hand.tap(await here(`food-mine-${food}`)); await hand.tap(await here(`pet-mine-${eats}`)); await next(meal);
+    for (const seat of [0, 1]) {
+      const n = structuredClone(s), i = n.teams[0].shop.pets.findIndex((x) => !x), k = n.teams[seat].line.findIndex((p) => p.steps < 2), twin = n.teams[seat].line[k], side = seat ? 'theirs' : 'mine';
+      n.teams[0].shop.pets[i] = { u: `p9.${seat}.9.${i}`, id: twin.id, atk: 3, hp: 5, steps: 0, pinned: false }; n.teams[0].gold = 9; n.last.n += 1; // where the one lay that I have just bought
+      s = await put(g, n);
+      await me.bringToFront();
+      const { u } = s.teams[0].shop.pets[i];
+      await hand.tap(await here(`shop-mine-${i}`));
+      // The card lies over something. A finger on it closes it, and nothing below it notices
+      const held = JSON.stringify(s), box = await me.locator(`${ROOT} .pm-tip`).boundingBox();
+      await hand.tap([box.x + box.width - 12, box.y + box.height - 12]);
+      assert.deepEqual([await card(), await chosen(), JSON.stringify(await stateOf(me))], ['', u, held], 'the card only closes');
+      assert.equal(await me.locator(at(`pet-${side}-${k}`)).getAttribute('data-aim'), 'match');
+      await hand.tap(await here(`pet-${side}-${k}`)); await next({ type: 'buy', u, onto: twin.u });
+      assert.deepEqual([await chosen(), await card()], ['', '']);
+    }
+    const quiet = JSON.stringify(s);
+    // A ring on the ground takes it, the air above does not
+    const [walks] = line(), spot = `spot-mine-${line().length}`;
+    await hand.tap(await here('pet-mine-0'));
+    const [rx, ry] = await ring(me, spot), above = (await me.locator(at(spot)).boundingBox()).y + 6;
+    await hand.tap([rx, above]);
+    assert.deepEqual([JSON.stringify(await stateOf(me)), await chosen()], [quiet, ''], 'above a ring there is nothing');
+    await hand.tap(await here('pet-mine-0')); await hand.tap([rx, ry]);
+    await next({ type: 'move', u: walks.u, seat: 0, at: line().length - 1 });
+    // A purse stays in the hand: every further tap over there sends one more coin
+    await hand.tap(await here('gold-mine'));
+    for (let i = 0; i < 2; i++) { await hand.tap(await onGround(me, 'lane-theirs')); await next({ type: 'coin', morning: s.morning }); assert.equal(await me.evaluate((r) => document.querySelector(`${r} .pm-purse.is-chosen`)?.dataset.testid, ROOT), 'gold-mine'); }
+    await hand.tap(await onGround(me, 'lane-mine'));
+    // Over there with a relic. What has come over today stays, and says so
+    const relic = s.teams[0].relics.find((r) => reduce(s, { type: 'give', id: r.id }, { seat: 0, now: 0 }) !== s);
+    await hand.tap(await here(`relic-${relic.id}`)); await me.waitForSelector(`${at('spot-relic')}.is-target`); await hand.tap(await here('spot-relic')); await next({ type: 'give', id: relic.id });
+    const hers = s.teams[1].line.find((p) => p.sent), friend = await finger(g.seats[1]), says = (page) => page.waitForFunction((r) => document.querySelector(`${r} .pm-pop.is-no`)?.textContent, ROOT, { timeout: 4000 }).then((x) => x.jsonValue());
+    await g.seats[1].bringToFront();
+    await friend.drag(await middle(g.seats[1], `[data-testid^="pet-mine"][data-u="${hers.u}"]`), await onGround(g.seats[1], 'lane-theirs'));
+    assert.match(await says(g.seats[1]), /over today/);
+    assert.deepEqual(await stateOf(me), s);
+    await me.bringToFront();
+    const mine = s.teams[0].shop.pets.find(Boolean);
+    assert.ok(mine);
+    await hand.tap(await here(`shop-mine-${s.teams[0].shop.pets.indexOf(mine)}`)); await hand.tap(await here('pin')); await next({ type: 'pin', u: mine.u });
+    // A tap on a wild one tells who is strong against it, and changes nothing
+    await hand.tap(await here(s.foes.together ? 'foe-big' : 'foe-mine-0'));
+    await me.waitForSelector(`${ROOT}.is-asking .pm-tip:not([hidden])`);
+    await hand.tap(await here('news').catch(() => [195, 60]));
+    assert.equal(await me.evaluate((r) => document.querySelector(r).matches('.is-asking'), ROOT), false);
+    // My friend does something while I hold one of mine: it stays under my finger
+    const held = line()[0], [x, y] = await here('pet-mine-0'), to = [x - 60, y - 70];
+    await hand.down([x, y]); await hand.move(to);
+    await g.seats[1].evaluate(() => { const { api, state } = window.__mp; api.dispatch({ type: 'roll', n: state.teams[1].shop.n }); });
+    await me.waitForFunction((n) => window.__mp.state.last.n > n, s.last.n);
+    await settled(me);
+    const now = await middle(me, `${named(held.u)} .pm-one__stand`);
+    assert.ok(Math.hypot(now[0] - to[0], now[1] - to[1]) < 40, `it is still under the finger, ${now.map((v, i) => Math.round(v - to[i]))} away`);
+    await hand.move([195, 60]); await hand.up();
+    s = await both(g, s.last.n + 1);
+    await compare(g, s);
+    assert.deepEqual(await me.evaluate(() => [scrollX, scrollY, document.scrollingElement.scrollTop]), [0, 0, 0], 'nothing has scrolled');
+  },
+
+  'the keyboard alone': async (t) => {
+    const g = await pair(t, { width: 1280, height: 800 }), run = record(5, 'bought:3', 'spoils:3'), [me] = g.seats, key = async (...keys) => { for (const k of keys) { await me.keyboard.press(k); await pause(20); } };
+    const morning = (there) => moment((x) => x.phase === 'camp' && x.day === 3 && there(x.teams[1].line.length) && x.teams[0].line.length > 0 && x.teams[0].line.length < ROOM && x.teams[0].gold > 3 && x.teams[0].shop.pets.some(Boolean), 5);
+    await both(g);
+    let s = await put(g, morning((n) => n < ROOM));
+    await compare(g, s);
+    await me.bringToFront();
+    const focus = (id) => me.locator(at(id)).focus(), focused = () => me.evaluate(() => { const { u, testid } = document.activeElement.dataset; return u ?? testid ?? document.activeElement.tagName; });
+    const next = async (a) => { const n = reduce(s, a, { seat: 0, now: 0 }); assert.notEqual(n, s, JSON.stringify(a)); assert.deepEqual(await both(g, n.last.n), n, JSON.stringify(a)); s = n; };
+    await me.evaluate(() => document.activeElement.blur());
+    await key('ArrowDown');
+    assert.equal(await me.evaluate((r) => document.activeElement.matches(`${r} .pm-market.is-mine .pm-one`), ROOT), true, 'the first arrow key goes to my shop, past the buttons of the page');
+    await key('Escape');
+    // What is held keeps the focus and its card, until an arrow goes to a place for it. Escape puts it down, and closes the card
+    const pet = s.teams[0].shop.pets.find(Boolean), i = s.teams[0].shop.pets.indexOf(pet);
+    await focus(`shop-mine-${i}`);
+    await key('Enter');
+    assert.deepEqual([await focused(), await me.evaluate((r) => [document.querySelector(r).matches('.is-choosing'), document.querySelector(`${r} .pm-tip`).hidden], ROOT)], [pet.u, [true, false]], 'the focus stays with what I hold');
+    await key('ArrowUp');
+    assert.equal(await me.evaluate((r) => document.activeElement.matches(`${r} .is-target`), ROOT), true, 'the focus is on a place for it');
+    await key('Escape');
+    assert.deepEqual([await focused(), await me.evaluate((r) => [document.querySelector(r).matches('.is-choosing'), document.querySelector(`${r} .pm-tip`).hidden], ROOT)], [pet.u, [false, true]]);
+    // Into a line, and from there over to my friend with the arrow keys
+    await key('Enter', 'ArrowUp', 'Enter');
+    s = await both(g, s.last.n + 1);
+    assert.deepEqual([s.log.at(-1).type, s.log.at(-1).u], ['buy', pet.u]);
+    await shows(me, s.phase);
+    const mine = s.teams[0].line[0];
+    await focus('pet-mine-0'); await key('Enter');
+    let path;
+    const climb = async () => {
+      const there = () => /^spot-theirs/.test(path.at(-1)) || s.teams[1].line.some((p) => p.u === path.at(-1));
+      path = [await focused()];
+      while (!there() && path.length < 7) { await key('ArrowUp'); path.push(await focused()); }
+      assert.ok(there(), `the arrow goes up to the other board: ${path}`);
+    };
+    await climb();
+    await key('Enter');
+    s = await both(g, s.last.n + 1);
+    assert.ok(s.log.at(-1).u === mine.u && !s.teams[0].line.some((p) => p.u === mine.u), `it went up to the other board: ${path}, ${JSON.stringify(s.log.at(-1))}`);
+    await shows(me, s.phase);
+    // A coin, a pin, a sale
+    if (s.teams[0].gold) { await focus('gold-mine'); await key('Enter', 'ArrowUp'); assert.equal(await focused(), 'lane-theirs'); await key('Enter'); await next({ type: 'coin', morning: s.morning }); await key('Escape'); }
+    const other = s.teams[0].shop.pets.find(Boolean);
+    if (other) { await focus(`shop-mine-${s.teams[0].shop.pets.indexOf(other)}`); await key('Enter'); await focus('pin'); await key('Enter'); await next({ type: 'pin', u: other.u }); assert.equal(await focused(), other.u); }
+    const sold = s.teams[0].line.at(-1);
+    await focus(`pet-mine-${s.teams[0].line.length - 1}`); await key('Enter'); await focus('sell'); await key('Enter'); await next({ type: 'sell', u: sold.u });
+    // Without room over there Enter offers mine for theirs
+    s = await put(g, morning((n) => n === ROOM));
+    await me.bringToFront();
+    await focus('pet-mine-0'); await key('Enter');
+    await climb();
+    await key('Enter');
+    await next({ type: 'offer', u: s.teams[0].line[0].u, for: path.at(-1) });
+    await key('Escape');
+    // The evening, the fight, and what comes after it
+    s = await put(g, run['bought:3']);
+    await shows(me, 'camp');
+    s = await act(g, s, 1, { type: 'ready', on: true, morning: s.morning });
+    await me.bringToFront();
+    await focus('ready'); await key('Enter'); await next({ type: 'ready', on: true, morning: s.morning });
+    await me.waitForSelector(`${ROOT}[data-mode="fight"][data-awake="true"]`, { timeout: 5000 }).then(async () => { await click(g.seats[1], 'skip'); await me.bringToFront(); await focus('skip'); await key('Enter'); }).catch(() => {}); // it may be over already. It ends when both want that
+    await shows(me, 'spoils');
+    await settled(me);
+    assert.match(await focused(), /^pick-/, 'the first thing on the table has the focus');
+    await key('ArrowRight', 'Enter');
+    s = await both(g, s.last.n + 1);
+    assert.equal(s.picks[0], s.offer[1]);
+  },
+
+  'a late click does nothing else': async (t) => {
+    const g = await pair(t, { width: 1280, height: 800, speed: 1 }), run = record(5, 'camp:3', 'bought:3', 'spoils:3'), [me, friend] = g.seats, many = async ([x, y], ms) => { for (const end = Date.now() + ms; Date.now() < end; await pause(45)) await me.mouse.click(x, y); };
+    await both(g);
+    const latest = (s) => s.log.at(-1).id, mine = (s, since) => s.log.filter((e) => e.seat === 0 && e.id > since).map((e) => e.type); // what I have done since then
+    // My friend is ready. I press the button, and press again
+    let s = await put(g, run['bought:3']);
+    s = await act(g, s, 1, { type: 'ready', on: true, morning: s.morning });
+    await shows(me, 'camp');
+    await me.mouse.dblclick(...await middle(me, 'ready'));
+    s = await both(g, s.last.n + 1);
+    assert.deepEqual([s.battle.morning, await me.locator(ROOT).getAttribute('data-mode')], [run['bought:3'].morning, 'fight'], 'the fight has begun, and is not skipped at once');
+    // Skip, again and again: nothing is taken from the table that comes there
+    await friend.bringToFront();
+    await friend.waitForSelector(`${ROOT}[data-mode="fight"][data-awake="true"]`);
+    await click(friend, 'skip');
+    assert.deepEqual([await friend.locator(ROOT).getAttribute('data-mode'), await friend.locator(at('skip')).getAttribute('aria-pressed')], ['fight', 'true'], 'it ends when both want that');
+    await me.bringToFront();
+    await me.waitForSelector(`${ROOT}[data-mode="fight"][data-awake="true"]`);
+    await many(await middle(me, 'skip'), 600);
+    assert.deepEqual(mine(await stateOf(me), latest(s)), [], 'after the fight');
+    // The other one takes something as well, and I keep pressing where my card was
+    await shows(me, 'spoils');
+    await me.locator(at(`pick-${s.offer[1]}`)).waitFor();
+    await pause(700);
+    const card = await middle(me, `pick-${s.offer[1]}`);
+    await me.mouse.click(...card);
+    s = await both(g, s.last.n + 1);
+    const taken = latest(s);
+    await friend.evaluate((a) => window.__mp.api.dispatch(a), { type: 'pick', id: s.offer[0] });
+    await many(card, 1200);
+    s = await both(g, s.last.n + 1);
+    assert.deepEqual(mine(s, taken), [], 'the table has gone, and nothing on the page behind it was pressed');
+    // Sell: then the button to roll is in the same place
+    s = await put(g, run['bought:3']);
+    await shows(me, 'camp');
+    await click(me, `pet-mine-${s.teams[0].line.length - 1}`);
+    await me.mouse.dblclick(...await middle(me, 'sell'));
+    s = await both(g, s.last.n + 1);
+    await pause(300);
+    assert.equal((await stateOf(me)).log.at(-1).type, 'sell');
+    // What I press is bought by my friend before I let go
+    s = await put(g, moment((x) => x.phase === 'camp' && x.day === 3 && x.teams[1].line.length < ROOM && x.teams[1].gold > 5 && x.teams[1].shop.pets.some(Boolean), 5));
+    await shows(me, 'camp');
+    const there = s.teams[1].shop.pets.findIndex(Boolean), [px, py] = await middle(me, `shop-theirs-${there}`);
+    await me.mouse.move(px, py); await me.mouse.down();
+    await friend.evaluate(([u, at]) => window.__mp.api.dispatch({ type: 'buy', u, seat: 1, at }), [s.teams[1].shop.pets[there].u, s.teams[1].line.length]);
+    await me.waitForFunction((k) => window.__mp.state.last.n > k, s.last.n);
+    await me.mouse.up();
+    const after = await both(g, s.last.n + 1);
+    assert.deepEqual(mine(after, latest(s)), []);
+    await compare(g, after);
+  },
+
+  'what my friend is doing, and waiting for them': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true }), run = record(1, 'camp:0'), [me, friend] = g.seats;
+    await both(g);
+    let s = await put(g, run['camp:0']);
+    await compare(g, s);
+    await me.bringToFront();
+    // Whoever has chosen something sees where it can go: its card does not lie on the places
+    for (const [i, x] of s.teams[0].shop.pets.entries()) {
+      if (!x) continue;
+      await click(me, `shop-mine-${i}`);
+      await me.waitForSelector(`${ROOT} .pm-tip:not([hidden])`);
+      assert.deepEqual(await me.evaluate((r) => {
+        const c = document.querySelector(`${r} .pm-tip`).getBoundingClientRect(), inside = (n) => { const b = n.getBoundingClientRect(), px = b.x + b.width / 2, py = b.bottom - b.height * 0.2; return px > c.left && px < c.right && py > c.top && py < c.bottom; };
+        return [...document.querySelectorAll(`${r} .pm-lane.is-mine .pm-spot.is-target`)].filter(inside).map((n) => n.dataset.testid);
+      }, ROOT), [], `the card of number ${i} lies on a place`);
+      await me.keyboard.press('Escape');
+    }
+    // My friend drags something over to me. On my page it is on its way as well, and lands where I saw it
+    const hand = await finger(friend), n = s.teams[0].line.length, i = s.teams[1].shop.pets.findIndex(Boolean), pet = s.teams[1].shop.pets[i];
+    const peer = () => me.evaluate((r) => { const x = document.querySelector(`${r} .pm-peer`), m = new DOMMatrix(getComputedStyle(x).transform), b = x.parentElement.getBoundingClientRect(); return x.hidden ? null : [m.e + b.left, m.f + b.top]; }, ROOT);
+    const until = async (what, ok) => { for (const end = Date.now() + 4000; !(await ok()); await pause(30)) if (Date.now() > end) assert.fail(`${what}: ${await peer()}`); };
+    const near = (id) => async () => { const p = await peer(), m = await middle(me, id); return p && Math.hypot(p[0] - m[0], p[1] - m[1]) < 24; };
+    await friend.bringToFront();
+    await hand.down(await middle(friend, `shop-mine-${i}`));
+    await hand.move(await middle(friend, `spot-theirs-${n}`));
+    await until('what my friend holds is above my place', near(`spot-mine-${n}`));
+    await hand.up();
+    s = await both(g, s.last.n + 1);
+    assert.equal(s.teams[0].line.at(-1).u, pet.u);
+    await until('it has been let go', async () => !(await peer()));
+    // Whatever else comes this way is looked at, and nothing comes of it
+    const junk = [null, 7, 'x', [], {}, { u: {} }, { u: 'x'.repeat(1e5), a: 1 }, { u: '__proto__', a: { onto: 'constructor' } }, { u: 'coin', a: { type: 'coin' }, d: 1 }, { u: 'coin', a: { type: 'sell' }, d: true },
+      ...[1, 'x', [], { type: 'move', seat: 9, at: -1 }, { type: 'move', seat: 0, at: 1e9 }, { type: 'move', seat: '0', at: '0' }, { type: 'feed', to: '__proto__' }, { onto: { u: 1 } }, { type: 'move', seat: 0, at: 4 }].map((a) => ({ u: pet.u, a, d: true }))];
+    for (const m of junk) { await friend.evaluate((x) => window.__mp.api.send('pm.hand', x), m); await pause(20); }
+    await friend.evaluate(() => window.__mp.api.send('pm.hand', null));
+    await until('nothing is left of it', async () => !(await peer()));
+    await compare(g, s);
+
+    // I am ready and wait: the page says for whom, everything can be looked at, and I can change my mind
+    s = await act(g, s, 0, { type: 'ready', on: true, morning: s.morning });
+    assert.match(await me.locator(`${at('news')}:visible`).innerText(), /not ready yet/);
+    await click(me, 'pet-mine-0');
+    await me.waitForSelector(`${ROOT} .pm-tip:not([hidden])`);
+    await me.keyboard.press('Escape');
+    s = await act(g, s, 0, { type: 'ready', on: false, morning: s.morning });
+    assert.equal(s.teams[0].ready, false);
+  },
+
+  'two full sides: one for the other': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true }), [me, friend] = g.seats;
+    await both(g);
+    const s0 = moment((x) => x.phase === 'camp' && x.day === 4 && x.teams.every((y) => y.line.length > 1), 5), many = (seat) => Array.from({ length: ROOM }, (_, i) => ({ ...s0.teams[seat].line[0], u: `n${seat}.${i}`, id: ['finlet', 'squoak', 'snipkin', 'beatkin', 'cinderpaw'][(i + seat * 2) % 5], steps: 0, sent: false }));
+    let s = await put(g, { ...s0, teams: s0.teams.map((x, i) => ({ ...x, line: many(i), wish: null, offer: null })) });
+    await compare(g, s);
+    const mine = s.teams[0].line[3], hers = s.teams[1].line.find((p) => p.id !== mine.id), [a, b] = [await finger(me), await finger(friend)];
+    // I let go of mine on one of hers: the face of mine stands there on both pages
+    await me.bringToFront();
+    await a.drag(await middle(me, named(mine.u)), await middle(me, named(hers.u)));
+    s = await both(g, s.last.n + 1);
+    assert.deepEqual(s.teams[0].offer, { u: mine.u, for: hers.u });
+    for (const page of g.seats) assert.equal(await page.locator(`${named(hers.u)} .pm-one__deal .pm-art`).getAttribute('data-creature'), mine.id);
+    // I take it back, and offer it again
+    await a.tap(await middle(me, named(mine.u))); await a.tap(await middle(me, 'swap'));
+    s = await both(g, s.last.n + 1);
+    assert.equal(s.teams[0].offer, null);
+    await a.drag(await middle(me, named(mine.u)), await middle(me, named(hers.u)));
+    s = await both(g, s.last.n + 1);
+    // She looks at it, says yes, and the two change places
+    await friend.bringToFront();
+    await settled(friend);
+    await b.tap(await middle(friend, named(hers.u)));
+    assert.match(await friend.locator(`${ROOT} .pm-tip`).innerText(), /Ana offers/);
+    await b.tap(await middle(friend, 'swap'));
+    s = await both(g, s.last.n + 1);
+    assert.deepEqual([s.log.at(-1).type, s.teams[1].line.some((p) => p.u === mine.u && p.sent), s.teams[0].line.some((p) => p.u === hers.u && p.sent), s.teams[0].offer], ['swap', true, true, null]);
+    await compare(g, s);
+    for (const page of g.seats) for (const u of [mine.u, hers.u]) assert.equal(await page.locator(`${named(u)} .pm-one__came svg`).count(), 1, 'whoever has come over today says so');
+    // Nobody goes over twice a day
+    await friend.bringToFront();
+    await settled(friend);
+    // The words stand there only for a moment, and here the playback is fast: the page itself writes down what it says
+    await friend.evaluate((r) => { window.__said = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('is-no')) window.__said.push(n.textContent); }).observe(document.querySelector(r), { childList: true, subtree: true }); }, ROOT);
+    await b.drag(await middle(friend, named(mine.u)), await middle(friend, named(s.teams[0].line[0].u)));
+    await friend.waitForFunction(() => window.__said.some((x) => /over today/.test(x)), null, { timeout: 15000 });
+    assert.deepEqual(await stateOf(friend), s);
+  },
+
+  'how a fight ends stays a secret until it is over': async (t) => {
+    const g = await pair(t, { width: 1280, height: 800, speed: 1 }), run = record(1, 'bought:0', 'bought:1', 'bought:2'), [me, friend] = g.seats;
+    await both(g);
+    const top = (page) => page.evaluate((r) => { const q = (x) => document.querySelector(`${r} ${x}`), all = (x) => document.querySelectorAll(`${r} ${x}`).length; return { done: all('.pm-stop.is-done'), hearts: all('.pm-hearts i:not(.is-gone)'), count: q('.pm-count').textContent, mode: document.querySelector(r).dataset.mode, seats: [...document.querySelectorAll('[data-testid^="seat-"]')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()) }; }, ROOT);
+    const begin = async (state) => {
+      let s = await put(g, state);
+      const a = { type: 'ready', on: true, morning: s.morning };
+      for (const [seat, page] of g.seats.entries()) { await shows(page, 'camp'); s = reduce(s, a, { seat, now: 0 }); await page.evaluate((x) => window.__mp.api.dispatch(x), a); }
+      s = await both(g, s.last.n);
+      for (const page of g.seats) await page.waitForSelector(`${ROOT}[data-mode="fight"]`, { timeout: 8000 });
+      return s;
+    };
+    for (const [name, state] of [['won', run['bought:0']], ['lost', weak(run['bought:1'], 3)]]) {
+      const before = await (async () => { const s = await put(g, state); await compare(g, s); return top(me); })(), s = await begin(state);
+      assert.equal(s.battle.won, name === 'won');
+      for (const page of g.seats) { await page.bringToFront(); await pause(500); const now = await top(page); assert.deepEqual([now.mode, now.done, now.hearts, now.count], ['fight', before.done, before.hearts, before.count], `${name}: nothing at the top has changed yet`); assert.ok(!now.seats.some((x) => /choosing|shopping/.test(x)), `${name}: ${now.seats}`); }
+      // Whoever comes back in the middle of it sees it from the beginning
+      for (const page of g.seats) {
+        await page.reload(); await ready(page);
+        await page.waitForSelector(`${ROOT}[data-mode="fight"][data-awake="true"]`, { timeout: 15000 });
+        const now = await top(page);
+        assert.deepEqual([now.done, now.hearts, now.count], [before.done, before.hearts, before.count], `${name}: neither after a reload`);
+      }
+      for (const page of g.seats) { await page.bringToFront(); await click(page, 'skip'); } // it ends when both want that
+      for (const page of g.seats) { await page.bringToFront(); await shows(page, name === 'won' ? 'spoils' : 'lost'); const now = await top(page); assert.deepEqual([now.done, now.hearts], name === 'won' ? [before.done + 1, before.hearts] : [before.done, before.hearts - 1]); }
+      // And whoever has seen it does not see it again
+      await friend.reload(); await ready(friend); await shows(friend, name === 'won' ? 'spoils' : 'lost');
+      if (name === 'lost') for (const page of g.seats) await click(page, 'next');
+    }
+  },
+
+  'with the sound off': async (t) => {
+    const g = await pair(t, { width: 1280, height: 800, muted: true }), run = record(1, 'bought:2'), heard = () => Promise.all(g.seats.map((p) => p.evaluate(() => window.__heard)));
+    await both(g);
+    let s = await put(g, run['bought:2']);
+    s = await battle(g, s);
+    assert.deepEqual(await heard(), [0, 0], 'nothing sounds');
+    // And with it on again: so that this part knows what it is listening to
+    await g.seats[0].bringToFront();
+    await g.seats[0].locator('[data-testid="toggle-sound"]').click();
+    await click(g.seats[0], 'ready');
+    await pause(400);
+    assert.ok((await heard())[0] > 0, 'it sounds again');
+  },
+
+  'everything fits, on every screen and beside the chat': async (t) => {
+    const ours = ['starter:0', 'relic:0', 'camp:0', 'bought:2', 'half:5', 'spoils:6', 'over:0'], theirs = ['camp:4', 'bought:4', 'bought:7'], run = record(1, ...ours), hard = record(5, ...theirs), big = (s) => s.phase === 'camp' && s.foes.together && s.day % 3 === 1 && s.teams.every((x) => x.relics.length > 2), odd = { elite: moment(big), full: full(moment((s) => s.phase === 'camp' && s.day > 6 && s.teams.every((x) => x.shop.pets.filter(Boolean).length > 2))) }, touch = [[360, 640], [390, 664], [390, 844], [430, 932], [844, 390], [667, 375], [640, 360]], mouse = [[1024, 700], [1280, 720], [1440, 900], [1920, 1080], [2560, 1440], [768, 1024], [840, 760]], only = flag('size')?.split('=')[1].split('x').map(Number), wrong = [];
+    for (const [w, h] of [...touch, ...mouse]) {
+      if (only && (only[0] !== w || only[1] !== h)) continue;
+      const g = await pair(t, { width: w, height: h, touch: touch.some((s) => s[0] === w && s[1] === h) }), page = g.seats[1];
+      await both(g);
+      for (const [states, name] of [[run, 'starter:0'], [run, 'relic:0'], [run, 'camp:0'], [run, 'bought:2'], [hard, 'camp:4'], [hard, 'bought:4'], [run, 'half:5'], [run, 'spoils:6'], [hard, 'bought:7'], [odd, 'elite'], [odd, 'full'], [run, 'over:0']]) {
+        const s = await put(g, states[name]);
+        await shows(page, s.phase);
+        if (name === 'full') await compare(g, s); // nothing of it was thrown away on the way
+        if (s.phase === 'over') await page.waitForSelector(`${at('pm-end')}[data-now="done"]`, { timeout: 60000 });
+        await settled(page);
+        wrong.push(...(await page.evaluate(misfits, ROOT)).map((x) => `${w}x${h}, ${name}: ${x}`));
+        await snap(page, `fits-${w}x${h}-${name.replace(':', '-')}`);
+        if (name !== 'bought:4') continue;
+        await page.locator('[data-testid="chat"]').click();
+        await settled(page);
+        wrong.push(...(await page.evaluate(misfits, ROOT)).map((x) => `${w}x${h}, ${name}, with the chat: ${x}`));
+        await snap(page, `fits-${w}x${h}-chat`);
+        await page.locator('[data-testid="chat"], [data-testid="chat-close"]').last().click();
+      }
+      await t.contexts.pop().close();
+    }
+    assert.deepEqual(wrong, []);
+  },
+
+  'without movement': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true, reducedMotion: 'reduce', speed: 6 }), run = record(1, 'camp:2', 'bought:2', 'half:2', 'spoils:2', 'over:0');
+    const moving = (page) => page.evaluate((r) => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().duration > 1 && document.querySelector(r).contains(a.effect?.target)).map((a) => `${a.animationName ?? a.transitionProperty ?? 'animate'} on ${a.effect.target.getAttribute('class')}`), ROOT);
+    await both(g);
+    for (const name of ['starter:0', 'camp:2', 'half:2', 'spoils:2', 'over:0']) {
+      const s = await put(g, run[name]);
+      await compare(g, s);
+      await pause(500);
+      assert.deepEqual(await moving(g.seats[1]), [], `${name}: everything stands still`);
+    }
+    let s = await put(g, run['bought:2']);
+    s = await battle(g, s);
+    s = await battle(g, s);
+    for (const [seat, id] of s.offer.slice(0, 2).entries()) s = await act(g, s, seat, { type: 'pick', id });
+    await compare(g, s);
+    await pause(500);
+    assert.deepEqual(await moving(g.seats[0]), []);
+  },
+};
+
+// ---------------------------------------------------------------- run
+
+let failed = 0;
+const started = Date.now();
+const chosen = Object.entries(parts).filter(([name]) => !filters.length || filters.some((f) => name.includes(f)));
+if (!chosen.length) { console.error('No such part'); process.exit(2); }
+/** Two at a time: they do not share anything but the server. */
+await Promise.all((flag('one') ? [0] : [0, 1]).map(async (lane) => {
+  for (let i; (i = chosen.findIndex((c) => c)) >= 0;) {
+    const [name, run] = chosen[i];
+    chosen[i] = null;
+    if (lane) await pause(300);
+    const t = { problems: [], contexts: [] }, began = Date.now(), took = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
+    try {
+      await run(t);
+      for (const c of t.contexts) for (const page of c.pages()) for (const f of page.frames()) t.problems.push(...await f.evaluate(() => window.__drift ?? []).catch(() => []));
+      assert.deepEqual(t.problems, []);
+      console.log(`PASS  ${name}  (${took()})`);
+    } catch (err) {
+      failed++;
+      console.log(`FAIL  ${name}  (${took()})\n      ${String(err.stack ?? err).split('\n').slice(0, 60).join('\n      ')}${t.problems.length ? `\n      ${t.problems.slice(0, 4).join('\n      ')}` : ''}`);
+      if (shots) for (const [k, c] of t.contexts.entries()) for (const [j, p] of c.pages().entries()) await p.screenshot({ path: `${shots}/failed-${name.replace(/\W+/g, '-')}-${k}${j}.png` }).catch(() => {});
+    }
+    for (const c of t.contexts) await c.close();
+  }
+}));
+await browser.close();
+server.close();
+console.log(failed ? `\n${failed} FAILED` : `\nPackmates works on both seats (${Math.round((Date.now() - started) / 1000)} s)`);
+process.exit(failed ? 1 : 0);

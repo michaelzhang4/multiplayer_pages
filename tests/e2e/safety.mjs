@@ -11,7 +11,8 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const EVIL = '"><img src=x onerror="window.pwned=(window.pwned||0)+1">';
 let failed = 0, rooms = 0;
 
-async function room(game) {
+/** `state`: the match goes on from there. The host finds it in its storage, as after a reload. */
+async function room(game, state = null) {
   const ctx = await browser.newContext(), errors = { host: [], guest: [] }, code = `safetyroom${++rooms}`.replace(/[01]/g, '7');
   const open = async (role) => {
     const p = await ctx.newPage();
@@ -21,6 +22,14 @@ async function room(game) {
   };
   const host = await open('host'), guest = await open('guest');
   for (const p of [host, guest]) await p.waitForFunction(() => window.__mp?.state, null, { timeout: 15000 });
+  if (state) {
+    await host.addInitScript(() => {
+      const wanted = localStorage.getItem('test:state'), key = wanted && Object.keys(localStorage).find((k) => k.startsWith('mp:room:'));
+      if (key) { const saved = JSON.parse(localStorage.getItem(key)); saved.match.state = JSON.parse(wanted); localStorage.setItem(key, JSON.stringify(saved)); localStorage.removeItem('test:state'); }
+    });
+    await host.evaluate((s) => localStorage.setItem('test:state', s), JSON.stringify(state));
+    await host.reload();
+  }
   return { host, guest, errors, close: () => ctx.close() };
 }
 /** What got through: code that ran, and markup that was created. */
@@ -409,6 +418,78 @@ const checks = {
     assert.deepEqual(r.errors.host, []);
     await r.close();
   },
+  async 'a host that sends every kind of wrong state (Packmates)'() {
+    const r = await room('packmates'), run = await packmatesRun();
+    for (const p of [r.host, r.guest]) await p.waitForSelector('.g-packmates.pm');
+    await r.guest.evaluate(() => { // whatever goes wrong is written down together with the state that did it
+      window.wrong = {}; window.__mp.speed = 25;
+      const real = console.error, note = (what) => { const [first, ...where] = String(what).split('\n'); window.wrong[`${first} ${where.slice(0, 2).map((x) => x.replace(/\(.*\/|at /g, '').trim()).join(' < ')}`] ??= window.__mp.state?.probe ?? 'a whole state'; };
+      console.error = (...all) => { note(all.map((x) => x?.stack ?? x).join(' ')); real(...all); };
+      window.addEventListener('error', (e) => note(e.error?.stack ?? e.message)); window.addEventListener('unhandledrejection', (e) => note(e.reason?.stack ?? e.reason));
+    });
+    await r.host.evaluate(({ EVIL, run }) => {
+      const { transport, session, state: mine } = window.__mp, many = (v, n = 400) => Array(n).fill(v), names = Object.keys(run);
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const bad = [EVIL, null, -1, 1e300, 0.5, [], {}, many(EVIL), many({ u: EVIL, id: EVIL }), '__proto__', 'constructor', true, false, 'half', 'over', 'camp', 'spoils', 'cinderpaw', 'moonarch', 'mirror', 'coin', 's0', 3, 9];
+      let seed = 7, k = 0;
+      const random = (n) => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 3266489917) >>> 0; return seed % n; };
+      /** One to three places of an honest state, somewhere in it, are something else now. What it tells has only just happened. */
+      const spoiled = () => {
+        const name = names[random(names.length)], s = structuredClone(run[name]), said = [name];
+        for (let times = 1 + random(3); times; times--) {
+          let at = s, path = [];
+          for (;;) { const keys = Object.keys(at), key = keys[random(keys.length)]; path.push(key); if (at[key] && typeof at[key] === 'object' && Object.keys(at[key]).length && random(5)) { at = at[key]; continue; } at[key] = bad[random(bad.length)]; said.push(`${path.join('.')} = ${JSON.stringify(at[key])?.slice(0, 24)}`); break; }
+        }
+        if (Array.isArray(s.log)) for (const e of s.log) if (e && typeof e.id === 'string') e.id = `${e.id[0]}.${1000 + k * 20 + Number(e.id.slice(2)) % 20}`;
+        return { ...s, probe: said.join(', ') };
+      };
+      const whole = [...names.map((n) => leaves(run[n])), ...names.map((n) => ({ phase: run[n].phase })), ...names.map((n) => ({ ...run[n], teams: [], route: EVIL, foes: null, log: many({ id: '1.5', type: 'buy', u: 's0', did: many({ to: EVIL }) }) })), {}, [], EVIL, 5];
+      const send = (t, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'packmates', options: { level: EVIL }, round: 1, startingSeat: 0, v: 1e6 + k, n: 0, over: false, state });
+      /** As something that has just happened, which is told, and as a snapshot, which is shown at once. */
+      window.forge = async (times) => { for (let i = 0; i < times; i++, k++) { send(k % 5 ? 'view' : 'match', k < whole.length ? whole[k] : spoiled()); await new Promise((ok) => setTimeout(ok, 25)); } return k; };
+      window.goodAgain = () => { k++; send('match', mine); };
+    }, { EVIL, run });
+    for (let i = 0; i < 12; i++) {
+      await r.host.evaluate(() => window.forge(60));
+      await r.guest.waitForTimeout(150);
+      assert.deepEqual(await damage(r.guest), none);
+    }
+    assert.deepEqual(await r.guest.evaluate(() => window.wrong), {}, 'nothing has thrown');
+    assert.ok(await r.guest.evaluate(() => document.querySelectorAll('.g-packmates *').length) < 9000, 'no list was endless');
+    await r.host.evaluate(() => window.goodAgain());
+    const { offer } = await r.host.evaluate(() => window.__mp.state), pick = `[data-testid="pick-${offer[1]}"]`;
+    await r.guest.waitForSelector(pick);
+    await r.guest.waitForTimeout(1500);
+    await r.guest.click(pick); // and the game goes on
+    await r.host.waitForFunction((id) => window.__mp.state.picks[1] === id, offer[1]);
+    assert.deepEqual([await damage(r.guest), r.errors.guest], [none, []]);
+    await r.close();
+  },
+  async 'a guest that sends junk, and moves that are not theirs (Packmates)'() {
+    await junk('packmates');
+    const run = await packmatesRun(), r = await room('packmates', run['camp:3']), state = () => r.host.evaluate(() => JSON.stringify(window.__mp.state));
+    for (const p of [r.host, r.guest]) await p.waitForFunction(() => window.__mp?.state?.phase === 'camp');
+    const before = await state();
+    await r.guest.evaluate((EVIL) => {
+      const { api, state: s } = window.__mp, [theirs, mine] = s.teams, odd = [EVIL, null, undefined, -1, 1e9, 0.5, NaN, {}, [], [EVIL], '__proto__', 'constructor', '0', true];
+      const things = [...theirs.line, ...theirs.shop.pets, ...theirs.shop.foods, ...theirs.shop.eggs, ...theirs.shop.treats].filter(Boolean).map((x) => x.u), own = mine.line[0].u, foe = s.foes.boards[0][0].u;
+      const all = [];
+      for (const u of [...things, foe, ...odd]) all.push({ type: 'buy', u, seat: 1, at: 0 }, { type: 'buy', u, onto: own }, { type: 'move', u, seat: 1, at: 0 }, { type: 'sell', u }, { type: 'pin', u }, { type: 'feed', u, to: own }, { type: 'give', id: u });
+      for (const x of odd) all.push({ type: 'move', u: own, seat: x, at: 0 }, { type: 'move', u: own, onto: x }, { type: 'move', u: own, seat: 1, at: x ?? 99 }, { type: 'roll', n: x }, { type: 'coin', morning: x }, { type: 'ready', on: true, morning: x }, { type: 'ready', on: true, morning: s.morning - 1 }, { type: 'pick', id: x }, { type: 'please', u: x ?? EVIL }, { type: x }, x);
+      for (const { id } of theirs.relics) all.push({ type: 'give', id });
+      all.push({ type: 'pick', id: 'coins' }, { type: 'ready', on: true, morning: s.morning, half: true }, { type: 'pin', u: own }, { type: 'sell', u: foe }, { type: 'coin', morning: s.morning + 1 });
+      for (const a of all) { try { api.dispatch(a); } catch { /* it does not even leave the page */ } }
+      const t = window.__mp.transport, { match } = window.__mp.session; // and past its own page
+      for (const [i, a] of all.entries()) try { t.send({ t: 'act', id: `odd${i}`, m: match.id, a, action: a, seat: 0, n: i, v: 1 }); } catch { /* cannot be sent */ }
+      const holds = [null, ...odd, ...odd.map((x) => ({ type: x, seat: x, at: x, onto: x, to: x })), { type: 'move', seat: 1, at: 4 }, { type: 'coin', seat: EVIL }, { type: 'sell' }]; // what they seem to hold, see watch.js
+      for (const u of [own, things[0], foe, 'coin', ...odd]) for (const a of holds) for (const d of [true, EVIL]) try { t.send({ t: 'side', y: 'pm.hand', p: { u, a, d } }); } catch { /* cannot be sent */ }
+    }, EVIL);
+    await r.host.waitForTimeout(1200);
+    assert.equal(await state(), before, 'none of it counts');
+    assert.deepEqual(await damage(r.host), none);
+    assert.deepEqual(r.errors.host, []);
+    await r.close();
+  },
   async 'the page refuses inline code even if markup got in'() {
     const p = await browser.newPage();
     await p.goto(base);
@@ -428,6 +509,23 @@ async function pickMonsters({ host, guest }) {
     for (const p of [host, guest]) await p.waitForFunction((n) => window.__mp.state.last.n === n, n + 1);
   }
   for (const p of [host, guest]) await p.waitForSelector('.g-monsters[data-phase="battle"][data-awake="true"]');
+}
+
+/** Honest states of a run of Packmates, one for every phase and day. Two bots play it among themselves. */
+async function packmatesRun() {
+  const { reduce, setup } = await import('../../js/games/packmates/logic.js'), { advise } = await import('../../dev/packmates-bots.mjs'), out = {};
+  let s = setup({ seed: 'safety', startingSeat: 0, options: { level: 3 } });
+  const keep = () => { out[`${s.phase}:${s.day}`] ??= s; };
+  while (s.phase !== 'over') {
+    const picking = s.offer.length > 0, half = s.phase === 'half';
+    keep();
+    for (const [seat, a] of advise(s).acts) s = reduce(s, a, { seat, now: 0 });
+    if (picking) continue;
+    out[`done.${s.phase}:${s.day}`] = s;
+    for (const seat of [0, 1]) s = reduce(s, { type: 'ready', on: true, morning: s.morning, ...(half && { half: true }) }, { seat, now: 0 });
+  }
+  keep();
+  return out;
 }
 
 async function junk(game) {
