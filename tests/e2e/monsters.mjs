@@ -4,13 +4,14 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { decide } from '../../dev/monsters-balance.mjs';
 import { startServer } from '../../dev/serve.mjs';
-import { allCards, arenaCard, evolveCard, growCards, moveCard } from '../../js/games/monsters/about.js';
-import { ARENAS, ARENA_IDS } from '../../js/games/monsters/arenas.js';
-import { prizesOf, shieldCard } from '../../js/games/monsters/signs.js';
+import { allCards, arenaCard, bonuses, evolveCard, growCards, homeCard, isAtHome, moveCard, specialOf, startLine } from '../../js/games/monsters/about.js';
+import { ARENAS, ARENA_IDS, homeOf, swapsToGrow } from '../../js/games/monsters/arenas.js';
 import { PAIRS, decode, encode, matching, swapped, swaps } from '../../js/games/monsters/board.js';
-import { wordsFor } from '../../js/games/monsters/effects.js';
-import { EVOLVE_COST, canFire, canGrow } from '../../js/games/monsters/logic.js';
-import { ROSTER } from '../../js/games/monsters/roster.js';
+import { phraseFor, wordsFor } from '../../js/games/monsters/effects.js';
+import { EVOLVE_COST, START_SWAPS, SWAPS, canFire, canGrow, picksMade, surplus } from '../../js/games/monsters/logic.js';
+import { goalOf, raceLine } from '../../js/games/monsters/races.js';
+import { IDS, ROSTER, effectsOf } from '../../js/games/monsters/roster.js';
+import { shieldCard, signsOf } from '../../js/games/monsters/signs.js';
 import { STATUS } from '../../js/games/monsters/vet.js';
 
 const PORT = Number(process.env.MONSTERS_PORT ?? 5114);
@@ -38,7 +39,7 @@ const prepare = (speed) => {
     const wanted = localStorage.getItem('test:state'), key = wanted && new URLSearchParams(location.search).get('role') === 'host' && Object.keys(localStorage).find((k) => k.startsWith('mp:room:'));
     if (key) { const saved = JSON.parse(localStorage.getItem(key)); saved.match.state = JSON.parse(wanted); localStorage.setItem(key, JSON.stringify(saved)); localStorage.removeItem('test:state'); }
   } catch { /* no storage, no match */ }
-  const seen = (s) => ({ board: s.board, swaps: s.swaps, turn: s.turn, turns: s.turns, players: s.players.map(({ hurt, past, burn, team, ...p }) => ({ ...p, burn: p.burning ? burn : 0, team: team.map(({ used, ...m }) => m) })) });
+  const seen = (s) => ({ board: s.board, swaps: s.swaps, turn: s.turn, turns: s.turns, fresh: s.fresh, overtime: s.overtime, race: s.race, rest: s.rest, players: s.players.map(({ hurt, past, burn, team, ...p }) => ({ ...p, burn: p.burning ? burn : 0, team: team.map(({ used, ...m }) => m) })) });
   const wait = setInterval(() => {
     if (!window.__mp) return;
     clearInterval(wait);
@@ -153,10 +154,11 @@ async function play(g, s, action, gesture = 'drag') {
   return next;
 }
 const bot = (seed) => { let x = seed; const random = () => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return x / 4294967296; }; const style = {}; return (s) => decide(s, (id) => (style[id] ??= random() < 0.5 ? 'quick' : 'big'), random); };
-/** As many actions as wanted, without the mouse. */
+/** As many actions as wanted, without the mouse. () => false plays it to the end. */
 async function skip(g, choose, enough) {
   let s = await both(g);
   while (!enough(s) && s.phase !== 'over') { await g.seats[s.turn].evaluate((a) => window.__mp.api.dispatch(a), choose(s)); s = await both(g, s.last.n + 1); }
+  assert.ok(enough(s) || !enough.length, 'the battle ended before it came to that');
   return s;
 }
 
@@ -180,24 +182,27 @@ async function compare(g, s) {
     const seen = await seat.evaluate(async () => {
       await Promise.all([...document.querySelectorAll('.g-monsters .mm-hp')].flatMap((n) => n.getAnimations({ subtree: true })).map((a) => a.finished.catch(() => {}))); // the bars take a moment
       const root = document.querySelector('.g-monsters'), all = (s, of = root) => [...of.querySelectorAll(s)], q = (id) => root.querySelector(`[data-testid="${id}"]`), box = (n) => n.getBoundingClientRect(), sides = (f) => ['mine', 'theirs'].map(f);
-      /** A heap: its number, how many gems are drawn, and what is written beside it. */
-      const heaps = (id) => all('.mm-pile', q(id)).map((n) => [n.dataset.gem, Number(n.dataset.n), all('i:not(.is-coming)', n).length, n.textContent]);
+      /** A heap: its number, how many gems are drawn, what is written beside it, and how many of the gems will fade. */
+      const heaps = (id) => all('.mm-pile', q(id)).map((n) => [n.dataset.gem, Number(n.dataset.n), all('i:not(.is-coming)', n).length, n.textContent, all('i.is-over', n).length]);
       /** Health and shield as they are drawn, in parts of the whole bar, and how far apart they are. */
       const bar = (side) => {
         const hud = root.querySelector(`.mm-hud.is-${side}`), [track, fill, silver] = ['.mm-hp__track', '.mm-hp__fill', '.mm-hp__shield'].map((x) => box(hud.querySelector(x))), end = side === 'mine' ? fill.right : fill.left, from = side === 'mine' ? silver.left : silver.right;
         return { fill: fill.width / track.width, silver: silver.width / track.width, letters: silver.width / parseFloat(getComputedStyle(hud.querySelector('.mm-hp__shield')).fontSize), apart: side === 'mine' ? from - end : end - from };
       };
-      const coins = all('.mm-coin', q('swaps'));
+      const coins = all('.mm-coin', q('swaps')), isSeen = (n) => { const { display, visibility } = getComputedStyle(n); return display !== 'none' && visibility === 'visible'; };
       return {
         board: all('[data-cell]').sort((a, b) => a.dataset.cell - b.dataset.cell).map((n) => (n.querySelector('.mm-ice') ? n.dataset.gem.toLowerCase() : n.dataset.gem)).join(''), gems: all('.mm-gem').length,
         hp: sides((side) => Number(q(`hp-${side}`).textContent)), shield: sides((side) => q(`shield-${side}`).textContent), bars: sides(bar), forms: all('.mm-side.is-mine .mm-mon, .mm-side.is-theirs .mm-mon').map((n) => `${n.dataset.monster} ${n.dataset.form}`), turn: q('turn').textContent,
         stock: sides((side) => [0, 1].map((m) => heaps(`stock-${side}-${m}`))), berries: sides((side) => heaps(`berries-${side}`)), marks: ['', 'enemy-'].map((side) => [0, 1].map((m) => [0, 1].map((k) => all('.mm-marks > i use', q(`${side}move-${m}-${k}`)).filter((n) => !n.getAttribute('href').endsWith('o')).length))),
         coins: [Number(q('swaps').dataset.n), coins.filter((n) => n.classList.contains('is-left') && getComputedStyle(n.lastElementChild).visibility === 'visible').length, coins.length, q('swaps').textContent, q('swaps').getAttribute('aria-label')],
-        arena: [root.dataset.arena, all('b', q('arena')).map((n) => n.textContent), all('.mm-dots i', q('arena')).length, q('arena').getAttribute('aria-label')], plates: ['evolve', 'enemy'].map((side) => [0, 1].map((m) => q(`${side}-${m}`).querySelector('.mm-evolve__words').textContent)),
+        arena: [root.dataset.arena, all('.mm-gift b', q('arena')).map((n) => n.textContent), all('.mm-gift .mm-dots i', q('arena')).length, q('arena').getAttribute('aria-label')],
+        race: all('.mm-lane, .mm-race__rest', q('race')).filter(isSeen).map((n) => n.textContent), words: ['', 'enemy-'].map((side) => [0, 1].map((m) => [0, 1].map((k) => q(`${side}move-${m}-${k}`).querySelector('.mm-move__words').textContent))),
+        plates: ['evolve', 'enemy'].map((side) => [0, 1].map((m) => q(`${side}-${m}`).querySelector('.mm-evolve__words').textContent)),
         running: sides((side) => all(`.mm-hud.is-${side} .mm-chip`).map((n) => `${n.className.split('is-')[1]} ${all('.mm-dots i', n).length}`)), frozen: sides((side) => all(`.mm-side.is-${side} .mm-frost:not([hidden]) .mm-dots i`).length), double: all('.mm-gains .mm-chip').length,
       };
     });
-    const mine = s.players[me], theirs = s.players[1 - me], every = [mine, theirs], drawn = (n) => Math.min(n, 60), heaps = (counts) => Object.entries(counts).map(([g, n]) => [g, n, drawn(n), n ? String(n) : '']);
+    const mine = s.players[me], theirs = s.players[1 - me], every = [mine, theirs], drawn = (n) => Math.min(n, 60), heaps = (counts, over = {}) => Object.entries(counts).map(([g, n]) => [g, n, drawn(n), n ? String(n) : '', over[g] ? drawn(n) - (n - over[g]) : 0]);
+    const about = (seat, { id }) => ({ quick: ROSTER[id].moves[0].name, ...bonuses(s, seat) }), whose = [me, 1 - me], partner = me ? 'Ana' : g.name ?? 'Ben';
     assert.equal(seen.gems, 42, 'no gem is left over');
     assert.equal(seen.board, s.board);
     assert.deepEqual(seen.hp, [mine.hp, theirs.hp]);
@@ -208,20 +213,23 @@ async function compare(g, s) {
       if (p.shield) assert.ok(silver > p.shield / whole - 0.01 && letters > 1.7 && apart < 1.5, what); // never too short for its number
     }
     if (s.phase === 'battle') {
-      assert.deepEqual(seen.stock, every.map((p) => p.team.map((mon) => heaps(mon.charge))), 'everything somebody has can be seen');
+      assert.deepEqual(seen.stock, every.map((p) => p.team.map((mon) => heaps(mon.charge, surplus(s.arena, mon)))), 'everything somebody has can be seen, and what of it will fade');
       assert.deepEqual(seen.berries, every.map((p) => heaps({ B: p.berries })));
       assert.deepEqual(seen.marks, every.map((p) => p.team.map((mon) => ROSTER[mon.id].moves.map(({ cost }) => Object.entries(cost).reduce((n, [g, k]) => n + Math.min(k, mon.charge[g]), 0)))), 'the prices are as full as the stock allows');
       assert.deepEqual(seen.coins, [s.swaps, Math.min(30, s.swaps), Math.max(2, Math.min(30, s.swaps)), s.swaps > 5 ? String(s.swaps) : '', `${s.swaps} ${s.swaps === 1 ? 'swap' : 'swaps'} left`]);
       assert.equal(seen.double, s.players[s.turn].double);
-      const { title, lines } = arenaCard(s.arena);
-      assert.deepEqual(seen.arena, [s.arena, prizesOf(s.arena).map(([, text]) => text), prizesOf(s.arena).reduce((n, [, , turns = 0]) => n + turns, 0), [`${title}.`, ...lines].join(' ')]);
-      assert.deepEqual(seen.plates, every.map((p) => p.team.map(({ id, evolved }) => wordsFor(evolved ? ARENAS[s.arena].reward : ROSTER[id].evolve, { quick: ROSTER[id].moves[0].name }))), 'what berries bring');
+      const { title, lines } = arenaCard(s.arena), { reward, race: { n } } = ARENAS[s.arena], gives = signsOf(reward);
+      assert.deepEqual(seen.arena, [s.arena, gives.map(([, text]) => text).filter(Boolean), gives.reduce((sum, [, , turns = 0]) => sum + turns, 0), [`${title}.`, ...lines, s.rest ? 'The race is over for this turn.' : `You have ${s.race[me]}, ${partner} has ${s.race[1 - me]}.`].join(' ')]);
+      assert.deepEqual(seen.race, s.rest ? ['next turn'] : whose.map((seat) => `${s.race[seat]}/${n}`), 'mine first, on both screens');
+      assert.deepEqual(seen.plates, whose.map((seat) => s.players[seat].team.map((mon) => wordsFor(mon.evolved ? reward : ROSTER[mon.id].evolve, mon.evolved ? {} : about(seat, mon)))), 'what berries bring');
+      const copied = s.lastMove && `Repeats ${ROSTER[s.lastMove.id].moves[s.lastMove.k].name}`;
+      assert.deepEqual(seen.words, whose.map((seat) => s.players[seat].team.map((mon) => [0, 1].map((k) => (copied && effectsOf(mon, k).some((e) => e.echo) ? copied : wordsFor(effectsOf(mon, k), about(seat, mon)))))), 'every move says what it would do now');
     }
-    const left = { burning: (n) => n, haste: (n) => n, slow: () => 1, again: (n) => (n > 1 ? n : 0) }; // a dot for every turn it still lasts
+    const left = { burning: (n) => n, haste: (n) => n, slow: () => 1 }; // a dot for every turn it still lasts
     assert.deepEqual(seen.running, every.map((p) => STATUS.filter((k) => p[k] && k !== 'held' && k !== 'double').map((k) => `${k} ${Math.min(6, left[k]?.(p[k]) ?? 0)}`)), 'those two are shown where they act');
     assert.deepEqual(seen.frozen, [2 * mine.held, 2 * theirs.held], 'on both monsters');
     assert.deepEqual(seen.forms, [...mine.team, ...theirs.team].map((m) => `${m.id} ${m.evolved ? 'evolved' : 'base'}`));
-    if (s.phase === 'battle') assert.equal(seen.turn, s.turn === me ? 'Your turn' : `${s.turn === 0 ? 'Ana' : g.name ?? 'Ben'}'s turn`);
+    if (s.phase === 'battle') assert.equal(seen.turn, s.turn === me ? 'Your turn' : `${partner}'s turn`);
     if (s.phase === 'battle' && s.turn === me) for (const m of [0, 1]) for (const k of [0, 1]) assert.equal(await seat.locator(`${ROOT} [data-testid="move-${m}-${k}"]`).getAttribute('aria-disabled'), String(!canFire(s, m, k)));
   }
 }
@@ -343,6 +351,12 @@ const parts = {
     const g = await pair(t, { width: 1280, height: 720, query: '&seed=3' }), choose = bot(2);
     let s = await both(g);
     while (s.phase === 'pick') { await awake(g.seats[s.turn]); await g.seats[s.turn].focus(`[data-testid="pick-${choose(s).id}"]`).catch(() => {}); const { id } = choose(s); await g.seats[s.turn].focus(`[data-testid="pick-${id}"]`); await g.seats[s.turn].keyboard.press('Enter'); s = await both(g, s.last.n + 1); }
+    // The first turn is given away, and the next one begins with a swap.
+    await awake(g.seats[s.turn]);
+    await g.seats[s.turn].focus('[data-testid="end-turn"]');
+    await g.seats[s.turn].keyboard.press('Enter');
+    s = await both(g, s.last.n + 1);
+    assert.equal(s.last.type, 'end');
     const page = g.seats[s.turn], [a, b] = matching(decode(s.board))[0];
     await awake(page);
     await page.focus('[data-testid="board"]');
@@ -353,17 +367,12 @@ const parts = {
     await page.keyboard.press(b - a === 1 ? 'ArrowRight' : 'ArrowDown');
     s = await both(g, s.last.n + 1);
     assert.deepEqual([s.last.type, s.last.steps[0].a, s.last.steps[0].b], ['swap', a, b]);
-    await awake(page);
-    await page.focus('[data-testid="end-turn"]');
-    await page.keyboard.press('Enter');
-    s = await both(g, s.last.n + 1);
-    assert.equal(s.last.type, 'end');
   },
 
   /** Any two neighbours change places, match or not. Every swap counts, so only a clear move onto the neighbour is one. */
   async 'a swap that matches nothing'(t) {
     const g = await harness(t, { query: '&seed=5' }), choose = bot(3), { mouse } = g.page;
-    let s = await skip(g, choose, (x) => x.phase === 'battle');
+    let s = await skip(g, (x) => (x.phase === 'battle' ? { type: 'end' } : choose(x)), (x) => x.turns === 2);
     await settled(g);
     const seat = g.seats[s.turn], cells = decode(s.board), good = new Set(matching(cells).map(String)), quiet = swaps(cells).filter((x) => !good.has(String(x)));
     const [a, b] = quiet[0], [c, d] = quiet.find(([c, d]) => ![a, b, a - 1, b + 1, a + 7, b + 7].some((i) => i === c || i === d)), same = async (why) => { await pause(200); assert.deepEqual(await both(g), s, why); };
@@ -388,12 +397,40 @@ const parts = {
     if (twin) { await gestures.drag(g.page, seat, ...twin); await same('two of the same'); }
     // A clear move: it stays, costs one swap, and both see it.
     s = await play(g, s, { type: 'swap', a, b });
-    assert.deepEqual([s.board, s.swaps, s.last.steps.map((e) => e.t)], [encode(swapped(cells, a, b)), 1, ['swap']]);
+    assert.deepEqual([s.board, s.swaps, s.last.steps.map((e) => e.t)], [encode(swapped(cells, a, b)), SWAPS - 1, ['swap']]);
     await compare(g, s); // the tray too: one coin and one hole
     // The same with two clicks. That was the last swap, so the turn passes.
     s = await play(g, s, { type: 'swap', a: c, b: d }, 'clicks');
     assert.equal(s.last.steps.filter((e) => e.t === 'clear').length, 0);
     await compare(g, s);
+  },
+
+  /** Whoever starts has less, and both read so over the board when the battle begins. It is gone after a moment or with the first touch, and nobody has to wait for it. */
+  async 'who starts, and with what'(t) {
+    for (const [width, height, speed] of [[1280, 800, 0.5], [360, 640, 2], [667, 375, 2]]) {
+      const g = await pair(t, { width, height, touch: speed > 1, query: '&seed=8' }), choose = bot(3), said = (page) => page.evaluate(() => document.querySelector('.g-monsters .mm-start').innerText.replace(/\s+/g, ' ').trim());
+      g.name = 'Maximiliana-Bern';
+      let s = await skip(g, choose, (x) => picksMade(x) === 3);
+      await settled(g);
+      for (const page of g.seats) await page.evaluate((speed) => { window.__mp.speed = speed; }, speed);
+      s = await play(g, s, choose(s));
+      for (const [me, page] of g.seats.entries()) {
+        await page.waitForFunction(() => document.querySelector('.g-monsters .mm-start').textContent, null, { timeout: 12000 });
+        assert.equal(await said(page), startLine(s.turn === me, me ? 'Ana' : g.name).join(' '));
+        const [box, stage] = [await page.locator(at('start')).boundingBox(), await page.locator(`${ROOT} .mm-stage`).boundingBox()];
+        assert.ok(box.x >= stage.x && box.x + box.width <= stage.x + stage.width && box.y >= stage.y && box.y + box.height <= stage.y + stage.height, JSON.stringify([box, stage]));
+      }
+      assert.equal(s.swaps, START_SWAPS);
+      if (speed < 1) { // right through it
+        const [a, b] = matching(decode(s.board))[0];
+        await awake(g.seats[s.turn]);
+        assert.ok(await said(g.seats[s.turn]), 'it can be played while it is still there');
+        s = await play(g, s, { type: 'swap', a, b });
+        assert.deepEqual(await Promise.all(g.seats.map(said)), ['', '']);
+        for (const page of g.seats) await page.evaluate((speed) => { window.__mp.speed = speed; }, SPEED);
+      } else for (const page of g.seats) await page.waitForFunction(() => !document.querySelector('.g-monsters .mm-start').textContent, null, { timeout: 12000 });
+      await compare(g, s);
+    }
   },
 
   /** Two gems that are the same do not swap, a dark button shakes, and neither my partner's turn nor its first moments take a click. */
@@ -454,7 +491,7 @@ const parts = {
         return seen.map((x) => x.at);
       };
       await check('Your pick', (name) => `${name} picks`);
-      s = await skip(g, choose, (x) => x.phase === 'battle' && x.turns > 6 && x.players.some((p, i) => i === x.turn && p.team.some((_, m) => canFire(x, m, 0))));
+      s = await skip(g, choose, (x) => x.phase === 'battle' && x.turns > 2 && x.players.some((p, i) => i === x.turn && p.team.some((_, m) => canFire(x, m, 0))));
       const before = await check('Your turn', (name) => `${name}'s turn`);
       // Now slowly: the plate wakes up once and is through within 700 ms.
       const next = g.seats[1 - s.turn];
@@ -488,7 +525,7 @@ const parts = {
     s = await play(g, s, { type: 'pick', id: 'voidling' });
     while (s.phase === 'pick') s = await play(g, s, { type: 'pick', id: s.offer.find((id) => !s.players.some((p) => p.team.some((m) => m.id === id))) });
     for (const later of [false, true]) {
-      if (later) s = await skip(g, bot(7), (x) => x.turns > 5);
+      if (later) s = await skip(g, bot(7), (x) => x.turns > 4);
       await settled(g);
       for (const [me, page] of g.seats.entries()) for (const [seat, own] of [[me, ''], [1 - me, 'enemy-']]) for (const m of [0, 1]) {
         const mon = s.players[seat].team[m];
@@ -533,21 +570,24 @@ const parts = {
   async 'cards after an evolution'(t) {
     const g = await pair(t, { width: 1440, height: 900, query: '&seed=2' }), said = [];
     await skip(g, bot(3), (x) => x.phase === 'battle');
-    // Once and lasting on either side, and one of mine still has it ahead.
-    let s = await put(g, battle([['cinderpaw', { F: 2 }], ['sporling', { L: 5 }, true]], [['snipkin', {}, true], ['kilnling', { F: 3 }, true]], { turn: 0, swaps: 2, arena: 'springs' }, { hp: 60, berries: 9 }, { hp: 50, berries: 1 }));
-    const [host, guest] = g.seats, grown = (of, me, seat, m) => wording(growCards(of.players[seat].team[m], ...seenBy(of, me, seat)));
-    assert.match(await hover(host, at('evolve-0'), ...grown(s, 0, 0, 0)), /^Moltursa[^]*Adds 30 to your health/, 'before');
+    // Once and lasting on either side, and one of mine still has it ahead. Each brings something else: [id, name, how much].
+    const grows = (key, alone) => { const id = IDS.find((x) => ROSTER[x].evolve.some((e) => key in e) && (!alone || ROSTER[x].evolve.length === 1)); return [id, ROSTER[id].names[1], ROSTER[id].evolve.find((e) => key in e)[key]]; };
+    const [health, health2, more] = grows('max', true), [twice, twice2] = grows('repeat'), [silver, silver2, shield] = grows('shield'), [strong, strong2, rage] = grows('rage'), also = ROSTER[strong].evolve.find((e) => e.max)?.max;
+    let s = await put(g, battle([[health, {}], [twice, {}, true]], [[silver, {}, true], [strong, {}, true]], { turn: 0, swaps: 2, arena: 'springs' }, { hp: 60, berries: 9 }, { hp: 50, berries: 1 }));
+    const [host, guest] = g.seats, grown = (of, me, seat, m) => wording(growCards(of.players[seat].team[m], ...seenBy(of, me, seat))), says = (...parts) => RegExp(parts.join('[^]*'));
+    assert.match(await hover(host, at('evolve-0'), ...grown(s, 0, 0, 0)), says(`^${health2}`, `Adds ${more} to your health`), 'before');
     s = await play(g, s, { type: 'evolve', m: 0 });
     await opened(host, at('evolve-0'), ...grown(s, 0, 0, 0)); // the mouse still rests on it
     await compare(g, s);
     for (const [me, page] of g.seats.entries()) for (const seat of [0, 1]) for (const m of [0, 1]) said.push(await hover(page, at(`${seat === me ? 'evolve' : 'enemy'}-${m}`), ...grown(s, me, seat, m)));
     const [mine0, mine1, foe0, foe1, theirs0, theirs1, own0] = said, reward = ARENAS.springs.reward[0].heal;
-    assert.match(mine0, new RegExp(`^Moltursa\\s+Evolving added 30 to your health and to its maximum\\.\\s+Hot Springs[^]*Heals you by ${reward}, up to your maximum\\.$`));
-    assert.match(mine1, /^Shroomurai\s+Since evolving, Twig Slash hits twice at once\.\s+Hot Springs/);
-    assert.match(foe0, /^Castellaw\s+Evolving gave Maximiliana-Bern 25 shield\.\s+Hot Springs[^]*Heals Maximiliana-Bern by/);
-    assert.match(foe1, /^Furnox\s+Evolving added 15 to Maximiliana-Bern's health and to its maximum\.\s+Since then every hit of Maximiliana-Bern's monsters deals 3 more damage\./);
-    assert.match(theirs0, /^Moltursa\s+Evolving added 30 to Ana's health/, 'the partner reads the same about it');
-    assert.match(theirs1, /Twig Slash hits twice/); assert.match(own0, /Evolving gave you 25 shield/);
+    const quick = ROSTER[twice].moves[0].name;
+    assert.match(mine0, says(`^${health2}\\s+Evolving added ${more} to your health and to its maximum\\.\\s+Hot Springs`, `Heals you by ${reward}, up to your maximum\\.$`));
+    assert.match(mine1, says(`^${twice2}\\s+Since evolving, ${quick} hits twice at once\\.\\s+Hot Springs`));
+    assert.match(foe0, says(`^${silver2}`, `Evolving gave Maximiliana-Bern ${shield} shield\\.`, 'Hot Springs', 'Heals Maximiliana-Bern by'));
+    assert.match(foe1, says(`^${strong2}`, ...(also ? [`Evolving added ${also} to Maximiliana-Bern's health and to its maximum\\.`] : []), `Since then every hit of Maximiliana-Bern's monsters deals ${rage} more damage\\.`));
+    assert.match(theirs0, says(`^${health2}\\s+Evolving added ${more} to Ana's health`), 'the partner reads the same about it');
+    assert.match(theirs1, says(`${quick} hits twice`)); assert.match(own0, says(`Evolving gave you ${shield} shield`));
     for (const x of said) assert.doesNotMatch(x, /From now on|Adds|Gives|this turn/, x);
     await tabTo(host, at('evolve-0'), ...grown(s, 0, 0, 0));
     await tabTo(guest, at('enemy-1'), ...grown(s, 1, 0, 1));
@@ -583,17 +623,39 @@ const parts = {
     g.name = 'Maximiliana-Bern';
     let s = await both(g);
     assert.deepEqual([s.phase, s.arena, s.last.n], ['pick', 'castle', 0], 'as chosen in the lobby');
+    /** The card there names what evolving takes in this arena: berries, and a swap or none. */
+    const priced = async (page, selector, id) => {
+      await page.locator(selector).first().hover();
+      await opened(page, selector);
+      assert.deepEqual(await card(page).locator('.mm-price b').allInnerTexts(), [EVOLVE_COST, swapsToGrow(id)].filter(Boolean).map(String), id);
+      await page.mouse.move(640, 790);
+      await gone(page);
+    };
     const skies = new Set();
     for (const id of ARENA_IDS) {
       s = await put(g, (x) => { x.arena = id; });
       for (const page of g.seats) {
-        const line = (await page.locator(at('pick-arena')).innerText()).replace(/\s+/g, ' ').trim();
-        assert.ok(line.endsWith(`${ARENAS[id].name} ${wordsFor(ARENAS[id].reward)}`), line);
-        await hover(page, at('pick-arena'), ...told(id));
+        const line = (await page.locator(at('pick-arena')).innerText()).replace(/\s+/g, ' ').trim(), { name, race, reward } = ARENAS[id];
+        assert.equal(line, [name, raceLine(race), `Reward: ${phraseFor(reward)}`, ...specialOf(id).map(([, words]) => words)].join(' '), 'nobody has to look for what it takes here');
+        await page.locator(at('pick-arena')).hover();
+        await opened(page, at('pick-arena'), ...told(id));
+        assert.deepEqual(await card(page).locator('.has-sign > i').evaluateAll((all) => all.map((n) => n.children.length)), arenaCard(id).lines.map(() => 1), 'a sign beside every line');
+        await page.mouse.move(640, 790);
+        await gone(page);
+        assert.deepEqual(await page.$$eval(`${ROOT} .mm-venue__special > span`, (all) => all.map((n) => n.querySelectorAll('i > svg').length)), specialOf(id).map(() => 1));
+        // A mark for those whose own colour counts double here, with the picture of its gem.
+        const own = s.offer.filter((m) => isAtHome(m, id));
+        assert.deepEqual(await page.$$eval(`${ROOT} .mm-card__home:not([hidden])`, (all) => all.map((n) => [n.closest('.mm-card').dataset.testid, n.querySelector('use').getAttribute('href').split('-').pop(), n.getAttribute('aria-label')])), own.map((m) => [`pick-${m}`, homeOf(id), homeCard(id).lines[0].slice(0, -1)]), id);
+        if (own.length) await hover(page, `${at(`pick-${own[0]}`)} .mm-card__home`, ...wording(homeCard(id)));
+        await priced(page, `${at(`pick-${s.offer[0]}`)} .is-evolve > span:last-child`, id);
         skies.add(await page.locator(`${ROOT} .mm-sky svg`).innerHTML());
       }
     }
     assert.equal(skies.size, ARENA_IDS.length, 'each has a look of its own, the same on both screens');
+    /** The keyboard and a finger bring up all about a monster, and that begins with what the arena does for it. */
+    const [place, own] = ARENA_IDS.flatMap((id) => s.offer.filter((m) => isAtHome(m, id)).slice(0, 1).map((m) => [id, m]))[0], welcome = wording(homeCard(place), allCards({ id: own }, null, { mine: true, arena: place }));
+    s = await put(g, (x) => { x.arena = place; });
+    for (const page of g.seats) { await tabTo(page, at(`pick-${own}`), ...welcome); await page.keyboard.press('Escape'); await gone(page); }
     s = await skip(g, bot(3), (x) => x.phase === 'battle');
     const flashes = () => Promise.all(g.seats.map((page) => page.evaluate(() => { window.__calls = []; window.__sky ??= new MutationObserver((list) => { for (const { addedNodes } of list) for (const n of addedNodes) if (n.matches('.is-arena')) window.__calls.push(n.firstChild.textContent); }); window.__sky.observe(document.querySelector('.g-monsters .mm-pops'), { childList: true }); })));
     for (const id of ARENA_IDS) {
@@ -602,6 +664,8 @@ const parts = {
       await compare(g, s);
       await flashes();
       for (const page of g.seats) await hover(page, at('arena'), ...told(id));
+      await priced(g.seats[0], at('evolve-1'), id);
+      assert.equal((await g.seats[0].locator(at('evolve-0')).getAttribute('aria-label')).includes('and a swap'), swapsToGrow(id) > 0, id);
       for (const [way, action] of [['match', { type: 'swap', a: 0, b: 7 }], ['redeem', { type: 'evolve', m: 0 }]]) {
         const from = structuredClone(s), first = s.last.n;
         s = await play(g, s, action);
@@ -626,6 +690,18 @@ const parts = {
       await hover(g.seats[1], `${ROOT} .mm-act.is-arena`, name);
       await click(g.seats[1], 'history');
     }
+    // Where evolving takes no swap, it goes on with none left: no coin leaves, and the turn waits for it.
+    const free = ARENA_IDS.find((id) => !swapsToGrow(id));
+    if (free) {
+      s = await put(g, battle([['sporling', {}, true], ['voltray', {}]], [['snipkin', { W: 3 }, true], ['nebkit', {}]], { turn: 0, swaps: 0, arena: free }, { berries: 2 * EVOLVE_COST }));
+      for (const m of [0, 1]) {
+        await compare(g, s);
+        assert.equal(await g.seats[0].evaluate((m) => document.querySelector(`.g-monsters [data-testid="evolve-${m}"]`).classList.contains('is-ready'), m), true);
+        s = await play(g, s, { type: 'evolve', m });
+        assert.equal(s.players[0].berries, (1 - m) * EVOLVE_COST);
+      }
+      await compare(g, s);
+    }
     // Where it would do nothing, nobody can pay for it: the plate stays dark, a click only shakes, and the card says why.
     s = await put(g, battle([['sporling', {}, true], ['voltray', {}]], [['snipkin', {}, true], ['nebkit', {}]], { turn: 0, swaps: 2, arena: 'springs' }, { berries: 9 }));
     const [page] = g.seats;
@@ -639,17 +715,112 @@ const parts = {
     const phones = await pair(t, { width: 390, height: 844, touch: true, query: '&seed=2&opts={"arena":"swamp"}' });
     await settled(phones);
     for (const page of phones.seats) await held(phones, page, 'pick-arena', ...told('swamp'));
+    await put(phones, (x) => { x.arena = place; });
+    for (const page of phones.seats) await held(phones, page, `pick-${own}`, ...welcome);
+    await put(phones, (x) => { x.arena = 'swamp'; });
     await skip(phones, bot(3), (x) => x.phase === 'battle');
     await settled(phones);
     for (const page of phones.seats) await held(phones, page, 'arena', ...told('swamp'));
     // The line below the board has room for what it gave, on the smallest one as well.
     for (const page of phones.seats) await page.setViewportSize({ width: 360, height: 640 });
     for (const id of ['aurora', 'swamp']) {
-      s = await put(phones, battle([['sporling', {}, true], ['voltray', {}]], [['snipkin', {}, true], ['nebkit', {}]], { turn: 0, swaps: 2, arena: id }, { berries: 4 }));
+      s = await put(phones, battle([['sporling', {}, true], ['voltray', {}]], [['snipkin', { W: 3 }, true], ['nebkit', {}]], { turn: 0, swaps: 2, arena: id }, { berries: 4 }));
       await play(phones, s, { type: 'evolve', m: 0 });
       await settled(phones);
       for (const page of phones.seats) assert.deepEqual(await page.$eval(at('news'), (n) => [n.textContent, n.scrollHeight <= n.clientHeight + 1]), [`${ARENAS[id].name} ${wordsFor(ARENAS[id].reward)}`, true]);
     }
+  },
+
+  /** Every step of the race is to be seen on both screens. Somebody wins it with a click, both see who, and it rests until the other one's turn. A page that loads in the middle of it knows how far it is. */
+  async 'the race of the arena'(t) {
+    const g = await pair(t, { width: 1280, height: 800, query: '&seed=2', speed: 4 }), [host, guest] = g.seats, names = ['Ana', g.name = 'Maximiliana-Bern'];
+    await skip(g, bot(3), (x) => x.phase === 'battle');
+    const arena = ARENA_IDS.find((id) => ARENAS[id].race.by === 'attacks'), { race } = ARENAS[arena], price = ROSTER.finlet.moves[0].cost.W, swims = ['finlet', { W: 4 * price }], ATTACK = { type: 'fire', m: 0, k: 0 }, far = Math.min(2, race.n);
+    /** The large words when it is won, and whether the arena did something. They are gone again soon, so somebody has to watch. */
+    const watch = () => Promise.all(g.seats.map((page) => page.evaluate(() => {
+      window.__won = [];
+      window.__eye ??= new MutationObserver((list) => { for (const { addedNodes } of list) for (const n of addedNodes) if (n.dataset?.testid === 'won') setTimeout(() => window.__won.push([n.classList.contains('is-mine') ? 'mine' : 'theirs', n.innerText.replace(/\s+/g, ' ').trim(), document.querySelector('.g-monsters .mm-stage').classList.contains('is-waking')])); });
+      window.__eye.observe(document.querySelector('.g-monsters .mm-curtain'), { childList: true });
+    })));
+    const wins = async (seat) => { for (const [me, page] of g.seats.entries()) assert.deepEqual(await page.evaluate(() => window.__won.splice(0)), [[me === seat ? 'mine' : 'theirs', `${me === seat ? 'You win' : `${names[seat]} wins`} the race ${goalOf(race)}: ${phraseFor(race.prize)}`, true]]); };
+    const nobody = async () => { for (const page of g.seats) assert.deepEqual(await page.evaluate(() => window.__won), []); };
+
+    let s = await put(g, battle([swims, ['voltray', {}]], [swims, ['nebkit', {}]], { turn: 0, swaps: 2, arena, race: [race.n - far, race.n - 1], rest: 0, log: [{ n: 9, seat: 0, gems: {}, acts: [] }] }, { hp: 90 }, { hp: 110 }));
+    await compare(g, s);
+    await watch();
+    for (let left = far - 1; left > 0; left--) {
+      s = await play(g, s, ATTACK);
+      assert.deepEqual(s.race, [race.n - left, race.n - 1]);
+      await compare(g, s);
+    }
+    await nobody();
+    for (const page of [guest, host]) { await page.reload(); await ready(page); await compare(g, s); }
+    await watch();
+    s = await play(g, s, ATTACK);
+    assert.deepEqual([s.race, s.rest, s.last.steps.find((e) => e.t === 'won')?.seat], [[0, 0], 1, 0]);
+    await compare(g, s);
+    await wins(0);
+    // It rests: another attack is worth nothing for it, and a page that loads now says so too.
+    s = await play(g, s, ATTACK);
+    assert.deepEqual([s.race, s.rest], [[0, 0], 1]);
+    await compare(g, s);
+    await nobody();
+    await guest.reload(); await ready(guest); await compare(g, s);
+    s = await play(g, s, { type: 'end' });
+    assert.deepEqual([s.turn, s.rest], [1, 0]);
+    await compare(g, s);
+    // The other one's turn, and now it is theirs.
+    s = await play(g, s, ATTACK);
+    if (race.n > 1) assert.deepEqual(s.race, [0, 1]);
+    s = await put(g, (x) => { x.race = [race.n - 1, race.n - 1]; x.rest = 0; });
+    await watch();
+    s = await play(g, s, ATTACK);
+    await compare(g, s);
+    await wins(1);
+    for (const [me, page] of g.seats.entries()) {
+      await click(page, 'history');
+      const rows = await page.$$eval(`${ROOT} .mm-act.is-won`, (all) => all.map((n) => n.innerText.replace(/\s+/g, ' ').trim()));
+      assert.equal(rows.length, 2, `seat ${me}: ${rows}`);
+      for (const row of rows) assert.ok(row.startsWith(goalOf(race)), row);
+      await hover(page, `${ROOT} .mm-act.is-won`, ...wording(arenaCard(arena)));
+      await click(page, 'history');
+    }
+  },
+
+  /** The first attack of a turn says how much more it does, and what a monster cannot keep is marked before it fades. Nothing fades where charge stays. */
+  async 'first strike, and charge that fades'(t) {
+    const g = await pair(t, { width: 1280, height: 800, query: '&seed=2', speed: 6 }), [host, guest] = g.seats;
+    g.name = 'Maximiliana-Bern';
+    await skip(g, bot(3), (x) => x.phase === 'battle');
+    const { finlet: { full: { W: most }, moves: [{ cost: { W: price }, does: [{ hit }] }] }, voltray } = ROSTER, [stays, fades] = [true, undefined].map((k) => ARENA_IDS.find((id) => ARENAS[id].keeps === k)), first = bonuses({ fresh: 1, turn: 0, turns: 1, players: [{ next: 0, rage: 0 }] }, 0).first;
+    const over = (page, side, m) => page.locator(`${at(`stock-${side}-${m}`)} i.is-over`).count(), says = (page, id) => page.locator(`${at(id)} .mm-move__words`).innerText();
+    const start = (arena) => put(g, battle([['finlet', { W: most + price + 5 }], ['voltray', { W: voltray.full.W + 1, E: voltray.full.E + 2 }]], [['voidling', { C: 4 }], ['snaplet', { L: 4 }]], { turn: 0, swaps: 2, arena, fresh: 1 }, {}, { hp: 110 }));
+
+    let s = await start(fades);
+    await compare(g, s);
+    for (const [page, own, side] of [[host, '', 'mine'], [guest, 'enemy-', 'theirs']]) {
+      assert.deepEqual([await over(page, side, 0), await over(page, side, 1), await says(page, `${own}move-0-0`)], [price + 5, 3, `${hit + first} damage`]);
+      await hover(page, at(own ? 'enemy-0' : 'evolve-0'), `${price + 5} water will fade when the turn ends.`);
+      await hover(page, at(own ? 'enemy-1' : 'evolve-1'), '1 water and 2 electric will fade when the turn ends.');
+      await hover(page, at(`${own}move-0-0`), `That includes +${first} for the first attack of a turn.`);
+    }
+    s = await play(g, s, { type: 'fire', m: 0, k: 0 });
+    assert.equal(s.players[1].hp, 110 - hit - first);
+    await compare(g, s);
+    assert.deepEqual([await over(host, 'mine', 0), await says(host, 'move-0-0'), await says(guest, 'enemy-move-0-0')], [5, `${hit} damage`, `${hit} damage`], 'the second one does what it says');
+    await gone(host);
+    s = await play(g, s, { type: 'end' });
+    assert.deepEqual(s.players[0].team.map((m) => m.charge), [{ W: most }, voltray.full]);
+    assert.equal(s.last.steps[0].t, 'fade', 'it goes before anything else happens');
+    await compare(g, s);
+    for (const [page, side] of [[host, 'mine'], [guest, 'theirs']]) for (const m of [0, 1]) assert.equal(await over(page, side, m), 0);
+
+    s = await start(stays);
+    await compare(g, s);
+    assert.equal(await over(host, 'mine', 0), 0);
+    s = await play(g, s, { type: 'end' });
+    assert.equal(s.players[0].team[0].charge.W, most + price + 5);
+    await compare(g, s);
   },
 
   /** A pile pays for the same move twice, the silver goes before the health, and the coins of the swaps come and go. On both screens. */
@@ -774,7 +945,7 @@ const parts = {
     await skip(g, choose, (s) => s.phase === 'battle' && s.turns > 1);
     await settled(g);
     await click(page, 'history');
-    let s = await skip(g, choose, (x) => x.turns > 16 && x.players.every((p) => p.team.some((m) => m.evolved)));
+    let s = await skip(g, choose, (x) => x.turns > 8 && x.players.every((p) => p.team.some((m) => m.evolved)));
     const complete = async () => {
       await settled(g);
       const seen = await page.$$eval('.g-monsters .mm-turn-of', (all) => all.map((n) => ({ n: Number(n.dataset.turnN), mine: n.classList.contains('is-mine'), gems: [...n.querySelectorAll('[data-gem]')].map((x) => `${x.dataset.gem}${x.textContent}`).sort().join(' '), acts: n.querySelectorAll('.mm-act').length, hurt: [...n.querySelectorAll('.mm-sum.is-hurt')].map((x) => Number(x.textContent.replace('−', ''))) })));
@@ -836,9 +1007,9 @@ const parts = {
     await skip(g, choose, (s) => s.last.n === 2);
     await settled(g);
     await measure('picking');
-    // Until the battle has everything: evolved monsters, signs, shields.
-    await skip(g, choose, (s) => s.phase === 'battle' && s.turns > 6 && s.players.some((p) => p.shield || p.burning || p.next || p.slow || p.haste || p.held) && s.players.every((p) => p.team.some((m) => m.evolved)));
-    await settled(g);
+    // A battle that has everything: evolved monsters, signs, shields.
+    await skip(g, choose, (s) => s.phase === 'battle' && s.turns > 2);
+    await put(g, (s) => s.players.forEach((p, i) => { p.team[i].evolved = true; Object.assign(p, { shield: 9 + i, berries: 3 + i }, i ? { burning: 2, burn: 4 } : { next: 6, haste: 1 }); }));
     await measure('battle');
     const past = () => Promise.all(g.seats.map((page) => click(page, 'history')));
     await past();
@@ -872,21 +1043,25 @@ const parts = {
   },
 };
 
-/** Another state for put(): each monster as [id, charge, evolved]; what is different about the battle, seat 0 and seat 1. */
+/**
+ * Another state for put(): each monster as [id, charge, evolved]; what is different about the battle, seat 0 and seat 1. Unless a test wants
+ * it, nothing is added to a hit and the race rests, so that no prize gets into its numbers.
+ */
 function battle(mine, theirs, change = {}, me = {}, foe = {}) {
   return (s) => {
     const PLAIN = { hp: 120, max: 120, shield: 0, berries: 0, next: 0, rage: 0, burning: 0, burn: 0, slow: 0, haste: 0, held: 0, again: 0, double: 0, hurt: 0, past: [120] };
-    Object.assign(s, { turns: 9, iceFor: null, lastMove: null, board: s.board.toUpperCase() }, change);
+    Object.assign(s, { turns: 9, iceFor: null, lastMove: null, board: s.board.toUpperCase(), fresh: 0, overtime: 0, race: [0, 0], rest: 1 }, change);
     s.players = [[mine, me], [theirs, foe]].map(([team, p]) => ({ ...PLAIN, ...p, team: team.map(([id, charge, evolved = false]) => ({ id, evolved, used: 0, charge: { ...Object.fromEntries(ROSTER[id].gems.map((g) => [g, 0])), ...charge } })) }));
   };
 }
-/** From nothing at all to more than anybody ever has; swaps 0, 1, 2 and 8; a shield of 0, 2, 15 and 40, with full and with low health; the longest signs that arenas have, once beside the longest name and double gems. */
+const under = (id, less = 1) => Math.max(0, ARENAS[id].race.n - less);
+/** From nothing at all to more than anybody ever has; swaps 0, 1, 2 and 8; a shield of 0, 2, 15 and 40, with full and with low health; the longest signs that arenas have, once beside the longest name and double gems; the race just before its end, and at rest. */
 const SCENES = {
-  'small-2-swaps': battle([['cinderpaw', { F: 5 }], ['voltray', { W: 4, E: 1 }]], [['voidling', { C: 3 }], ['snaplet', {}]], { turn: 0, swaps: 2, turns: 3, arena: 'castle' }, { hp: 132, max: 132, berries: 1 }, { shield: 2 }),
-  'some-1-swap': battle([['snipkin', { W: 6, L: 3 }], ['prismite', { F: 3, W: 5, L: 2, E: 4, C: 6 }]], [['tockling', { C: 14 }], ['fusling', { F: 5, E: 8 }]], { turn: 0, swaps: 1, turns: 12, arena: 'lava' }, { hp: 27, shield: 15, berries: 6 }, { hp: 132, max: 132, shield: 15, berries: 4, slow: 1 }),
+  'small-2-swaps': battle([['cinderpaw', { F: 5 }], ['voltray', { W: 4, E: 1 }]], [['voidling', { C: 3 }], ['snaplet', {}]], { turn: 0, swaps: 2, turns: 3, arena: 'castle', fresh: 1, race: [under('castle'), under('castle', 9)], rest: 0 }, { hp: 132, max: 132, berries: 1 }, { shield: 2 }),
+  'some-1-swap': battle([['snipkin', { W: 6, L: 3 }], ['prismite', { F: 3, W: 5, L: 2, E: 4, C: 6 }]], [['tockling', { C: 14 }], ['fusling', { F: 5, E: 8 }]], { turn: 0, swaps: 1, turns: 12, arena: 'lava', race: [1, under('lava')], rest: 0 }, { hp: 27, shield: 15, berries: 6 }, { hp: 132, max: 132, shield: 15, berries: 4, slow: 1 }),
   'big-8-swaps': battle([['fusling', { F: 14, E: 21 }, true], ['voidling', { C: 40 }, true]], [['kilnling', { F: 17, L: 9 }, true], ['beatkin', { E: 26, L: 12 }]], { turn: 1, swaps: 8, turns: 21, arena: 'castle' }, { hp: 135, max: 135, shield: 40, berries: 11, next: 7, haste: 2 }, { hp: 19, shield: 40, berries: 23, double: 1 }),
-  'none-0-swaps': battle([['narlet', { W: 18 }, true], ['inkpip', { W: 18, C: 9 }]], [['sporling', { L: 12 }], ['coilbit', { E: 33 }]], { turn: 0, swaps: 0, turns: 33, arena: 'swamp' }, { hp: 18, shield: 2, berries: 3, burning: 2, burn: 5 }, { hp: 74, held: 2, rage: 3, berries: 40 }),
-  'all-forty': battle([['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['snaplet', { L: 40, C: 40 }, true]], [['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['beatkin', { E: 40, L: 40 }, true]], { turn: 0, swaps: 34, turns: 28, arena: 'springs' }, { shield: 50, berries: 40 }, { hp: 3, shield: 1, berries: 40 }),
+  'none-0-swaps': battle([['narlet', { W: 18 }, true], ['inkpip', { W: 18, C: 9 }]], [['sporling', { L: 12 }], ['coilbit', { E: 33 }]], { turn: 0, swaps: 0, turns: 33, arena: 'swamp', race: [under('swamp'), 0], rest: 0 }, { hp: 18, shield: 2, berries: 3, burning: 2, burn: 5 }, { hp: 74, held: 2, rage: 3, berries: 40 }),
+  'all-forty': battle([['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['snaplet', { L: 40, C: 40 }, true]], [['prismite', { F: 40, W: 40, L: 40, E: 40, C: 40 }, true], ['beatkin', { E: 40, L: 40 }, true]], { turn: 0, swaps: 34, turns: 28, arena: 'springs', race: [under('springs'), under('springs')], rest: 0 }, { shield: 50, berries: 40 }, { hp: 3, shield: 1, berries: 40 }),
 };
 
 /** Windows, with 48px of the height for the bar on top. */
@@ -901,22 +1076,26 @@ async function layout([gem = 36, button = 34] = []) {
   const wrong = [], root = document.querySelector('.g-monsters'), R = root.getBoundingClientRect(), all = (s) => [...root.querySelectorAll(s)].filter((n) => n.getClientRects().length), name = (n) => `${n.className} "${n.textContent.slice(0, 24)}"`;
   if (document.documentElement.scrollHeight > innerHeight + 1 || document.documentElement.scrollWidth > innerWidth + 1) wrong.push('the page scrolls');
   for (const n of all('.mm-move__name, .mm-mon__name, .mm-plate[data-side="mine"], .mm-plate[data-side="mine"] .mm-plate__who, .mm-history, .mm-act')) if (n.scrollWidth > n.clientWidth + 1) wrong.push(`${name(n)} is cut off`);
-  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-slot, [data-testid="result"]')) {
+  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-race, .mm-lane, .mm-race__rest, .mm-venue, .mm-venue__race, .mm-venue__gift, .mm-venue__special, .mm-venue__special > span, .mm-card__home, .mm-slot, [data-testid="result"]')) {
     const r = n.getBoundingClientRect();
     if (r.left < R.left - 1 || r.right > R.right + 1 || r.top < R.top - 1 || r.bottom > R.bottom + 1) wrong.push(`${name(n)} sticks out`);
     if (n.clientWidth && (n.scrollWidth > n.clientWidth + 5 || (/mm-(move|evolve|card)( |$)/.test(n.className) && n.scrollHeight > n.clientHeight + 6)) && !/plate|name|news|pile/.test(n.className)) wrong.push(`${name(n)} is cut off`);
   }
   // A heap counts with all of its gems. It may lie in front of its monster, but of nothing one has to read.
   const around = (n) => [n, ...n.children].map((x) => x.getBoundingClientRect()).reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }));
-  const boxes = [...all('.mm-move, .mm-hp, .mm-board, .mm-end, .mm-tray, .mm-evolve, .mm-hud__name, .mm-hud .mm-chip, .mm-gains .mm-chip, .mm-card, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-slot, .mm-past-button, [data-testid="result"], [data-testid="result"] h2, [data-testid="result"] button').map((n) => [n, n.getBoundingClientRect()]), ...all('.mm-pile:not([data-n="0"])').map((n) => [n, around(n)])];
+  const boxes = [...all('.mm-move, .mm-hp, .mm-board, .mm-end, .mm-tray, .mm-evolve, .mm-hud__name, .mm-hud .mm-chip, .mm-gains .mm-chip, .mm-card, .mm-card__home, .mm-card__owner, .mm-card__name, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-slot, .mm-past-button, [data-testid="result"], [data-testid="result"] h2, [data-testid="result"] button').map((n) => [n, n.getBoundingClientRect()]), ...all('.mm-pile:not([data-n="0"])').map((n) => [n, around(n)])];
   const stands = (a, b) => (a.matches('.mm-hp') && b.dataset.gem === 'B' ? 6 : 2); // the berries of a player stand on the health bar
   boxes.forEach(([a, r], i) => boxes.slice(i + 1).forEach(([b, q]) => { if (a.contains(b) || b.contains(a)) return; const x = Math.min(r.right, q.right) - Math.max(r.left, q.left), y = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top); if (x > 2 && y > stands(a, b)) wrong.push(`${name(a)} lies on ${name(b)} (${Math.round(x)}×${Math.round(y)})`); }));
   // The sign of the frost lies on the moves, but not on their words.
   const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; };
   for (const sign of all('.mm-frost .mm-chip')) { const r = sign.getBoundingClientRect(); for (const n of all('.mm-move__name, .mm-move__words')) if (lines(n).some((q) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 4)) wrong.push(`the frost lies on ${name(n)}`); }
   for (const n of all('button')) { const r = n.getBoundingClientRect(); if (Math.min(r.width, r.height) < button) wrong.push(`${name(n)} is only ${Math.round(r.width)}×${Math.round(r.height)}`); }
+  // A click reaches what one sees there, and nothing empty that lies over it. Only the past turns may do that.
+  for (const n of all('.mm-battle button, .mm-offer button, .is-mine .mm-evolve')) { const r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); if (!n.contains(hit) && !hit?.closest('.mm-history')) wrong.push(`${name(n)} lies under ${hit?.className}`); }
   for (const n of all('.mm-coin')) { const r = n.getBoundingClientRect(); if (r.width < 22) wrong.push(`a coin of ${r.width}px`); }
-  for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
+  for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-lane, .mm-race__rest, .mm-gift, .mm-venue__race, .mm-venue__gift, .mm-venue__special > span, .mm-card__home, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
+  const race = { battle: '.mm-race', pick: '.mm-venue__race' }[root.dataset.phase];
+  if (race && !all(race).length) wrong.push('the race is not in sight');
   const cell = root.querySelector('.mm-gem')?.getBoundingClientRect();
   if (cell?.width && cell.width < gem && root.dataset.phase !== 'over') wrong.push(`gems are only ${cell.width}px`);
   return wrong;

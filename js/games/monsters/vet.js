@@ -13,7 +13,7 @@ const gems = [...GEMS, '*'];
 const board = (v) => (typeof v === 'string' && v.length === CELLS ? encode(decode(v)) : 'FWLECBF'.repeat(CELLS / 7));
 const charge = (id, v) => Object.fromEntries(ROSTER[id].gems.map((g) => [g, small(v?.[g])]));
 
-const NUMBERS = { hp: 999, max: 999, shield: 99, berries: 999, next: 999, rage: 99, burning: 9, burn: 99, slow: 99, haste: 9, held: 9, again: 99, double: 1 };
+const NUMBERS = { hp: 999, max: 999, shield: 99, berries: 999, next: 999, rage: 99, burning: 9, burn: 99, slow: 99, haste: 9, held: 9, again: 1, double: 1 };
 export const STATUS = ['next', 'rage', 'burning', 'slow', 'haste', 'held', 'again', 'double'];
 const TAKEN = ['match', 'column', 'bottom', 'rows', 'random', 'area', 'colour'];
 const small = (v) => int(v, 0, 999);
@@ -44,7 +44,8 @@ const STEPS = {
   max: (e) => ({ seat: seat(e.seat), n: small(e.n), hp: small(e.hp), max: Math.max(1, small(e.max)) }),
   shield: (e) => ({ seat: seat(e.seat), n: small(e.n), shield: int(e.shield, 0, 99) }),
   steal: (e) => ({ n: small(e.n), berries: [small(e.berries?.[0]), small(e.berries?.[1])] }),
-  drain: (e) => ({ lost: gains(e.lost) }),
+  drain: (e) => ({ lost: gains(e.lost) }), fade: (e) => ({ lost: gains(e.lost) }),
+  race: (e) => ({ seat: seat(e.seat), n: small(e.n) }), won: (e) => ({ seat: seat(e.seat) }),
   status: (e) => ({ seat: seat(e.seat), key: pick(e.key, STATUS), n: small(e.n) }),
   swaps: (e) => ({ n: small(e.n), left: small(e.left) }),
   turn: (e) => ({ seat: seat(e.seat), swaps: small(e.swaps), again: e.again === true }),
@@ -53,13 +54,13 @@ const STEPS = {
 const gains = (v) => list(v).map((g) => [int(g?.[0], 0, 1), pick(g?.[1], COLOURS), small(g?.[2])]);
 const some = (v) => Object.fromEntries(COLOURS.filter((g) => Number.isInteger(v?.[g])).map((g) => [g, small(v[g])]));
 
-const KINDS = ['fire', 'evolve', 'redeem', 'match'], NOTED = [...STATUS, 'steal', 'drain', 'ice', 'charge', 'paint'];
+const OWN = ['fire', 'evolve', 'redeem'], KINDS = [...OWN, 'match', 'won'], NOTED = [...STATUS, 'steal', 'drain', 'ice', 'charge', 'paint'];
 /** One turn of the history. */
 const past = (t) => ({
   n: int(t?.n, 0, 1e6), seat: seat(t?.seat), ...(t?.burn ? { burn: small(t.burn) } : {}),
   gems: Object.fromEntries(gems.filter((g) => int(t?.gems?.[g], 1, 999, 0)).map((g) => [g, t.gems[g]])),
-  acts: list(t?.acts, 200).filter((a) => KINDS.includes(a?.kind) && (a.kind === 'match' || isMonster(a.id))).map((a) => ({
-    kind: a.kind, ...(a.kind === 'match' ? {} : { id: a.id }), ...(a.kind === 'fire' ? { k: int(a.k, 0, 1), ...(a.evolved === true ? { evolved: true } : {}) } : {}),
+  acts: list(t?.acts, 200).filter((a) => KINDS.includes(a?.kind) && (!OWN.includes(a.kind) || isMonster(a.id))).map((a) => ({
+    kind: a.kind, ...(OWN.includes(a.kind) ? { id: a.id } : {}), ...(a.kind === 'fire' ? { k: int(a.k, 0, 1), ...(a.evolved === true ? { evolved: true } : {}) } : {}),
     ...Object.fromEntries(['dmg', 'heal', 'shield'].filter((k) => int(a[k], -999, 999, 0)).map((k) => [k, a[k]])),
     ...(Array.isArray(a.signs) ? { signs: list(a.signs, 9).filter((x) => NOTED.includes(x?.[0]) && int(x[1], 1, 999, 0)).map((x) => [x[0], x[1]]) } : {}),
   })),
@@ -73,6 +74,7 @@ export function vetted(v) {
     phase, players, turn: seat(v?.turn), first: seat(v?.first), arena: pick(v?.arena, ARENA_IDS),
     offer: [...new Set(list(v?.offer, 6).filter(isMonster))],
     board: phase === 'pick' ? '' : board(v?.board), swaps: small(v?.swaps), turns: int(v?.turns, 0, 1e6),
+    fresh: int(v?.fresh, 0, 1), overtime: int(v?.overtime, 0, 1), race: [0, 1].map((i) => small(v?.race?.[i])), rest: int(v?.rest, 0, 1),
     lastMove: isMonster(v?.lastMove?.id) ? { id: v.lastMove.id, k: int(v.lastMove.k, 0, 1), evolved: v.lastMove.evolved === true, used: small(v.lastMove.used) } : null,
     winner: phase === 'over' ? seat(v?.winner) : null,
     log: list(v?.log, 60).map(past),

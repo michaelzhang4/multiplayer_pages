@@ -1,5 +1,6 @@
 // What somebody has in stock, as heaps of gems with their numbers: one heap for every colour a monster uses, and one for the berries of a
 // player. Everything is measured in gems (em), and heaps side by side share the room they have: where it gets tight all gems shrink.
+// What nobody can keep lies on top and looks as if it were fading already.
 import { el } from '../../core/dom.js';
 import { gemSVG } from './art.js';
 import { BERRY, GEM_NAMES } from './board.js';
@@ -21,14 +22,14 @@ export function heap(n, rows) {
   return { at, width: n ? (base - 1) * ASIDE + 1 : 0 };
 }
 
-function createHeap(sheet, gem, rows, onChange) {
+function createHeap(sheet, gem, rows, keep, onChange) {
   const number = el('b', { class: 'mm-pile__n' }), node = el('span', { class: 'mm-pile', 'data-gem': gem, 'data-n': '0' }, number);
   const gems = []; // the lowest ones first
   let count = 0, wide = 0;
 
   function arrange() {
     const { at, width } = heap(gems.length, rows);
-    gems.forEach((g, i) => { const [x, y] = at[i]; g.style.transform = `translate(${x.toFixed(2)}em, ${(-y).toFixed(2)}em)`; g.style.zIndex = Math.round(20 - y / UP); }); // the front rows lie in front
+    gems.forEach((g, i) => { const [x, y] = at[i]; g.style.transform = `translate(${x.toFixed(2)}em, ${(-y).toFixed(2)}em)`; g.style.zIndex = Math.round(20 - y / UP); g.classList.toggle('is-over', i >= keep); }); // the front rows lie in front
     node.style.setProperty('--wide', wide = width);
     onChange();
   }
@@ -42,7 +43,7 @@ function createHeap(sheet, gem, rows, onChange) {
   }
 
   return {
-    node, gem,
+    node, gem, keep,
     get count() { return count; }, get wide() { return wide; },
     /** Straight to this number, whatever was on its way. */
     set(n) {
@@ -76,11 +77,12 @@ function createHeap(sheet, gem, rows, onChange) {
  * @param {string} sheet     prefix of the gem sheet, see art.js
  * @param {string[]} gems    one heap for each of these
  * @param {number} rows      how high they may get
+ * @param {object} [keep]    as { F: 8 }: whatever is on top of that will be gone when the turn ends
  */
-export function createStock(sheet, gems, rows) {
+export function createStock(sheet, gems, rows, keep = {}) {
   const row = el('span', { class: 'mm-stock__row' }), node = el('span', { class: 'mm-stock' }, row);
   const share = () => { const wide = heaps.map((h) => h.wide).filter(Boolean); row.style.setProperty('--units', Math.max(1, wide.reduce((a, b) => a + b, 0) + APART * wide.length).toFixed(2)); };
-  const heaps = gems.map((g) => createHeap(sheet, g, rows, () => share()));
+  const heaps = gems.map((g) => createHeap(sheet, g, rows, keep[g] ?? Infinity, () => share()));
   row.append(...heaps.map((h) => h.node));
   return {
     node,
@@ -88,7 +90,7 @@ export function createStock(sheet, gems, rows) {
     heap: (gem) => heaps.find((h) => h.gem === gem),
     /** Straight to these numbers, { F: 5 }. */
     set(counts) { for (const h of heaps) h.set(counts[h.gem] ?? 0); },
-    /** '5 fire, 2 electric', for those who listen. */
-    words: () => heaps.filter((h) => h.count).map((h) => `${h.count} ${h.gem === BERRY && h.count > 1 ? 'berries' : GEM_NAMES[h.gem]}`).join(', '),
+    /** '5 fire, 12 electric (2 will fade)', for those who listen. */
+    words: () => heaps.filter((h) => h.count).map((h) => `${h.count} ${h.gem === BERRY && h.count > 1 ? 'berries' : GEM_NAMES[h.gem]}${h.count > h.keep ? ` (${h.count - h.keep} will fade)` : ''}`).join(', '),
   };
 }

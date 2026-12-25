@@ -5,8 +5,10 @@ import { arenaCard, evolveCard, moveCard, redeemCard } from './about.js';
 import { ARENAS } from './arenas.js';
 import { SIGNS, formsOf, gemSVG, isLoaded, loadMonster } from './art.js';
 import { GEMS } from './board.js';
+import { RACES, goalOf } from './races.js';
+import { EVOLVE_COST } from './logic.js';
 import { ROSTER } from './roster.js';
-import { KEYS, chip, emblem, pastCard } from './signs.js';
+import { KEYS, chip, drawn, pastCard, signsOf } from './signs.js';
 
 const ORDER = [...GEMS, '*'];
 const HISTORY_SIGN = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.500 12A8.500 8.500 0 1 0 6.300 5.700M6.500 2V6.200H10.700"/><path d="M12 7.500V12.300L15.300 14.300"/></svg>';
@@ -49,8 +51,10 @@ export function createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle }
   ];
   function act(a, seat) {
     const name = (...x) => el('span', { class: 'mm-act__name' }, x), row = (cls, about, ...x) => tips.set(el('div', { class: `mm-act ${cls}` }, x, sums(a)), about, { beside: true, tone: a.id && toneOf(a.id).main });
-    if (a.kind === 'match') return row('is-arena', () => arenaCard(arena), el('i', { class: 'mm-act__gem', html: emblem(arena, (g) => gemSVG(sheet, g)) }), name(ARENAS[arena].name));
-    if (a.kind === 'redeem') return row('is-arena', () => redeemCard(arena, null, who(seat)), face(a.id, true), name(el('i', { class: 'mm-act__gem', html: gemSVG(sheet, 'B') }), '4'));
+    const { name: place, race, reward } = ARENAS[arena], sign = (key) => el('i', { class: 'mm-act__gem', html: drawn(key, (g) => gemSVG(sheet, g)) });
+    if (a.kind === 'match') return row('is-arena', () => arenaCard(arena), sign(signsOf(reward)[0][0]), name(place));
+    if (a.kind === 'won') return row('is-arena is-won', () => arenaCard(arena), sign(RACES[race.by].sign), name(goalOf(race)));
+    if (a.kind === 'redeem') return row('is-arena', () => redeemCard(arena, null, who(seat)), face(a.id, true), name(el('i', { class: 'mm-act__gem', html: gemSVG(sheet, 'B') }), EVOLVE_COST));
     const { names, moves } = ROSTER[a.id], mon = { id: a.id, evolved: a.kind === 'evolve' || !!a.evolved };
     if (a.kind === 'evolve') return row('is-evolve', () => evolveCard(mon, null, who(seat)), face(a.id, false), el('i', { class: 'mm-act__to' }), face(a.id, true), name(names[1]));
     return row(a.k ? 'is-big' : '', () => moveCard(mon, a.k, null, who(seat)), face(a.id, a.evolved), name(moves[a.k].name));

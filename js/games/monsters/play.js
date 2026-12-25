@@ -1,12 +1,15 @@
 // Plays what an action did, step by step (see `last.steps` in logic.js). Every step first shows and then moves `shown`, the state on
 // screen, to the values it carries. With reduced motion the same things happen in place, with time to read them.
 import { el, render } from '../../core/dom.js';
-import { ARENAS } from './arenas.js';
+import { startLine } from './about.js';
+import { ARENAS, swapsToGrow } from './arenas.js';
 import { TONES, gemSVG } from './art.js';
-import { wordsFor } from './effects.js';
+import { phraseFor, wordsFor } from './effects.js';
+import { EVOLVE_COST } from './logic.js';
+import { RACES, goalOf } from './races.js';
 import { priceOf, ROSTER } from './roster.js';
-import { lightOf } from './scenes.js';
-import { prize } from './signs.js';
+import { awakening, lightOf } from './scenes.js';
+import { drawn, gifts } from './signs.js';
 import { coinPiece } from './tray.js';
 import { STATUS } from './vet.js';
 
@@ -15,14 +18,15 @@ const ON_SELF = new Set(['clock', 'wall', 'stoke', 'hole', 'comet', 'encore']);
 const FAR = new Set(['ram', 'lance']); // these run all the way
 const SOUND = { F: 'flame', W: 'splash', L: 'leaves', E: 'zap', C: 'cosmos' };
 const FLASH_MS = 340; // at most three flashes a second
-const STONE = { main: '#9aa3c4', light: '#b9c1dc', dark: '#7f88ad', glow: '#e9edff' }, MUD = { main: '#8ba653', light: '#d2f08c', dark: '#46592c', glow: '#d2f08c' };
+const STONE = { main: '#9aa3c4', light: '#b9c1dc', dark: '#7f88ad', glow: '#e9edff' }, MUD = { main: '#8ba653', light: '#d2f08c', dark: '#46592c', glow: '#d2f08c' }, HOT_WATER = { main: '#8ff2e6', light: '#ffffff', dark: '#3fbfb5', glow: '#a8fff0' };
+const STRIKES = { springs: ['drop', HOT_WATER, 'W', 'splash'], lava: ['flame', TONES.F, 'F', 'flame'] }; // with what an arena deals damage. All others throw stones
 const FAN = [[-0.5, 0.15], [0.5, -0.05], [0, -0.5], [-0.6, -0.6], [0.6, -0.75]]; // where the hits of one move land: from the middle, in body sizes
 
 /** @param {object} v  what view.js shares: the page, the board, `shown` and the functions that paint it */
 export function createPlayer(v) {
-  const { api, me, wrap, tiles, tray, place, flare, pace, fx, curtain, pops, news, huds, sheet, portrait, nameOf, sideOf } = v;
+  const { api, me, wrap, tiles, tray, raceBox, gift, lanes, flare, pace, fx, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf } = v;
   const { wait, run } = pace;
-  let flashed = -1e9;
+  let flashed = -1e9, giver = gift; // `giver`: where on the page the arena gives something from
 
   // ---------------------------------------------------------------- where things are
 
@@ -34,6 +38,7 @@ export function createPlayer(v) {
   const body = (seat, m) => spot(fighter(seat, m).art, 0.86);
   const toneOf = (g) => TONES[g] ?? TONES.F;
   const gemOf = (id) => (ROSTER[id].gems.length > 2 ? '*' : ROSTER[id].gems[0]);
+  const gem = (g) => gemSVG(sheet, g);
   const berriesOf = (seat) => huds[seat].berries.heap('B');
   /** Where the silver ends on the bar, or where it would begin. */
   const silver = (seat) => { const r = spot(huds[seat].shield), bar = huds[seat].bar.getBoundingClientRect(); return { ...r, r: bar.height / 2 }; };
@@ -239,12 +244,13 @@ export function createPlayer(v) {
     async hit(e, c) {
       const p = v.shown.players[e.seat], own = e.why === 'self', m = c.actor?.m ?? 0, f = fighter(e.seat, m), at = body(e.seat, m), from = body(1 - e.seat, m), next = c.steps[c.i + 1];
       const gem = e.why === 'burn' ? 'F' : c.actor?.gem ?? '*', strong = Math.min(1.5, 0.5 + e.n / 22), again = next?.t === 'hit' && next.why === e.why;
+      if (e.why === 'move' && v.shown.fresh) { v.shown.fresh = 0; [0, 1].forEach((k) => v.paintMonster(1 - e.seat, k)); } // from here on they hit as hard as always
       if (e.why === 'move') { // several hits land beside each other, so that every one of them can be seen
         c.hits = (c.hits ?? 0) + 1;
         if (c.hits > 1 || c.steps.slice(c.i + 1).some((x) => x.why === 'move')) { const [x, y] = FAN[(c.hits - 1) % FAN.length]; at.x += x * at.r; at.y += y * at.r; }
       }
       if (e.why === 'burn') { for (const k of [0, 1]) { const b = body(e.seat, k); fx.burst(b.x, b.y + b.r * 0.6, { n: 12, colors: [TONES.F.main, TONES.F.light], shape: 'flame', speed: [b.r * 0.6, b.r * 2.4], angle: [-2.2, -0.9], size: [b.r * 0.08, b.r * 0.18], spread: b.r * 0.6, gravity: -b.r, turn: true }); } api.sound('flame'); await wait(220); }
-      if (e.arena) await rain(e.seat, 'rock', STONE, '', 'whoosh'); else if (!own) fx.impact(at, toneOf(gem), gem, again ? strong * 0.5 : strong);
+      if (e.arena) await rain(e.seat, ...STRIKES[v.shown.arena] ?? ['rock', STONE, '', 'whoosh']); else if (!own) fx.impact(at, toneOf(gem), gem, again ? strong * 0.5 : strong);
       if (e.block) { // the silver goes first
         const s = silver(e.seat);
         number(s, `−${e.block}`, 'is-block', true);
@@ -289,21 +295,19 @@ export function createPlayer(v) {
       await wait(180);
     },
     async drain(e, c) {
-      const hole = c.actor?.fx === 'horizon' ? body(c.foe, c.actor.m) : null; // it eats what it takes
-      for (const m of [0, 1]) {
-        const lost = e.lost.filter(([of]) => of === m), f = fighter(c.foe, m), mon = v.shown.players[c.foe].team[m];
-        if (!lost.length || !mon) continue;
-        const at = spot(f.stock.node);
-        for (const [, g, n] of lost) {
-          if (hole) pay(f.stock.heap(g), n, hole, 420);
-          else for (const s of f.stock.heap(g)?.take(n, (x) => spot(x)) ?? []) fx.burst(s.x, s.y, { n: 5, colors: [toneOf(g).main, toneOf(g).dark], shape: fx.shapeOf(g), speed: [40, 220], size: [4, 8], gravity: 500 });
-          mon.charge[g] = Math.max(0, mon.charge[g] - n);
-        }
-        v.paintMonster(c.foe, m);
-        number(at, [`−${lost.reduce((sum, l) => sum + l[2], 0)}`, el('i', { html: gemSVG(sheet, lost.length > 1 ? '*' : lost[0][1]) })], 'is-drain');
-      }
+      const hole = !e.arena && c.actor?.fx === 'horizon' ? body(c.foe, c.actor.m) : null; // it eats what it takes
+      lose(c.foe, e.lost, (heap, n) => {
+        if (e.arena) rise(heap, n);
+        else if (hole) pay(heap, n, hole, 420);
+        else for (const s of heap.take(n, (x) => spot(x))) fx.burst(s.x, s.y, { n: 5, colors: [toneOf(heap.gem).main, toneOf(heap.gem).dark], shape: fx.shapeOf(heap.gem), speed: [40, 220], size: [4, 8], gravity: 500 });
+      });
       if (e.lost.length) api.sound('drain');
       await wait(e.lost.length ? (pace.calm ? 650 : 480) : 0);
+    },
+    /** What a monster cannot keep goes up in the air. The turn passes only after that. */
+    async fade(e, c) {
+      lose(c.seat, e.lost, rise);
+      await wait(pace.calm ? 700 : 460);
     },
     async status(e, c) {
       const p = v.shown.players[e.seat];
@@ -311,7 +315,7 @@ export function createPlayer(v) {
       p[e.key] = e.n;
       if (e.key === 'burning') p.burn = c.next.players[e.seat].burn;
       v.paintHud(e.seat);
-      if (['held', 'next', 'rage'].includes(e.key)) [0, 1].forEach((m) => v.paintMonster(e.seat, m)); // ice over the moves, new numbers on them
+      if (['held', 'next', 'rage', 'again'].includes(e.key)) [0, 1].forEach((m) => v.paintMonster(e.seat, m)); // ice over the moves, new numbers on them, and Overtime is off
       if (e.key === 'double') v.paintTurn();
       if (!e.n) return;
       for (const chip of wrap.querySelectorAll(`.is-${sideOf(e.seat)} .mm-chip.is-${e.key}, .mm-gains .mm-chip.is-${e.key}`)) pop(chip);
@@ -352,18 +356,49 @@ export function createPlayer(v) {
     },
     /** The arena lights up and says its name. What it gives comes in the steps after this one. */
     async reward(e, c) {
-      const { arena } = v.shown, { name, reward } = ARENAS[arena], b = boardBox(), at = spot(place), light = lightOf(arena);
+      const { arena } = v.shown, { name, reward } = ARENAS[arena], b = boardBox(), light = lightOf(arena);
+      giver = gift.offsetTop > raceBox.offsetTop ? raceBox : gift; // over a small board there is no room for the signs of the reward
+      const at = spot(giver);
       say(c.seat, el('b', {}, `${name} `), wordsFor(reward));
       api.sound('cosmos');
       run(flare, [{ opacity: 0 }, { opacity: 0.75, offset: 0.2 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' });
-      pop(place);
+      pop(giver);
       fx.ring(at.x, at.y, at.r, at.r * 2.6, light, 420, 5);
       fx.light(at.x, at.y, at.r * 3, light, 620, 0, 0.7);
-      banner({ x: b.x + b.w / 2, y: b.y + b.h * 0.18 }, [name, prize(arena, (g) => gemSVG(sheet, g))]).classList.add('is-arena');
+      banner({ x: b.x + b.w / 2, y: b.y + b.h * 0.18 }, [name, gifts(reward, gem)]).classList.add('is-arena');
       await wait(pace.calm ? 600 : c.mine ? 380 : 560);
     },
+    /** One step further in the race of the arena. Nobody has to wait for that. */
+    async race(e) { v.shown.race = v.shown.race.with(e.seat, e.n); v.paintRace(); pop(lanes[e.seat]); },
+    /**
+     * Somebody has won it, and the arena itself celebrates: board and monsters step back, and it shows what it can do. Then the prize,
+     * and both start again.
+     */
+    async won(e) {
+      const { arena } = v.shown, { race } = ARENAS[arena], side = sideOf(e.seat), who = `${e.seat === me ? 'You win' : `${nameOf(e.seat)} wins`} the race`, both = (n) => { v.shown.race = v.shown.race.with(e.seat, n); v.paintRace(); };
+      giver = raceBox;
+      both(race.n);
+      pop(lanes[e.seat]);
+      api.sound('charge');
+      say(e.seat, `${who}: ${phraseFor(race.prize)}`);
+      await wait(pace.calm ? 500 : 360);
+      const title = el('div', { class: `mm-won is-${side}`, 'data-testid': 'won' }, el('b', { class: 'mm-won__who' }, who), el('span', { class: 'mm-won__what' }, el('span', {}, el('i', { html: drawn(RACES[race.by].sign, gem) }), `${goalOf(race)}:`), el('b', {}, phraseFor(race.prize))));
+      const { sound, from: [x, y], sparks } = awakening(arena), w = wrap.clientWidth, h = wrap.clientHeight, s = Math.max(w / 1600, h / 900), scaled = Object.fromEntries(['speed', 'size'].map((k) => [k, sparks[k].map((n) => n * s)]));
+      render(curtain, title);
+      curtain.hidden = false;
+      wrap.style.setProperty('--won', `var(--${side})`);
+      wrap.classList.add('is-waking');
+      api.sound(sound); api.sound('bloom');
+      run(title, [{ scale: 0.6, opacity: 0 }, { scale: 1.06, opacity: 1, offset: 0.55 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
+      for (let i = 0; i < 3; i++) fx.burst(w / 2 + (x - 800) * s, h / 2 + (y - 450) * s, { ...sparks, ...scaled, spread: sparks.spread * s, gravity: (sparks.gravity ?? 0) * s, delay: 80 + i * 260 });
+      await wait(pace.calm ? 1900 : 1500);
+      wake();
+      Object.assign(v.shown, { race: [0, 0], rest: 1 });
+      v.paintRace();
+      await wait(pace.calm ? 0 : 200);
+    },
     async charge(e, c) {
-      const from = spot(place), { team } = v.shown.players[c.seat];
+      const from = spot(giver), { team } = v.shown.players[c.seat];
       api.sound('charge');
       await Promise.all(e.gain.map(async ([m, g, n]) => {
         await deliver([from], fighter(c.seat, m).stock.heap(g), n, 420);
@@ -384,8 +419,10 @@ export function createPlayer(v) {
 
     async turn(e, c) {
       await wait(c.mine ? 220 : 380);
-      v.shown.turn = e.seat; v.shown.swaps = e.swaps; v.shown.turns = c.next.turns;
+      const { turns, fresh, overtime, race, rest } = c.next;
+      Object.assign(v.shown, { turn: e.seat, swaps: e.swaps, turns, fresh, overtime, race, rest });
       c.actor = null;
+      v.paintRace();
       tray.set(0); // the coins of the next turn are all new
       v.shown.players.forEach((p, seat) => { for (const k of STATUS) p[k] = c.next.players[seat][k]; v.paintHud(seat); v.paintMonster(seat, 0); v.paintMonster(seat, 1); });
       v.paintTurn();
@@ -393,6 +430,31 @@ export function createPlayer(v) {
       await wait(e.seat === me ? 120 : 260);
     },
   };
+
+  /** Charge that a monster loses: `how` shows what becomes of it. */
+  function lose(seat, all, how) {
+    for (const m of [0, 1]) {
+      const lost = all.filter(([of]) => of === m), f = fighter(seat, m), mon = v.shown.players[seat].team[m];
+      if (!lost.length || !mon) continue;
+      const at = spot(f.stock.node);
+      for (const [, g, n] of lost) {
+        const heap = f.stock.heap(g);
+        if (heap) how(heap, n);
+        mon.charge[g] = Math.max(0, mon.charge[g] - n);
+      }
+      v.paintMonster(seat, m);
+      number(at, [`−${lost.reduce((sum, l) => sum + l[2], 0)}`, el('i', { html: gem(lost.length > 1 ? '*' : lost[0][1]) })], 'is-drain');
+    }
+  }
+
+  /** Gems from the top of a heap go up in the air. */
+  const rise = (heap, n) => heap.take(n, (x) => spot(x)).forEach((s, i) => {
+    const draw = flying(heap.gem, s.r);
+    fx.throwIt(s, { x: s.x + s.r * (i % 2 ? 1.2 : -1.2), y: s.y - s.r * 7 }, 620, (g, k) => { g.globalAlpha = 0.75 * (1 - k); draw(g, k * 0.3); }, { delay: i * 26, lift: 0 });
+  });
+
+  /** Board and monsters are back in front of the arena. */
+  function wake() { wrap.classList.remove('is-waking'); curtain.hidden = true; curtain.classList.remove('is-dark'); curtain.replaceChildren(); }
 
   const pop = (node) => run(node, [{ scale: 1 }, { scale: 1.45, offset: 0.35 }, { scale: 1 }], { duration: 360, easing: 'ease-out' });
 
@@ -407,12 +469,12 @@ export function createPlayer(v) {
     await wait(340);
   }
 
-  /** Four berries and a swap go into a monster. */
+  /** Berries go into a monster, and in most arenas a swap. */
   async function meal(p, seat, m) {
     const to = body(seat, m);
-    spendCoin(to);
-    pay(berriesOf(seat), 4, to, 340);
-    p.berries = Math.max(0, p.berries - 4);
+    if (swapsToGrow(v.shown.arena)) spendCoin(to);
+    pay(berriesOf(seat), EVOLVE_COST, to, 340);
+    p.berries = Math.max(0, p.berries - EVOLVE_COST);
     v.paintHud(seat); v.paintMonster(seat, 0); v.paintMonster(seat, 1);
     await wait(pace.calm ? 0 : 380);
   }
@@ -494,11 +556,17 @@ export function createPlayer(v) {
         run(f.node, [{ transform: `translateX(${dir * 70}%)`, opacity: 0 }, { transform: `translateX(${dir * -4}%)`, opacity: 1, offset: 0.7 }, { transform: 'none' }], { duration: 560, delay: 120 + m * 130, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
       });
       run(tiles.node, [{ transform: 'scale(.8)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 460, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      const [who, what] = startLine(next.turn === me, nameOf(1 - me));
+      start.className = `mm-start is-${sideOf(next.turn)}`;
+      render(start, el('b', {}, who), el('span', {}, what));
+      run(start, [{ scale: 0.6, opacity: 0 }, { scale: 1.05, opacity: 1, offset: 0.55 }, { scale: 1 }], { duration: 420, delay: 240, easing: 'ease-out', fill: 'backwards' });
+      wait(3400).then(async () => { if (start.firstChild) run(start, [{ opacity: 1 }, { opacity: 0 }], { duration: 260 }); await wait(200); start.replaceChildren(); }); // meanwhile it can be played already
       await wait(760);
     },
 
     async action(next) {
       const { seat, steps } = next.last, c = { seat, foe: 1 - seat, mine: seat === me, next, actor: null, steps, i: 0 };
+      start.replaceChildren();
       if (!c.mine) await wait(260);
       for (c.i = 0; c.i < steps.length; c.i++) {
         const e = steps[c.i];
@@ -508,7 +576,7 @@ export function createPlayer(v) {
       if (!c.mine) await wait(160);
     },
     /** Ends what is playing, because the screen is set to another state. */
-    cancel() { pace.drop(); fx.stop(); pops.replaceChildren(); curtain.hidden = true; curtain.classList.remove('is-dark'); curtain.replaceChildren(); wrap.querySelectorAll('.is-coming').forEach((node) => node.classList.remove('is-coming')); },
+    cancel() { pace.drop(); fx.stop(); pops.replaceChildren(); start.replaceChildren(); wake(); wrap.querySelectorAll('.is-coming').forEach((node) => node.classList.remove('is-coming')); },
     stop: fx.stop,
     nameOf,
   };

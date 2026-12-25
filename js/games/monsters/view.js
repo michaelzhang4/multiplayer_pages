@@ -1,19 +1,20 @@
 // Monster Match on screen: choosing monsters, then a battle in the arena with the gem board in the middle.
 // This file builds the page, keeps it in step with the state and takes clicks. What an action looks like while it happens is in play.js.
 import { el, render } from '../../core/dom.js';
-import { allCards, arenaCard, evolveCard, growCards, moveCard } from './about.js';
-import { ARENAS } from './arenas.js';
+import { allCards, arenaCard, bonuses, evolveCard, growCards, homeCard, isAtHome, moveCard, specialOf } from './about.js';
+import { ARENAS, homeOf, keepsCharge, swapsToGrow } from './arenas.js';
 import { SIGNS, TONES, formsOf, gemSVG, gemSheet, isLoaded, loadMonster } from './art.js';
 import { EVOLVE_COST, RED_MOON, canFire, canGrow, pickOrder, picksMade, reduce } from './logic.js';
 import { ROSTER, effectsOf } from './roster.js';
-import { wordsFor } from './effects.js';
+import { atHome, phraseFor, wordsFor } from './effects.js';
 import { createFx } from './fx.js';
 import { createHistory } from './history.js';
 import { createPace } from './pace.js';
 import { createStock } from './piles.js';
 import { createPlayer } from './play.js';
+import { RACES, raceLine } from './races.js';
 import { lightOf, sceneSVG } from './scenes.js';
-import { chip, emblem, moonCard, prize, shieldCard, signCard } from './signs.js';
+import { chip, drawn, gifts, moonCard, shieldCard, signCard, signsOf } from './signs.js';
 import { createTiles } from './tiles.js';
 import { createTips } from './tip.js';
 import { createTray } from './tray.js';
@@ -70,39 +71,40 @@ export function mount(root, api) {
 
   // ---------------------------------------------------------------- words on cards
 
-  const priceTag = (cost, swap) => el('span', { class: 'mm-price' }, Object.entries(cost).map(([g, n]) => el('b', { html: `${n}${gem(g)}` })), swap && el('b', { html: `${swap}${SIGNS.swap}` }));
+  const priceTag = (cost, swap) => el('span', { class: 'mm-price' }, Object.entries(cost).map(([g, n]) => el('b', { html: `${n}${gem(g)}` })), swap > 0 && el('b', { html: `${swap}${SIGNS.swap}` }));
   const allSame = (cost) => Object.keys(cost).length > 2; // every colour, and the same number of each
   const shortPrice = (cost) => (allSame(cost) ? el('span', { class: 'mm-price is-all' }, el('b', { html: `${Object.values(cost)[0]}×` }), Object.keys(cost).map((g) => el('i', { html: gem(g) }))) : priceTag(cost));
   const moveWords = (mon, k, about = {}) => {
     const { moves } = ROSTER[mon.id], effects = effectsOf(mon, k), last = shown?.lastMove;
     return effects.some((e) => e.echo) && last ? `Repeats ${ROSTER[last.id].moves[last.k].name}` : wordsFor(effects, { quick: moves[0].name, ...about });
   };
-  const evolveWords = (id) => wordsFor(ROSTER[id].evolve, { quick: ROSTER[id].moves[0].name });
+  const evolveWords = (id, about = {}) => wordsFor(ROSTER[id].evolve, { quick: ROSTER[id].moves[0].name, ...about });
 
-  /** The full text, see about.js: name, price, and a line for everything that happens. The numbers stand out. */
-  const fullText = (cards) => [cards].flat().map(({ title, cost, swap, lines }) => el('div', { class: 'mm-full' },
+  /** The full text, see about.js: name, price, and a line for everything that happens, some with a sign. The numbers stand out. */
+  const fullText = (cards) => [cards].flat().map(({ title, cost, swap, lines, signs }) => el('div', { class: 'mm-full' },
     el('p', { class: 'mm-full__head' }, el('b', {}, title), cost && (allSame(cost) ? shortPrice(cost) : priceTag(cost, swap))),
-    lines.map((line) => el('p', {}, line.split(/(\d+(?:×\d+)?)/).map((part, i) => (i % 2 ? el('b', {}, part) : part))))));
+    lines.map((line, i) => el('p', { class: signs && 'has-sign' }, signs && el('i', { html: drawn(signs[i], gem) }), line.split(/(\d+(?:×\d+)?)/).map((part, i) => (i % 2 ? el('b', {}, part) : part))))));
   const tips = createTips({ root: wrap, id: `${sheet}-tip`, draw: fullText, onHold: () => tiles.release() });
   /** A sign of something that is running, with its card. */
-  const running = (key, n, seat, burn) => tips.set(Object.assign(chip(key, n, burn), { tabIndex: 0 }), () => signCard(key, n, who(seat), burn));
+  const running = (key, n, seat, burn) => tips.set(Object.assign(chip(key, n, burn), { tabIndex: 0 }), () => signCard(key, n, { ...who(seat), home: homeOf(shown.arena) }, burn));
 
   const tones = (id) => { const { main, dark, light, text } = toneOf(id); return { '--tone': main, '--tone-dark': dark, '--tone-light': light, '--text': text ?? '#fff', '--loud': text ? '#8a0f3a' : 'var(--accent)' }; };
   const nameLine = (id, evolved) => { const { names, gems } = ROSTER[id]; return el('span', { class: 'mm-card__name' }, names[evolved ? 1 : 0], el('span', { class: 'mm-gems-of' }, (gems.length > 2 ? ['*'] : gems).map((g) => el('i', { html: gem(g) })))); }; // a rainbow gem for whoever takes everything
 
   /** A monster on offer: picture, name, both moves and what evolving does. */
   function card(id, props) {
-    const { names, moves } = ROSTER[id], mon = { id, evolved: false }, tone = toneOf(id).main, reader = { mine: true };
+    const { names, moves } = ROSTER[id], mon = { id, evolved: false }, tone = toneOf(id).main, reader = { mine: true, get arena() { return shown.arena; } };
     const node = el('button', { ...props, type: 'button', class: 'mm-card', style: tones(id) });
     const row = (price, name, words, about, cls = '') => tips.set(el('span', { class: `mm-row ${cls}` }, price, el('span', {}, el('b', {}, name), words)), about, { by: 'mouse', beside: true, clear: () => node, tone });
+    const home = tips.set(el('span', { class: 'mm-card__home', role: 'img', hidden: true }), () => homeCard(shown.arena), { by: 'mouse', beside: true, clear: () => node, tone });
     node.append(
-      el('span', { class: 'mm-card__stage' }, portrait(id, true, 'is-shadow'), portrait(id, false)), // what it can become looms on the wall behind it
+      el('span', { class: 'mm-card__stage' }, portrait(id, true, 'is-shadow'), portrait(id, false), home), // what it can become looms on the wall behind it
       nameLine(id, false),
       el('span', { class: 'mm-card__text' },
         moves.map((m, k) => row(shortPrice(m.cost), m.name, moveWords(mon, k), () => moveCard(mon, k, null, reader))),
         row(priceTag({ B: EVOLVE_COST }), names[1], evolveWords(id), () => evolveCard(mon, null, reader), 'is-evolve')),
       el('span', { class: 'mm-card__owner' }));
-    return tips.set(node, () => allCards(mon, null, reader), { by: 'other', beside: true, tone });
+    return tips.set(node, () => [...(isAtHome(id, shown.arena) ? [homeCard(shown.arena)] : []), ...allCards(mon, null, reader)], { by: 'other', beside: true, tone });
   }
 
   // ---------------------------------------------------------------- choosing
@@ -135,6 +137,13 @@ export function mount(root, api) {
       const node = card(id, { 'data-testid': `pick-${id}`, onclick: (ev) => { if (taken(ev) && real.turn === me && !node.dataset.owner) act({ type: 'pick', id }); else if (ready() && !node.dataset.owner) shake(node); } });
       offered.set(id, node);
       offerBox.append(node);
+    }
+    for (const [id, node] of offered) {
+      const mark = node.querySelector('.mm-card__home'), home = isAtHome(id, s.arena) ? homeOf(s.arena) : '';
+      if ((mark.dataset.gem ?? '') === home) continue;
+      mark.dataset.gem = home;
+      mark.hidden = !home;
+      if (home) { render(mark, el('i', { html: gem(home) }), '×2'); mark.setAttribute('aria-label', atHome(home)); }
     }
     const order = pickOrder(s.first), made = picksMade(s), mine = s.turn === me, left = [[...s.players[0].team], [...s.players[1].team]];
     pickPlate.say(mine, made > 3 ? '' : mine ? 'Your pick' : ' picks');
@@ -177,9 +186,9 @@ export function mount(root, api) {
   function fighter(seat, m, mon) {
     const mine = seat === me, { names, moves } = ROSTER[mon.id], tone = toneOf(mon.id).main, now = () => shown.players[seat].team[m];
     const art = portrait(mon.id, mon.evolved), label = el('span', { class: 'mm-mon__name' }), evolveText = el('span', { class: 'mm-evolve__words' });
-    const berries = Array.from({ length: 4 }, () => el('i', { html: gem('B', true) }));
+    const berries = Array.from({ length: EVOLVE_COST }, () => el('i', { html: gem('B', true) }));
     const plate = el('span', { class: 'mm-evolve' }, el('span', { class: 'mm-marks' }, berries), evolveText);
-    const stock = createStock(sheet, ROSTER[mon.id].gems, 5);
+    const stock = createStock(sheet, ROSTER[mon.id].gems, 5, keepsCharge(shown.arena) ? {} : ROSTER[mon.id].full);
     stock.node.dataset.testid = `stock-${sideOf(seat)}-${m}`;
     const body = el('button', {
       class: 'mm-mon__body', type: 'button', 'data-testid': mine ? `evolve-${m}` : `enemy-${m}`,
@@ -206,23 +215,29 @@ export function mount(root, api) {
   const turnPlate = plate('p', 'turn');
   const night = tips.set(el('p', { class: 'mm-night', role: 'img', tabindex: '0', 'data-testid': 'moon' }), () => moonCard(RED_MOON - shown.turns)); // turns until the red moon
   const news = el('p', { class: 'mm-news', 'aria-live': 'polite', 'data-testid': 'news' });
-  const tray = createTray(), place = arenaSign('mm-place', 'arena'), gains = el('span', { class: 'mm-gains' });
+  const tray = createTray(), gains = el('span', { class: 'mm-gains' });
+  // The arena in the corner of the board: how far both of us are in its race, and the signs of its reward. One lane has corners and the other is round, as everywhere.
+  const place = arenaSign('mm-place', 'arena'), raceSign = el('i', {}), gift = el('span', { class: 'mm-gift' });
+  const lanes = [0, 1].map((seat) => el('span', { class: `mm-lane is-${sideOf(seat)}`, 'data-testid': `race-${sideOf(seat)}` }));
+  const raceBox = el('span', { class: 'mm-race', 'data-testid': 'race' }, raceSign, lanes[me], lanes[other], el('b', { class: 'mm-race__rest' }, 'next turn'));
+  place.append(raceBox, gift);
   const history = createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle: () => tiles.release() });
   const endButton = el('button', { class: 'mm-end', type: 'button', 'data-testid': 'end-turn', onclick: (ev) => { if (taken(ev)) act({ type: 'end' }); } }, 'End turn');
   const dock = el('div', { class: 'mm-dock', 'data-result-dock': '', hidden: true });
   const battle = el('section', { class: 'mm-battle', 'aria-label': 'Battle', hidden: true },
     huds[me].node, huds[other].node,
-    sides[me], el('div', { class: 'mm-table' }, el('div', { class: 'mm-crown' }, el('span', { class: 'mm-corner' }, place, gains), turnPlate.node, night), tiles.node, tray.node), sides[other], el('div', { class: 'mm-bar' }, el('span', { class: 'mm-bar__left' }, history.button, news), endButton), dock);
+    sides[me], el('div', { class: 'mm-table' }, el('div', { class: 'mm-crown' }, el('span', { class: 'mm-corner' }, place), turnPlate.node, el('span', { class: 'mm-corner is-right' }, gains, night)), tiles.node, tray.node), sides[other], el('div', { class: 'mm-bar' }, el('span', { class: 'mm-bar__left' }, history.button, news), endButton), dock);
 
   const canvas = el('canvas', { class: 'mm-fx', hidden: true, 'aria-hidden': 'true' });
   const pops = el('div', { class: 'mm-pops', 'aria-hidden': 'true' });
   const curtain = el('div', { class: 'mm-curtain', 'aria-hidden': 'true', hidden: true }); // the stage for an evolution and for big moves
+  const start = el('p', { class: 'mm-start', role: 'status', 'data-testid': 'start' }); // who starts: until the first touch, or for as long as it takes to read
   const look = el('div', { class: 'mm-look', hidden: true, onclick: () => { look.hidden = true; } });
   const scene = el('div', {}), flare = el('i', { class: 'mm-flare' }), moon = el('i', { class: 'mm-moon' });
   // The stage is what everything measures itself by. With the history beside it, it is just a little narrower.
   const stage = el('div', { class: 'mm-stage' },
     el('div', { class: 'mm-sky', 'aria-hidden': 'true' }, scene, moon, el('i', { class: 'mm-lamp is-mine' }), el('i', { class: 'mm-lamp is-theirs' }), el('i', { class: 'mm-dusk is-mine' }), el('i', { class: 'mm-dusk is-theirs' }), flare),
-    pickScreen, battle, curtain, canvas, pops, look);
+    pickScreen, battle, start, curtain, canvas, pops, look);
   wrap.append(stage, history.panel, tips.node);
   root.append(wrap);
 
@@ -243,14 +258,25 @@ export function mount(root, api) {
   // ---------------------------------------------------------------- painting `shown`
 
   function paintArena() {
-    const { arena } = shown, { name, reward } = ARENAS[arena], { title, lines } = arenaCard(arena);
+    const { arena } = shown, { name, race, reward } = ARENAS[arena];
     if (wrap.dataset.arena === arena) return;
     wrap.dataset.arena = arena;
     wrap.style.setProperty('--light', lightOf(arena));
     scene.innerHTML = sceneSVG(arena);
-    render(place, prize(arena, gem));
-    render(venue, el('i', { html: emblem(arena, gem) }), el('b', {}, name), wordsFor(reward));
-    for (const node of [place, venue]) node.setAttribute('aria-label', [`${title}.`, ...lines].join(' '));
+    const [sign, [[prize]]] = [RACES[race.by].sign, signsOf(reward)], line = (key, words, cls) => el('span', { class: cls }, el('i', { html: drawn(key, gem) }), words), special = specialOf(arena);
+    raceSign.innerHTML = drawn(sign, gem);
+    render(gift, gifts(reward, gem));
+    render(venue, el('b', {}, name), line(sign, raceLine(race), 'mm-venue__race'), line(prize, `Reward: ${phraseFor(reward)}`, 'mm-venue__gift'), special.length > 0 && el('span', { class: 'mm-venue__special' }, special.map(([key, words]) => line(key, words))));
+    venue.style.setProperty('--letters', raceLine(race).length);
+    venue.setAttribute('aria-label', aloud(arena));
+  }
+  const aloud = (arena) => { const { title, lines } = arenaCard(arena); return [`${title}.`, ...lines].join(' '); };
+
+  function paintRace() {
+    const { race: { n } } = ARENAS[shown.arena], { race, rest } = shown;
+    lanes.forEach((lane, seat) => { render(lane, el('b', {}, race[seat]), `/${n}`); lane.style.setProperty('--far', Math.min(1, race[seat] / n)); });
+    raceBox.classList.toggle('is-resting', rest > 0); // after a prize it says when it goes on
+    place.setAttribute('aria-label', `${aloud(shown.arena)} ${rest ? 'The race is over for this turn.' : `You have ${race[me]}, ${nameOf(other)} has ${race[other]}.`}`);
   }
 
   function paintHud(seat) {
@@ -278,14 +304,13 @@ export function mount(root, api) {
     if (f.form !== form) { f.form = form; f.art.redraw(form); }
     f.label.textContent = names[mon.evolved ? 1 : 0];
     f.node.dataset.form = form;
-    const words = mon.evolved ? wordsFor(ARENAS[shown.arena].reward) : evolveWords(mon.id);
+    const about = bonuses(shown, seat), words = mon.evolved ? wordsFor(ARENAS[shown.arena].reward) : evolveWords(mon.id, about);
     f.evolveText.textContent = words;
     f.stock.set(mon.charge);
     f.berries.forEach((b, i) => { const full = p.berries > i; if (b.dataset.full !== String(full)) { b.dataset.full = full; b.innerHTML = gem('B', !full); } });
     const growing = mine && shown.turn === me && canGrow(shown, m);
     f.body.classList.toggle('is-ready', !!growing);
-    f.body.setAttribute('aria-label', [names[mon.evolved ? 1 : 0], f.stock.words() || 'no charge', mine && `${mon.evolved ? 'Four berries and a swap' : 'Evolve'}: ${words}`].filter(Boolean).join('. '));
-    const about = { extra: p.next + p.rage, twice: shown.turns >= RED_MOON };
+    f.body.setAttribute('aria-label', [names[mon.evolved ? 1 : 0], f.stock.words() || 'no charge', mine && `${mon.evolved ? `${EVOLVE_COST} berries${swapsToGrow(shown.arena) ? ' and a swap' : ''}` : 'Evolve'}: ${words}`].filter(Boolean).join('. '));
     f.buttons.forEach((b, k) => {
       const words = moveWords(mon, k, about);
       if (b.words.textContent !== words) { // the numbers are always the ones that count now
@@ -325,7 +350,7 @@ export function mount(root, api) {
       night.dataset.n = left;
       night.setAttribute('aria-label', [moonCard(left).title, ...moonCard(left).lines].join(' '));
       night.classList.toggle('is-red', left <= 0);
-      render(night, el('i', {}), left > 0 ? left : '×2');
+      render(night, el('i', {}), el('b', {}, left > 0 ? left : '×2'));
     }
     endButton.setAttribute('aria-disabled', String(!mine || over || !ready()));
     endButton.classList.toggle('is-next', mine && !over && swaps === 0);
@@ -350,6 +375,7 @@ export function mount(root, api) {
     fit();
     if (tiles.shown !== shown.board) tiles.paint(shown.board);
     history.set(shown.log, shown.arena);
+    paintRace();
     paintTurn();
   }
 
@@ -386,9 +412,9 @@ export function mount(root, api) {
   // ---------------------------------------------------------------- lifecycle
 
   const player = createPlayer({
-    api, me, other, wrap: stage, tiles, tray, place, flare, pace, curtain, pops, news, huds, sheet, portrait, nameOf, sideOf, fx: createFx(canvas, pace),
+    api, me, other, wrap: stage, tiles, tray, raceBox, gift, lanes, flare, pace, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf, fx: createFx(canvas, pace),
     get teams() { return teams; }, get shown() { return shown; },
-    paintHud, paintMonster, paintTurn, paintAll,
+    paintHud, paintMonster, paintRace, paintTurn, paintAll,
   });
 
   const seen = () => new Promise((ok) => { if (!document.hidden) return ok(); const on = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', on); ok(); } }; document.addEventListener('visibilitychange', on); });
@@ -443,8 +469,8 @@ export function mount(root, api) {
     finish(false);
   }
 
-  wrap.addEventListener('pointerdown', () => { pressed = ready(); }, true);
-  const onKey = (ev) => { if (ev.key !== 'Escape' || ev.defaultPrevented) return; if (tips.isOpen) tips.close(); else if (!look.hidden) look.hidden = true; else if (history.panel.contains(document.activeElement)) history.shut(); };
+  wrap.addEventListener('pointerdown', () => { pressed = ready(); start.replaceChildren(); }, true);
+  const onKey = (ev) => { start.replaceChildren(); if (ev.key !== 'Escape' || ev.defaultPrevented) return; if (tips.isOpen) tips.close(); else if (!look.hidden) look.hidden = true; else if (history.panel.contains(document.activeElement)) history.shut(); };
   document.addEventListener('keydown', onKey);
   const offPlayers = api.onPlayers(() => { if (shown && !busy) paintAll(); });
 
