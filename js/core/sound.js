@@ -11,13 +11,19 @@ const last = {};
 let purse = 0; // coins in quick succession climb a scale
 let asked = 0;
 
+const APPLE = 'GestureEvent' in globalThis; // Safari, and every browser on an iPhone
+let away = false, fails = 0, pulse = { at: 0, clock: 0 }; // was the page left since the context was made, how many did not start, and when was its clock read
+
 /** The context is only created once the page has seen a gesture; before that browsers block audio anyway. */
 function wakeAudio() {
   const Ctx = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!Ctx) return false;
   if (!ctx) {
     if (globalThis.navigator?.userActivation?.hasBeenActive === false) return false;
+    // 'playback' is heard on an iPhone that is on silent, but may be refused during a call. Then the ordinary kind has its turn.
+    try { if (navigator.audioSession) navigator.audioSession.type = fails > 1 ? 'auto' : 'playback'; } catch { /* only Safari has it */ }
     ctx = new Ctx({ latencyHint: 'interactive' });
+    away = false; pulse = { at: performance.now(), clock: ctx.currentTime };
     const limit = ctx.createDynamicsCompressor(); // keeps overlapping effects from adding up to a crackle
     limit.threshold.value = -9; limit.knee.value = 6; limit.ratio.value = 14; limit.attack.value = .002; limit.release.value = .12;
     const half = ctx.createGain(), round = ctx.createWaveShaper(); // rounds off what is too sudden for the limiter, instead of clipping it
@@ -29,9 +35,30 @@ function wakeAudio() {
   return true;
 }
 
+/** An iPhone stops the audio when you go to another app, and often it does not come back: it stays "interrupted", or says "running" while its clock
+ *  stands still. Only a new context helps then (WebKit bugs 263627 and 276016). */
+function stuck() {
+  if (away) return true;
+  const now = performance.now();
+  if (now - pulse.at < 500) return false;
+  const still = ctx.currentTime === pulse.clock;
+  pulse = { at: now, clock: ctx.currentTime };
+  return still;
+}
+
 // The press already starts the audio: the limiter swallows most of its first tenth of a second, and by the time of the click that is over.
-const early = () => { try { if (!muted && wakeAudio()) removeEventListener('pointerdown', early, true); } catch { /* audio unavailable */ } };
-if (globalThis.document) addEventListener('pointerdown', early, true);
+// On an iPhone a finger may only start it when it is lifted.
+function rouse(e) {
+  try {
+    if (muted || (APPLE && e.type === 'pointerdown' && e.pointerType !== 'mouse')) return;
+    if (APPLE && ctx && stuck()) { fails = away ? 0 : fails % 2 + 1; ctx.close()?.catch?.(() => {}); ctx = null; }
+    if (wakeAudio() && ctx.state !== 'running') ctx.resume()?.catch?.(() => {});
+  } catch { /* audio unavailable */ }
+}
+if (globalThis.document) {
+  for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(type, rouse, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away = true; });
+}
 
 /** Chance only where the real thing is irregular too, like dice or crackling. Everything else sounds the same every time. */
 const vary = (v, by = 0) => v * (1 + (Math.random() * 2 - 1) * by);
@@ -212,6 +239,7 @@ export const sound = {
   get muted() { return muted; },
   setMuted(value) {
     muted = !!value;
+    if (muted) try { ctx?.suspend()?.catch?.(() => {}); } catch { /* nothing to stop */ } // an iPhone may go on with its music
     try { localStorage.setItem(STORE, muted ? '1' : '0'); } catch { /* the choice just lasts for this page */ }
   },
   /** Plays an effect by name. Unknown names, blocked audio and missing WebAudio are all silently ignored. */

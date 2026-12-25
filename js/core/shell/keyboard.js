@@ -16,8 +16,9 @@ export function followKeyboard() {
   const fit = () => {
     const height = seen.height * seen.scale; // zooming in shows less of the page too, but covers nothing
     const open = page.clientHeight - height > KEYBOARD_PX;
+    const pushed = seen.scale === 1 && seen.offsetTop >= 1; // iOS 26 can leave the page a little too high after the keyboard has gone
     page.toggleAttribute('data-keyboard', open);
-    if (!open) { page.style.removeProperty('--seen'); page.style.removeProperty('--seen-top'); return; }
+    if (!open && !pushed) { page.style.removeProperty('--seen'); page.style.removeProperty('--seen-top'); return; }
     if (scrollY) scrollTo(0, 0); // iPhones scroll the page to the field; everything fits now
     page.style.setProperty('--seen', `${Math.round(height)}px`);
     page.style.setProperty('--seen-top', `${Math.round(seen.offsetTop)}px`);

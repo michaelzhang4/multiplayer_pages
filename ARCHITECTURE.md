@@ -43,7 +43,8 @@ tests/unit/*.test.mjs      node --test
 tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site,
                            guide.mjs reads every guide, sound.mjs measures how loud every effect is, hover.mjs and comeback.mjs check
                            what is said about hovering and about a partner who comes back below, in every game, talk.mjs is about
-                           reactions, stickers and chat, also through a relay with a packet limit
+                           reactions, stickers and chat, also through a relay with a packet limit, iphone.mjs imitates an iPhone: the clock and
+                           the camera over the page, and Safari's rules for sound
 tests/fixtures/*           pictures with a place, a camera or a text hidden in them, and a writer of moving GIFs
 ```
 
@@ -168,6 +169,8 @@ drag" is for the mouse only: a click by keyboard has `detail` 0 and always count
 
 - `mount(root, api)` runs once per match. `root` is a positioned element filling everything under the top bar; `root` never causes
   page scroll. Support 360×640 through 2560×1440; size from `root` (ResizeObserver or container queries), not `window`.
+- **Edges of an iPhone.** The shell keeps `root` clear of the clock and the camera. The line at the lower edge is up to you: anything to press there
+  gets `env(safe-area-inset-bottom)`.
 - **`root` changes its size during a match**: the chat opens beside it in a wide window and below it in a high one. It never leaves less than
   360×592, or 600 px of width in a wide window; where there is no room for that, the chat lies over a part of `root`, which keeps its size.
 - **Keys and focus.** Listen for keys on `document` in the bubbling phase only. What is typed in the chat or in the reactions stops before it gets
