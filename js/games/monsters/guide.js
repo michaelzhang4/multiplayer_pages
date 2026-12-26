@@ -20,10 +20,15 @@ import snaplet from './art/snaplet.js';
 import sporling from './art/sporling.js';
 import voidling from './art/voidling.js';
 import voltray from './art/voltray.js';
+import cinderpaw3 from '../packmates/art/pets/cinderpaw.3.js';
+import snaplet2 from '../packmates/art/pets/snaplet.2.js';
+import snaplet3 from '../packmates/art/pets/snaplet.3.js';
+import voltray3 from '../packmates/art/pets/voltray.3.js';
 
-const ART = { beatkin, cinderpaw, inkpip, narlet, nebkit, snaplet, sporling, voidling, voltray };
+const ART = { beatkin: [beatkin.base], cinderpaw: [cinderpaw.base, null, cinderpaw3.final], inkpip: [inkpip.base], narlet: [narlet.base], nebkit: [nebkit.base], snaplet: [snaplet.base, snaplet2.evolved, snaplet3.final], sporling: [sporling.base], voidling: [voidling.base], voltray: [voltray.base, null, voltray3.final] };
 const INK = '#1b1636', AMBER = '#ffc65c', SHEET = 'mmg';
 const each = (list, fn) => list.map(fn).join('');
+const SAVES = ARENAS[ARENA_IDS.find((id) => ARENAS[id].keeps)]; // the arena where they keep more
 
 // ---------------------------------------------------------------- pieces
 
@@ -37,7 +42,7 @@ const coin = (x, y, s) => put(COIN, x, y, s);
 const pile = (g, n, x, y, s, keep = n) => { const { at, width } = heap(n, 5); return `${each(at.map((p, i) => [...p, i >= keep]).reverse(), ([a, b, over]) => put(gemSVG(SHEET, g), x + (a + 0.5) * s, y - (b + 0.5) * s, s, over ? 'opacity=".4"' : ''))}${label(x + (width + 0.15) * s, y + 5, n, { size: 26, color: '#fff' })}`; };
 
 let drawn = 0;
-/** A monster, `s` wide, standing at x, y. Theirs look to the left. */
+/** A monster in its first, second or last form, `s` wide, standing at x, y. Theirs look to the left. */
 function monster(id, form, x, y, s, theirs = false) {
   const svg = ART[id][form](`${SHEET}${++drawn}`).replace('<svg ', `<svg width="${s}" height="${s}" `);
   return `<g transform="translate(${x + (theirs ? s / 2 : -s / 2)} ${y - s * 0.93})${theirs ? ' scale(-1 1)' : ''}"><g class="mm-live">${svg}</g></g>`;
@@ -111,15 +116,15 @@ export default [
   page('The goal', 'Your two monsters share one health bar, and so do your partner\'s. Whoever runs out of health first loses.', () => `${NIGHT}
     ${health(14, 20, 212, 64, 0.55, 'mine')}${health(254, 20, 212, 0, 0, 'theirs')}
     ${rock(92, 236, 132)}${rock(192, 206, 96)}${rock(412, 236, 124)}${rock(308, 206, 104)}
-    ${monster('voltray', 'evolved', 194, 210, 124)}${monster('cinderpaw', 'evolved', 92, 242, 164)}
-    <g opacity=".5" transform="rotate(9 308 200)">${monster('narlet', 'base', 308, 214, 112, true)}</g><g opacity=".5" transform="rotate(-9 412 236)">${monster('snaplet', 'evolved', 410, 246, 150, true)}</g>
+    ${monster('voltray', 2, 194, 210, 124)}${monster('cinderpaw', 2, 92, 242, 164)}
+    <g opacity=".5" transform="rotate(9 308 200)">${monster('narlet', 0, 308, 214, 112, true)}</g><g opacity=".5" transform="rotate(-9 412 236)">${monster('snaplet', 1, 410, 246, 150, true)}</g>
     ${frame(248, 14, 224, 44, undefined, 22)}`),
 
   page('Pick two each', 'One picks, the other takes two, the first takes one more. Whoever picked second starts.', () => {
     const order = { cinderpaw: [1, 'mine'], nebkit: [2, 'theirs'], voltray: [4, 'mine'], inkpip: [3, 'theirs'] };
     return each(['cinderpaw', 'nebkit', 'snaplet', 'beatkin', 'voltray', 'inkpip'], (id, i) => {
       const x = 9 + (i % 3) * 156, y = 9 + Math.floor(i / 3) * 129, tone = TONES[ROSTER[id].gems[0]], [n, side] = order[id] ?? [];
-      return `<g${n ? '' : ' opacity=".45"'}><rect x="${x}" y="${y}" width="150" height="123" rx="15" fill="${tone.dark}" stroke="${n ? `var(--${side})` : INK}" stroke-width="5"/><circle cx="${x + 75}" cy="${y + 66}" r="52" fill="${tone.light}" opacity=".5"/><ellipse cx="${x + 75}" cy="${y + 110}" rx="48" ry="7" fill="${INK}" opacity=".45"/>${monster(id, 'base', x + 75, y + 115, 126)}</g>${n ? badge(x + 24, y + 24, n, side) : ''}`;
+      return `<g${n ? '' : ' opacity=".45"'}><rect x="${x}" y="${y}" width="150" height="123" rx="15" fill="${tone.dark}" stroke="${n ? `var(--${side})` : INK}" stroke-width="5"/><circle cx="${x + 75}" cy="${y + 66}" r="52" fill="${tone.light}" opacity=".5"/><ellipse cx="${x + 75}" cy="${y + 110}" rx="48" ry="7" fill="${INK}" opacity=".45"/>${monster(id, 0, x + 75, y + 115, 126)}</g>${n ? badge(x + 24, y + 24, n, side) : ''}`;
     }) + pointer(268, 214);
   }),
 
@@ -131,25 +136,26 @@ export default [
       <path d="M${114 - SWAPS * 30} ${top + 3 * c + 7}h${SWAPS * 60}l-9 44q-3 9 -12 9h${42 - SWAPS * 60}q-9 0 -12 -9Z" fill="#241f4b" stroke="#6f63b8" stroke-width="2.500" stroke-linejoin="round"/>${each(Array(SWAPS).fill(0), (_, i) => coin(114 + (i - (SWAPS - 1) / 2) * 48, top + 3 * c + 36, 42))}`;
   }),
 
-  page('Charge and attack', 'Matched gems charge your monsters: click a full move to attack. When your turn ends, each keeps only what its big move costs.', () => `${NIGHT}
+  page('Charge and attack', `Matched gems charge your monsters: click a full move to attack. When your turn ends, each keeps only what its big move costs, on ${SAVES.name} ${SAVES.keeps} times that.`, () => `${NIGHT}
     ${each([0, 1, 2], (i) => gem('L', 30 + i * 43, 32, 42))}${arrow(20, 62, 30, 152, { bend: 0.35 })}
-    ${rock(92, 226, 148)}${monster('sporling', 'base', 98, 232, 158)}${pile('L', ROSTER.sporling.full.L + 2, 8, 258, 34, ROSTER.sporling.full.L)}
+    ${rock(92, 226, 148)}${monster('sporling', 0, 98, 232, 158)}${pile('L', ROSTER.sporling.full.L + 2, 8, 258, 34, ROSTER.sporling.full.L)}
     ${move('sporling', 0, 176, 60, 164, 99, { on: true })}${move('sporling', 1, 176, 160, 164, 99, { on: true, marks: 14 })}
-    ${arrow(344, 92, 376, 112, { bend: 0.25 })}${rock(414, 236, 118)}${monster('narlet', 'base', 412, 242, 146, true)}${number(418, 84, `−${ROSTER.sporling.moves[0].does[0].hit}`, '#ffe14d', 52)}${pointer(298, 106)}`),
+    ${arrow(344, 92, 376, 112, { bend: 0.25 })}${rock(414, 236, 118)}${monster('narlet', 0, 412, 242, 146, true)}${number(418, 84, `−${ROSTER.sporling.moves[0].does[0].hit}`, '#ffe14d', 52)}${pointer(298, 106)}`),
 
   page('Stronger attacks', `Your first attack each turn deals ${FIRST_STRIKE} more damage. From turn ${RED_MOON} the red moon doubles every attack.`, () => `${NIGHT}${glow(394, 92, 130, '#ff5a46', 0.75)}
-    ${rock(66, 236, 116)}${monster('sporling', 'base', 70, 242, 132)}${sign('sword', 46, 78, 32)}${number(86, 90, `+${FIRST_STRIKE}`, '#ffe14d', 36)}
+    ${rock(66, 236, 116)}${monster('sporling', 0, 70, 242, 132)}${sign('sword', 46, 78, 32)}${number(86, 90, `+${FIRST_STRIKE}`, '#ffe14d', 36)}
     ${move('sporling', 0, 142, 34, 156, 99, { first: FIRST_STRIKE, on: true })}${step(1, 137, 31)}${move('sporling', 0, 142, 150, 156, 99, { on: true })}${step(2, 137, 147)}
     <circle cx="394" cy="92" r="54" fill="#ff7a5e"/>${each([[-19, 14, 11], [17, -16, 14], [13, 27, 8]], ([x, y, r]) => `<circle cx="${394 + x}" cy="${92 + y}" r="${r}" fill="#d9543f"/>`)}
     ${label(394, 176, RED_MOON, { size: 26, color: '#ffb3a0' })}${number(394, 240, '×2', '#ffe14d', 58)}`),
 
-  page('Evolve with berries', `${EVOLVE_COST} berries and a swap evolve a monster: click it. An evolved monster gets the reward of the arena for the same price.`, () => {
-    const wide = 58 + EVOLVE_COST * 25, left = 93 - wide / 2;
+  page('Evolve with berries', `${EVOLVE_COST} berries and a swap evolve a monster: click it. The second time it also brings the reward of the arena, and a gift every turn.`, () => {
+    const wide = 38 + EVOLVE_COST * 18, y = 240;
+    const price = (x) => `<rect x="${x - wide / 2}" y="${y - 18}" width="${wide}" height="36" rx="18" fill="#b82f78" stroke="${AMBER}" stroke-width="3"/>${each(Array(EVOLVE_COST).fill(0), (_, i) => gem('B', x - wide / 2 + 16 + i * 18, y - 1, 18))}${coin(x + wide / 2 - 19, y, 27)}`;
     return `
-    ${rays(342, 136, 460, TONES.L.light)}${glow(342, 140, 150, TONES.L.light, 0.6)}
-    ${rock(92, 184, 136)}${monster('snaplet', 'base', 92, 190, 150)}${pointer(116, 118)}
-    <rect x="${left}" y="210" width="${wide}" height="46" rx="23" fill="#b82f78" stroke="${AMBER}" stroke-width="3.500"/>${each(Array(EVOLVE_COST).fill(0), (_, i) => gem('B', left + 22 + i * 25, 232, 24))}${coin(left + wide - 26, 233, 34)}
-    ${arrow(176, 128, 226, 128)}${rock(344, 246, 216)}${monster('snaplet', 'evolved', 344, 254, 262)}`;
+    ${rays(382, 112, 460, TONES.L.light)}${glow(382, 116, 140, TONES.L.light, 0.6)}
+    ${rock(66, 190, 104)}${monster('snaplet', 0, 66, 196, 112)}${pointer(84, 140)}${price(66)}${arrow(127, y, 145, y)}
+    ${rock(206, 190, 118)}${monster('snaplet', 1, 208, 197, 142)}${price(206)}${arrow(267, y, 300, y)}
+    ${rock(382, 198, 184)}${monster('snaplet', 2, 379, 205, 202)}<rect x="322" y="${y - 18}" width="120" height="36" rx="18" fill="${INK}" stroke="${AMBER}" stroke-width="3"/>${signs(signsOf(ROSTER.snaplet.every), 382, y, AMBER, 1.1)}`;
   }),
 
   page('Four, five or more', 'A match of four gives one more swap. Five or more also bring the reward of the arena.', () => {
@@ -167,7 +173,7 @@ export default [
 
   page('Read every detail', 'Rest on a move, a monster, a sign or the bar of the arena to read everything about it. On a phone, keep your finger on it.', () => {
     const { title, lines } = moveCard({ id: 'voidling' }, 1, null, { mine: true }), rows = lines.flatMap((line) => wrap(line, 36)), h = 46 + rows.length * 24, tone = TONES.C;
-    return `${NIGHT}${rock(82, 238, 134)}${monster('voidling', 'base', 84, 244, 176)}
+    return `${NIGHT}${rock(82, 238, 134)}${monster('voidling', 0, 84, 244, 176)}
       ${move('voidling', 1, 176, 157, 238, 99, { on: true, marks: Math.min(18, 214 / ROSTER.voidling.moves[1].cost.C - 1.5) })}
       <path d="M283 ${8 + h}L295 ${21 + h}L307 ${8 + h}Z" fill="${tone.main}" stroke="${tone.main}" stroke-width="5" stroke-linejoin="round"/><rect x="118" y="10" width="352" height="${h}" rx="15" fill="#1c1739" stroke="${tone.main}" stroke-width="4"/>
       ${label(134, 39, title, { size: 23, color: '#fff', anchor: 'start' })}${label(428, 39, ROSTER.voidling.moves[1].cost.C, { size: 22, color: '#fff' })}${gem('C', 448, 31, 24)}

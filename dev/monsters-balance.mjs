@@ -12,7 +12,7 @@ import { ARENAS, ARENA_IDS, keepsCharge, raceOf } from '../js/games/monsters/are
 import { CELLS, COLOURS, GEMS, PAIRS, RAINBOW, W, collapse, decode, isFrozen, matches } from '../js/games/monsters/board.js';
 import { kindOf } from '../js/games/monsters/effects.js';
 import { EVOLVE_COST, FIRST_STRIKE, MAX_SHIELD, RED_MOON, REWARD_FROM, canFire, canGrow, idle, isOver, reduce, setup } from '../js/games/monsters/logic.js';
-import { IDS, ROSTER, effectsOf, priceOf } from '../js/games/monsters/roster.js';
+import { IDS, LAST_FORM, ROSTER, effectsOf, priceOf } from '../js/games/monsters/roster.js';
 
 // ---------------------------------------------------------------- the bot
 
@@ -68,6 +68,29 @@ function worthOf(e, s) {
   }
 }
 const worth = (effects, s) => effects.reduce((n, e) => n + worthOf(e, s), 0);
+/** What a last form brings with every turn, in points: on average, not only for the state of this moment. */
+function perTurn(id, s) {
+  const hits = usualHits(s.players[s.turn]);
+  return ROSTER[id].every.reduce((n, e) => {
+    switch (kindOf(e)) {
+      case 'heal': return n + 0.9 * e.heal;
+      case 'shield': return n + 0.9 * e.shield;
+      case 'payback': return n + 1.8 * e.payback;
+      case 'steal': return n + 4 * e.steal;
+      case 'drain': return n + 1.6 * e.drain;
+      case 'paint': return n + (e.paint === '*' ? 6 : 1.9) * e.n;
+      case 'swaps': return n + 8 * e.swaps;
+      case 'charge': return n + 3.2 * e.charge;
+      case 'next': return n + 0.9 * e.next * Math.max(1, hits);
+      case 'rage': return n + 0.8 * e.rage * hits * turnsLeft(s); // it adds up
+      default: return n + worthOf(e, s);
+    }
+  }, 0);
+}
+/** Own turns that are probably still to come after this one. */
+const turnsLeft = (s) => Math.min(9, Math.min(...s.players.map((p) => p.hp + p.shield)) / 20);
+/** Evolutions that are still ahead of a team. */
+const ahead = (p) => p.team.reduce((n, mon) => n + LAST_FORM - mon.evolved, 0);
 /**
  * The reward of the arena, with so many swaps `left` after it. Gems that match anything are worth what the next swap makes of them, and that
  * may be the enemy's. A swap less for the enemy is worth about as much as one of mine.
@@ -86,6 +109,8 @@ function inRace(s, by, n, left = s.swaps) {
   const prize = prizeOf(race.prize, s, left);
   return n >= race.n - s.race[s.turn] ? prize : (0.6 * prize * n) / race.n;
 }
+/** What the last evolution of a monster is worth right now: the reward of the arena, and what comes with this turn and every one after it. */
+const growing = (mon, s) => prizeOf(ARENAS[s.arena].reward, s, s.swaps - 1) + perTurn(mon.id, s) * (1 + turnsLeft(s));
 /** What a move is worth right now, with the first strike of the turn and with what it does for the race. */
 function useOf(effects, s) {
   const me = s.players[s.turn], total = (f) => effects.reduce((n, e) => n + (f(e) || 0), 0), hits = attacks(effects);
@@ -159,10 +184,10 @@ function bestSwap(cells, left, prices, { later, usual, random } = {}) {
 /**
  * One action for whoever's turn it is. `style(id)` says how a monster is played: 'quick' likes to fire at once, 'big' saves up for the big
  * move, 'pair' for two of them in one turn. The first two give way when the other move is clearly the better deal right now.
- * `ahead`: how many swaps it plans at once. `habit`: spare berries bring the reward of the arena when it is worth more than the swap it takes
+ * `plans`: how many swaps it plans at once. `habit`: spare berries bring the reward of the arena when it is worth more than the swap it takes
  * ('weigh'), or 'always', or 'never'.
  */
-export function decide(s, style, random, ahead = 2, habit = 'weigh') {
+export function decide(s, style, random, plans = 2, habit = 'weigh') {
   if (s.phase === 'pick') { const left = s.offer.filter((id) => !s.players.some((p) => p.team.some((m) => m.id === id))); return { type: 'pick', id: left[Math.floor(random() * left.length)] }; }
   const me = s.players[s.turn], foe = s.players[1 - s.turn];
   const bites = (effects) => effects.reduce((n, e) => n + (e.self ?? (e.echo && s.lastMove ? bites(effectsOf(s.lastMove, s.lastMove.k)) : 0)), 0); // what a move does to its own side
@@ -180,7 +205,7 @@ export function decide(s, style, random, ahead = 2, habit = 'weigh') {
   if (top && most + (wins ? blast : 0) >= foe.hp + foe.shield) return { type: 'fire', m: top.m, k: top.k };
 
   // A move that is due, helpers before attacks. Ice comes last, because it would be in my own way too.
-  const keeps = keepsCharge(s.arena), taker = me.team.find((mon) => effectsOf(mon, 1)[0].plus), helps = ({ effects }) => effects.some((e) => e.shield) && !effects.some((e) => e.plus);
+  const sets = keepsCharge(s.arena), keeps = sets > 1, taker = me.team.find((mon) => effectsOf(mon, 1)[0].plus), helps = ({ effects }) => effects.some((e) => e.shield) && !effects.some((e) => e.plus);
   const due = ready.filter(({ k, mon, effects }) => {
     if (effects[0].freeze === undefined && effects.some((e) => e.freeze) && s.swaps > 0) return false;
     if (race?.by === 'burst' && wins && attacks(effects)) return true; // all of it in this turn
@@ -201,14 +226,14 @@ export function decide(s, style, random, ahead = 2, habit = 'weigh') {
   const free = !!ARENAS[s.arena].free;
   const grow = me.team.map((mon, m) => {
     if (canGrow(s, m) !== 'evolve') return { m, now: 0 };
-    const e = ROSTER[mon.id].evolve, now = useOf(e, s) + inRace(s, 'fruit', 1) + (e[0].fill ? 1.8 * lacking(mon) : 0);
+    const e = ROSTER[mon.id].evolve, now = (mon.evolved ? growing(mon, s) : useOf(e, s) + (e[0].fill ? 1.8 * lacking(mon) : 0)) + inRace(s, 'fruit', 1);
     return { m, now: now + (me.berries > EVOLVE_COST + 1 ? 12 : 0) };
   }).filter((g) => g.now >= (free ? 8 : 15)).sort((a, b) => b.now - a.now);
   if (grow.length) return { type: 'evolve', m: grow[0].m };
 
   // The reward of the arena, for berries that no evolution needs any more.
   const { reward } = ARENAS[s.arena], ends = reward.some((e) => e.blast >= foe.hp + foe.shield);
-  const plenty = habit !== 'never' && me.berries >= EVOLVE_COST * (1 + me.team.filter((mon) => !mon.evolved).length);
+  const plenty = habit !== 'never' && me.berries >= EVOLVE_COST * (1 + ahead(me));
   const redeem = plenty || ends ? me.team.findIndex((_, m) => canGrow(s, m) === 'redeem') : -1;
   if (redeem >= 0 && (ends || free || habit === 'always')) return { type: 'evolve', m: redeem };
 
@@ -219,11 +244,11 @@ export function decide(s, style, random, ahead = 2, habit = 'weigh') {
     const price = (p, seat) => p.team.map((mon) => {
       const { moves, full } = ROSTER[mon.id], k = style(mon.id) === 'quick' ? 0 : 1;
       const each = (Math.max(seat === s.turn ? worth(effectsOf(mon, k), s) : 14, 6) + 0.5 * FIRST_STRIKE + (seat === s.turn ? inRace(s, 'attacks', +attacks(effectsOf(mon, k))) : 0)) / costOf(moves[k]);
-      const sets = keeps ? Math.floor(Math.min(...Object.keys(full).map((g) => mon.charge[g] / full[g]))) + 1 : 1;
-      return { each: each * (1 + 0.4 * Math.min(1, sum(mon.charge) / sum(full))), left: Object.fromEntries(Object.keys(full).map((g) => [g, Math.max(0, sets * full[g] - mon.charge[g])])) };
+      const next = Math.min(sets, Math.floor(Math.min(...Object.keys(full).map((g) => mon.charge[g] / full[g]))) + 1);
+      return { each: each * (1 + 0.4 * Math.min(1, sum(mon.charge) / sum(full))), left: Object.fromEntries(Object.keys(full).map((g) => [g, Math.max(0, next * full[g] - mon.charge[g])])) };
     });
     const mine = price(me, s.turn), theirs = price(foe, 1 - s.turn), counts = (n, left) => Math.min(n, left) + spare * Math.max(0, n - left);
-    const berries = (p, n) => { const left = Math.max(0, EVOLVE_COST * p.team.filter((m) => !m.evolved).length - p.berries), more = p === me ? inRace(s, 'fruit', 1) / EVOLVE_COST : 0; return (5.5 + more) * Math.min(n, left) + (1.6 + more) * Math.max(0, n - left); };
+    const berries = (p, n) => { const left = Math.max(0, EVOLVE_COST * ahead(p) - p.berries), more = p === me ? inRace(s, 'fruit', 1) / EVOLVE_COST : 0; return (5.5 + more) * Math.min(n, left) + (1.6 + more) * Math.max(0, n - left); };
     const { home } = ARENAS[s.arena]; // the colour whose matches count double here
     const one = (gem, n) => {
       if (gem === 'B') return berries(me, n) + 0.25 * berries(foe, n);
@@ -239,9 +264,9 @@ export function decide(s, style, random, ahead = 2, habit = 'weigh') {
     const prize = prizeOf(reward, s, 1) + brings, table = (extra) => Array.from({ length: 8 }, (_, g) => Array.from({ length: MOST }, (_, n) => (n < 3 || !GEMS[g] ? 0
       : one(GEMS[g], n) + inRace(s, 'gems', n, 1) + (n > 3 ? inRace(s, 'large', 1, 1) : 0) + falls + (n >= 4 ? extra : 0) + (n >= REWARD_FROM ? prize : 0))));
     const cells = decode(s.board), later = table(0), usual = bestSwap(cells, 1, later).value, prices = table(0.9 * usual);
-    const { value, choice } = bestSwap(cells, Math.min(ahead, s.swaps), prices, { later, usual, random });
+    const { value, choice } = bestSwap(cells, Math.min(plans, s.swaps), prices, { later, usual, random });
     if (redeem >= 0) { // what would this turn bring with one swap less?
-      const less = s.swaps > ahead ? value - 0.9 * usual : s.swaps > 1 ? bestSwap(cells, 1, prices).value : 0;
+      const less = s.swaps > plans ? value - 0.9 * usual : s.swaps > 1 ? bestSwap(cells, 1, prices).value : 0;
       if (prizeOf(reward, s, s.swaps - 1) + brings + inRace(s, 'fruit', 1) > value - less) return { type: 'evolve', m: redeem };
     }
     if (choice) return { type: 'swap', a: choice[0], b: choice[1] };
@@ -256,7 +281,7 @@ const PACE = { turn: 1.5, swap: 7, plan: 11, fire: 3.6, evolve: 5 };
 
 export function play(seed, { health = 'normal', arena = 'random', style, random, habits = [] }) {
   const start = seed % 2;
-  const count = { swaps: 0, plans: 0, matches: 0, large: 0, huge: 0, rewards: 0, redeemed: 0 }, could = new Set(), did = new Set(); // turns with a redemption
+  const count = { swaps: 0, plans: 0, matches: 0, large: 0, huge: 0, rewards: 0, redeemed: 0, twice: 0 }, could = new Set(), did = new Set(); // turns with a redemption
   let s = setup({ seed: `balance-${seed}`, options: { health, arena }, startingSeat: start }), seconds = 25, finished = [];
   while (!isOver(s) && s.last.n < 4000) {
     const a = decide(s, (id) => style[id], random, 2, habits[s.turn]), next = reduce(s, a, { seat: s.turn, now: 0 });
@@ -266,7 +291,7 @@ export function play(seed, { health = 'normal', arena = 'random', style, random,
     if (a.type !== 'pick') seconds += PACE[plan ? 'plan' : a.type] ?? 0;
     if (a.type === 'swap') { count.swaps++; if (plan) count.plans++; }
     for (const e of next.last.steps) if (e.t === 'clear' && e.by === 'match') { count.matches++; const most = Math.max(...e.groups.map((g) => g[1].length)); if (most > 3) count.large++; if (most > 4) count.huge++; }
-    if (a.type === 'evolve') { const { id, evolved } = s.players[s.turn].team[a.m]; finished.push(id); if (evolved) { count.redeemed++; did.add(s.turns); } }
+    if (a.type === 'evolve') { const { id, evolved } = s.players[s.turn].team[a.m]; finished.push(id); if (evolved === LAST_FORM) { count.redeemed++; did.add(s.turns); } else count.twice += evolved; }
     count.rewards += next.last.steps.filter((e) => e.t === 'reward').length;
     s = next;
   }
@@ -342,7 +367,8 @@ function byArena(results, order) {
   if (lists.length > 1) console.log(`nowhere 55 %: ${best.map(([id, x]) => `${id} (${(100 * x).toFixed(1)})`).join(', ') || 'nobody'}`);
   row('starting player', (list) => rate(mean(list, (r) => r.winner === r.starter), 0.46, 0.54));
   row('turns, minutes', (list) => `${usual(list, (r) => r.turns)}, ${usual(list, (r) => r.seconds / 60).toFixed(1)}`);
-  row('rewards for matches', (list) => mean(list, (r) => r.count.rewards - r.count.redeemed).toFixed(2));
+  row('rewards for matches', (list) => mean(list, (r) => r.count.rewards - r.count.redeemed - r.count.twice).toFixed(2));
+  row('rewards for evolutions', (list) => mean(list, (r) => r.count.twice).toFixed(2));
   row('rewards for berries', (list) => mean(list, (r) => r.count.redeemed).toFixed(2));
   row('  turns that allow it', (list) => mean(list, (r) => r.count.could).toFixed(1));
   row('  of them used', (list) => `${((100 * mean(list, (r) => r.count.did)) / mean(list, (r) => r.count.could)).toFixed(0)} %`);
@@ -354,12 +380,12 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url).toLowerCas
   const began = Date.now(), only = arg('only', '').split(',').filter(Boolean);
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL); // whatever else runs on this PC goes first
   const { results, styles, trial } = await measure({ games: Number(arg('games', 20000)), workers: Math.min(3, Number(arg('workers', 3))), health: arg('health', 'normal'), arena: arg('arena') });
-  const each = tally(results, (m) => m.id), grown = tally(results, (m) => (m.evolved ? m.id : null));
-  console.log(`monster      wins      played as        (${STYLES.join(' / ')})            evolves  wins then`);
+  const each = tally(results, (m) => m.id), grown = [1, LAST_FORM].map((form) => tally(results, (m) => (m.evolved >= form ? m.id : null)));
+  console.log(`monster      wins      played as        (${STYLES.join(' / ')})            evolves  wins then     twice  wins then`);
   const order = IDS.slice().sort((a, b) => each[b].won / each[b].of - each[a].won / each[a].of);
   for (const id of order) {
     const t = each[id], tried = STYLES.map((k) => trial[`${id} ${k}`] ?? { won: 0, of: 0 });
-    console.log(`${id.padEnd(11)} ${percent(t.won, t.of)}  ${styles[id].join(', ').padEnd(15)} (${tried.map((x) => percent(x.won, x.of)).join(' /')})   ${percent(grown[id]?.of ?? 0, t.of)}  ${percent(grown[id]?.won ?? 0, grown[id]?.of ?? 0)}${t.won / t.of < 0.43 || t.won / t.of > 0.57 ? '   <- outside 43-57 %' : ''}`);
+    console.log(`${id.padEnd(11)} ${percent(t.won, t.of)}  ${styles[id].join(', ').padEnd(15)} (${tried.map((x) => percent(x.won, x.of)).join(' /')})   ${grown.map((f) => `${percent(f[id]?.of ?? 0, t.of)}  ${percent(f[id]?.won ?? 0, f[id]?.of ?? 0)}`).join('   ')}${t.won / t.of < 0.43 || t.won / t.of > 0.57 ? '   <- outside 43-57 %' : ''}`);
   }
   const pairs = pairsOf(results), whole = (p) => `${Math.round(100 * p.fair)} %`, listed = (list) => list.map((p) => `${p.ids.join(' + ')} ${whole(p)}`).join(', ');
   const apart = IDS.map((id) => pairs.filter((p) => p.ids.includes(id))).filter((mine) => mine.length).map((mine) => mine[0].fair - mine.at(-1).fair);

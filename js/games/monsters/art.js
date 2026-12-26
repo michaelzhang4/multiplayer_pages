@@ -1,6 +1,8 @@
-// Everything drawn that is not a monster or an arena: gems and signs. And the loader for the monsters in art/<id>.js.
+// Everything drawn that is not a monster or an arena: gems and signs. And the way to the drawings of the monsters.
 // All of this is our own fixed markup. What comes from the partner only ever chooses between these drawings, after vet.js.
-import { isMonster, ROSTER } from './roster.js';
+import { creature, drawnLater as later, isDrawn, loadCreature } from '../packmates/art/creatures.js';
+import { FILL } from '../packmates/art/fill.js';
+import { isMonster } from './roster.js';
 
 export const INK = '#1b1636';
 /** Light, main and dark tone of each gem; `glow` for effects, `text` where white could not be read on it. */
@@ -61,6 +63,7 @@ export const SIGNS = {
   flame: sign('<path d="M12.500 2C13.500 6 18.500 8.500 18.500 14.500C18.500 18.700 15.600 22 12 22C8.400 22 5.500 19 5.500 15C5.500 11.500 8 10 8.200 6.500C10 7.700 10.500 9 10.600 10.500C12 8.500 13 5.500 12.500 2Z" fill="currentColor" stroke="none"/>'),
   snow: sign('<path d="M12 2.500V21.500M3.800 7.250L20.200 16.750M20.200 7.250L3.800 16.750M9.500 4L12 6.500L14.500 4M9.500 20L12 17.500L14.500 20M4 10.500L7 9L6.500 5.800M20 13.500L17 15L17.500 18.200M20 10.500L17 9L17.500 5.800M4 13.500L7 15L6.500 18.200" stroke-width="1.900"/>'),
   again: sign('<path d="M19.500 12A7.500 7.500 0 1 1 16.500 6M17 2.500V6.500H13"/>'),
+  back: sign('<path d="M9 4L3.500 9.500L9 15M3.500 9.500H15A5 5 0 0 1 15 19.500H8.500"/>'),
   double: sign('<path d="M3.500 8L10 16M10 8L3.500 16"/><path d="M14 10.500C14 8.800 15.300 8 17 8C18.800 8 20 9 20 10.500C20 12.500 14.500 14 14 16H20.500"/>'),
   burst: sign('<path d="M12.500 1.500L14.500 7.500L20.500 4L18 10L23 12.500L17.500 14.500L19.500 20.500L14 17.300L11.500 22.500L9.500 17L3.500 19.500L6.300 13.800L1 11.500L6.800 9.500L4.500 4L10.300 7.300Z" fill="currentColor" stroke="none"/>'),
   charge: sign('<path d="M12 2.500L16.300 7.300L12 12L7.700 7.300ZM6.500 11.500L10.800 16.300L6.500 21L2.200 16.300ZM17.500 11.500L21.800 16.300L17.500 21L13.200 16.300Z" fill="currentColor" stroke-width="1.200"/>'),
@@ -71,21 +74,18 @@ export const SIGNS = {
 
 // ---------------------------------------------------------------- monsters
 
-/** Stands in while a drawing loads, and for one that does not exist yet. */
-function placeholder(id) {
-  const { main, dark } = TONES[ROSTER[id].gems[0]];
-  const blob = (s) => (u) => `<svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg"><g data-part="body" id="${u}-b" style="transform-origin:120px 222px"><path transform="translate(120 222) scale(${s}) translate(-120 -222)" d="M36 222C22 130 70 78 122 78C176 78 220 130 206 222Z" fill="${main}" stroke="${INK}" stroke-width="6"/><g data-part="head" style="transform-origin:120px 150px"><g data-part="eyes" style="transform-origin:140px 160px" fill="${dark}"><circle cx="124" cy="${240 - 84 * s}" r="${10 * s}"/><circle cx="164" cy="${240 - 84 * s}" r="${10 * s}"/></g></g></g></svg>`;
-  return { base: blob(0.9), evolved: blob(1.4) };
-}
+// Every monster has three forms, and Packmates has the same ones. Its loader fetches each of them once, a small file for each, and nothing else
+// of that game comes along: the young ones are in art/<id>.js here, the other two in its own folder.
 
-const loaded = new Map(), loading = new Map();
-export const formsOf = (id) => loaded.get(id) ?? placeholder(id);
-export const isLoaded = (id) => loaded.has(id);
-/** Fetches a drawing once. Only ids of the roster ever reach import(). */
-export function loadMonster(id) {
-  if (!isMonster(id)) return Promise.resolve();
-  if (!loading.has(id)) {
-    loading.set(id, import(`./art/${id}.js`).then((m) => { if (m.default?.base && m.default?.evolved) loaded.set(id, m.default); }, () => { loading.delete(id); }));
-  }
-  return loading.get(id);
-}
+/** The drawing of a form: 0 is the young one, 1 and 2 are what it evolves into. `u` keeps the ids inside apart. Until it is there, a blob stands in. */
+export const drawing = (id, form, u) => creature(id, form + 1, u);
+export const isLoaded = (id, form) => isDrawn(id, form + 1);
+/** Fetches a drawing. Only ids of the roster ever reach import(). */
+export const loadForm = (id, form) => (isMonster(id) ? loadCreature(id, form + 1) : Promise.resolve());
+/** `then` as soon as a drawing is there, also if the server has refused it at first. */
+export const drawnLater = (id, form, then) => { if (isMonster(id)) later(id, form + 1, then); };
+
+/** How much of its place each form fills: a monster grows whenever it evolves, whatever room the drawing itself leaves. */
+const TALL = [0.89, 0.96, 1.04];
+/** So many times the drawing has to be enlarged for that. */
+export const enlarged = (id, form) => TALL[form] / (FILL[id][form] / 100);

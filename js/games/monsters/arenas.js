@@ -10,16 +10,16 @@
 //          one prize in a turn at most, so nothing goes round in circles. Charge as a prize pays for the next blow of the same turn
 // home     a colour that counts double here in every match. One of those that moves are paid with, so never berries
 // health   so much more health for both
-// keeps    true: here a monster keeps all of its charge when the turn ends
+// keeps    so many times as much charge a monster keeps here when the turn ends
 // free     true: here evolving takes no swap, and neither does the reward for berries
 //
 // All numbers of an arena are in here and nowhere else: rules, texts and pictures take them from here.
 
 export const ARENAS = {
-  springs: { name: 'Hot Springs', reward: [{ heal: 10 }], race: { by: 'health', n: 15, prize: [{ blast: 14 }] }, home: 'W' },
-  lava: { name: 'Lava Field', reward: [{ burn: 4, turns: 3 }], race: { by: 'attacks', n: 3, prize: [{ blast: 10 }] }, home: 'F' },
-  castle: { name: 'Old Castle', reward: [{ shield: 6 }, { blast: 6 }], race: { by: 'shield', n: 14, prize: [{ blast: 10 }] } },
-  crystals: { name: 'Crystal Ridge', reward: [{ charge: 2 }], race: { by: 'burst', n: 50, prize: [{ shield: 25 }] }, health: 40, keeps: true },
+  springs: { name: 'Hot Springs', reward: [{ heal: 10 }], race: { by: 'health', n: 18, prize: [{ blast: 17 }] }, home: 'W' },
+  lava: { name: 'Lava Field', reward: [{ burn: 4, turns: 3 }], race: { by: 'attacks', n: 3, prize: [{ blast: 12 }] }, home: 'F' },
+  castle: { name: 'Old Castle', reward: [{ shield: 6 }, { blast: 6 }], race: { by: 'shield', n: 14, prize: [{ blast: 18 }] } },
+  crystals: { name: 'Crystal Ridge', reward: [{ charge: 2 }], race: { by: 'burst', n: 60, prize: [{ shield: 40 }] }, health: 40, keeps: 3 },
   aurora: { name: 'Aurora Valley', reward: [{ paint: '*', n: 1 }], race: { by: 'large', n: 3, prize: [{ drain: 6 }] }, home: 'C' },
   swamp: { name: 'Misty Swamp', reward: [{ slow: 1 }], race: { by: 'fruit', n: 2, prize: [{ hold: 1 }] }, home: 'L', free: true },
 };
@@ -32,6 +32,7 @@ export const raceOf = (id) => (isArena(id) ? ARENAS[id].race : undefined);
 /** The letter of the colour that counts double there. */
 export const homeOf = (id) => (isArena(id) ? ARENAS[id].home : undefined);
 export const moreHealth = (id) => (isArena(id) && ARENAS[id].health) || 0;
-export const keepsCharge = (id) => isArena(id) && !!ARENAS[id].keeps;
+/** For how many of its big moves a monster keeps charge there when the turn ends. */
+export const keepsCharge = (id) => (isArena(id) && ARENAS[id].keeps) || 1;
 /** How many swaps it takes to evolve there, or to get the reward for berries. */
 export const swapsToGrow = (id) => (isArena(id) && ARENAS[id].free ? 0 : 1);

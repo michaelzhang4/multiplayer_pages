@@ -13,9 +13,10 @@
 //   saver   thinks like `ahead`, but the way a determined person plays a big plan: makes shields, saves all charge, and attacks only once
 //           that ends the game in one turn
 //   stacker the same, but it makes its shields as early as it can, until it has 40
-// Seven more have only one aim each, what the race of an arena can count (see races.js): attacks, fruit, burst, gems, shield, health, large.
-// They think like `ahead` and overrate their aim. With monsters that suit it (SUITS) that is a plan, and the step `plans` shows which one is
-// good in which arena. `prizes` plays games on from the first race that somebody wins, with its prize and without it.
+// Eight more have only one aim each: what the race of an arena can count (see races.js), attacks, fruit, burst, gems, shield, health or
+// large, and rush, which wants berries until one monster has its last form. They think like `ahead` and overrate their aim. With monsters that
+// suit it (SUITS) that is a plan, and the step `plans` shows which one is good in which arena. `prizes` plays games on from the first race
+// that somebody wins, with its prize and without it.
 import { constants, setPriority } from 'node:os';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -81,11 +82,12 @@ const bot = (swaps) => (team, random, { styles }) => {
   const next = (s, n) => { const a = decide(s, (id) => style[id], random, n); return a.type === 'end' && s.swaps > 0 && n < 2 ? next(s, 2) : a; };
   return Object.assign((s) => next(s, swaps), { note: team.map((id) => style[id][0]).join('') });
 };
+const AIMS = [...COUNTED, 'rush']; // by the number of their style, see RUSH
 const thinker = (options) => (team, random, { net }) => { const mind = netOf(net); return (s) => actionOf(think(see(s), mind, random, options)); };
 /** name: (team, random, tools) => (state) => action */
 const PLAYERS = {
   novice: bot(1), plain: bot(2), ahead: thinker({}), saver: thinker({ style: COUNTED.indexOf('burst') + 1, least: Infinity }), stacker: thinker({ style: COUNTED.indexOf('burst') + 1, least: Infinity, stacks: 40 }),
-  ...Object.fromEntries(COUNTED.map((aim, i) => [aim, thinker({ style: i + 1 })])),
+  ...Object.fromEntries(AIMS.map((aim, i) => [aim, thinker({ style: i + 1 })])),
 };
 
 // ---------------------------------------------------------------- playing and keeping games
@@ -141,7 +143,7 @@ const SETS = {
   borrowed: { rounds: 2.5, sides: ['plain', 'ahead'], fixed: true }, // the best pairs of plain, always in seat 0
   drafted: { sides: ['ahead', 'ahead'] }, // both have drafted well
   outdrafted: { sides: ['ahead', 'ahead'] }, // seat 0 has drafted well, seat 1 at random
-  ...Object.fromEntries(COUNTED.map((aim) => [`${aim}Plan`, { rounds: 2, sides: [aim, 'ahead'], fixed: true }])), // seat 0 has one aim and two monsters that suit it
+  ...Object.fromEntries(AIMS.map((aim) => [`${aim}Plan`, { rounds: 2, sides: [aim, 'ahead'], fixed: true }])), // seat 0 has one aim and two monsters that suit it
 };
 
 // ---------------------------------------------------------------- how a game went: playing it again
@@ -177,7 +179,7 @@ const PACE = { start: 25, turn: 1.5, swap: 7, plan: 11, fire: 3.6, evolve: 5 };
 /** Plays a kept game again by the real rules. Damage is what was really taken off, from the shield or from the health. */
 function anatomy(g, net) {
   let s = battle(g, seedOf(g.tag, g.n), g.health), turn = null, end = null;
-  const dealt = [0, 1].map(() => ({ moves: {}, parts: {}, blow: 0 })), turns = [], lead = [], chance = [], rewards = { matches: 0, berries: 0 }, attacks = { quick: 0, big: 0 };
+  const dealt = [0, 1].map(() => ({ moves: {}, parts: {}, blow: 0 })), turns = [], lead = [], chance = [], rewards = { matches: 0, evolutions: 0, berries: 0 }, FOR = { evolve: 'evolutions', redeem: 'berries' }, attacks = { quick: 0, big: 0 };
   let seconds = PACE.start, races = '';
   const open = (seat, hp) => { const foe = s.players[1 - seat]; turns.push(turn = { seat, health: hp[1 - seat], max: foe.max, stored: chargeOf(s.players[seat]), guard: s.players[seat].shield, dealt: 0, attacks: 0 }); };
   const look = () => { const [a, b] = s.players, p = judge(see(s), net); lead.push(a.hp + a.shield - b.hp - b.shield - (s.first === 0 ? HEAD_START : -HEAD_START)); chance.push(s.turn === 0 ? p : 1 - p); };
@@ -191,7 +193,7 @@ function anatomy(g, net) {
     seconds += PACE[action.type === 'swap' && s.last.steps[1]?.t !== 'clear' ? 'plan' : action.type] ?? 0;
     for (const [i, e] of s.last.steps.entries()) {
       if (e.t === 'won') races += e.seat;
-      if (e.t === 'reward') rewards[s.last.steps[i - 1]?.t === 'redeem' ? 'berries' : 'matches']++;
+      if (e.t === 'reward') rewards[FOR[s.last.steps[i - 1]?.t] ?? 'matches']++;
       if (e.t === 'turn') { passed = true; seconds += PACE.turn; if (blow) turn.attacks++; open(e.seat, health); }
       if (e.t === 'heal' || e.t === 'max') health[e.seat] = e.hp;
       if (e.t !== 'hit') continue;
@@ -200,7 +202,7 @@ function anatomy(g, net) {
       if (e.hp === 0) end = e.why;
       if (e.why === 'self') continue;
       const { moves, parts } = dealt[by];
-      if (e.why !== 'move') { more(moves, e.why, took); more(parts, e.why === 'burn' ? 'burn' : 'reward', took); if (e.why === 'arena') turn.dealt += took; continue; }
+      if (e.why !== 'move') { more(moves, e.why, took); more(parts, { burn: 'burn', every: 'every turn' }[e.why] ?? 'reward', took); if (e.why !== 'burn') turn.dealt += took; continue; }
       more(moves, `${id} ${action.type === 'evolve' ? 'evolves' : action.k}`, took);
       const made = hits[hit++] ?? {}, all = Object.values(made).reduce((a, b) => a + b, 0) * moon;
       for (const [k, n] of Object.entries(made)) more(parts, k, (took * n * moon) / (all || 1)); // more than was left counts only as far as it was
@@ -216,7 +218,7 @@ function anatomy(g, net) {
   /** How often the lead changes. Only a clear one counts. */
   const changes = (list, least) => { let side = 0, n = 0; for (const x of list) if (Math.abs(x) > least) { if (side && Math.sign(x) !== side) n++; side = Math.sign(x); } return n; };
   return {
-    n: g.n, arena: g.arena, races, firstRace: races ? +races[0] === w : null, quick: attacks.quick, big: attacks.big, duo: g.duos[w], loser: g.duos[1 - w], player: g.sides[w], turns: s.turns, end, own: turns.at(-1) === last && (end === 'move' || end === 'arena'), // or fire, or the loser's own bomb
+    n: g.n, arena: g.arena, races, firstRace: races ? +races[0] === w : null, quick: attacks.quick, big: attacks.big, duo: g.duos[w], loser: g.duos[1 - w], player: g.sides[w], turns: s.turns, end, own: turns.at(-1) === last && ['move', 'arena', 'every'].includes(end), // or fire, or the loser's own bomb
     from: last.health / last.max, health: last.health, last: last.dealt, attacks: last.attacks, stored: last.stored, guard: last.guard, share: last.dealt / Object.values(dealt[w].parts).reduce((a, b) => a + b, 0), blow: dealt[w].blow, quiet: mine.filter((t) => !t.dealt).length / mine.length,
     rewards, minutes: +(seconds / 60).toFixed(1), parts: dealt[w].parts, moves: dealt[w].moves, leads: changes(lead, 5), favourites: changes(chance.map((p) => p - 0.5), 0.1), hope: chance.slice(-6).map((p) => +(w === 0 ? p : 1 - p).toFixed(3)),
   };
@@ -469,8 +471,8 @@ function outdrafted(offer, x, chance, first) {
 
 // ---------------------------------------------------------------- kinds of play
 
-const everything = (id) => [...[0, 1].flatMap((k) => [false, true].flatMap((evolved) => effectsOf({ id, evolved, used: 0 }, k))), ...ROSTER[id].evolve];
-/** What a monster can do with either move, in either form, or by evolving. */
+const everything = (id) => [...[0, 1].flatMap((k) => [0, 1].flatMap((evolved) => effectsOf({ id, evolved, used: 0 }, k))), ...ROSTER[id].evolve, ...ROSTER[id].every];
+/** What a monster can do with either move, in any form, by evolving, or every turn. */
 const TRAITS = {
   'attacks with its shield': (e) => e.plus,
   'makes shield': (e) => e.shield,
@@ -504,11 +506,12 @@ const SUITS = {
   shield: ['coilbit', 'voltray', 'prismite', 'tockling', 'twigator', 'fusling'],
   health: ['narlet', 'finlet', 'inkpip', 'tockling', 'voltray', 'kilnling'],
   large: ['nebkit', 'tockling', 'prismite', 'voidling', 'embercrow', 'snipkin'],
+  rush: ['voidling', 'nebkit', 'finlet', 'voltray', 'prismite', 'sporling'],
 };
 /** Sets in which seat 0 only has pairs that its plan is made for. */
 const PLANNED = {
   resolved: SHIELDS, walled: SHIELDS, stacked: duosOf('many hits'), unaware: duosOf('shield', 'many hits'),
-  ...Object.fromEntries(COUNTED.map((aim) => [`${aim}Plan`, DUOS.flatMap((d, i) => (d.every((id) => SUITS[aim].includes(id)) ? [i] : []))])),
+  ...Object.fromEntries(AIMS.map((aim) => [`${aim}Plan`, DUOS.flatMap((d, i) => (d.every((id) => SUITS[aim].includes(id)) ? [i] : []))])),
 };
 
 // ---------------------------------------------------------------- results.json
@@ -537,7 +540,7 @@ function story(list) {
   const share = (test, of = list) => (of.length ? round(of.filter(test).length / of.length) : null), names = (k) => { const [id, x] = k.split(' '); return !ROSTER[id] ? k : x === 'evolves' ? `${nameOf(id)} evolves` : ROSTER[id].moves[x].name; };
   const topMoves = Object.fromEntries(Object.entries(shares(moves)).slice(0, 15).map(([k, v]) => [names(k), v])), order = Object.values(shares(moves));
   return {
-    games: list.length, turns: quantiles(list.map((g) => g.turns)), minutes: quantiles(list.map((g) => g.minutes)), rewardsForMatches: round(mean(list.map((g) => g.rewards.matches)), 2), rewardsForBerries: round(mean(list.map((g) => g.rewards.berries)), 2), redMoon: share((g) => g.turns >= RED_MOON),
+    games: list.length, turns: quantiles(list.map((g) => g.turns)), minutes: quantiles(list.map((g) => g.minutes)), rewardsForMatches: round(mean(list.map((g) => g.rewards.matches)), 2), rewardsForEvolutions: round(mean(list.map((g) => g.rewards.evolutions)), 2), rewardsForBerries: round(mean(list.map((g) => g.rewards.berries)), 2), redMoon: share((g) => g.turns >= RED_MOON),
     endedByOwnAttack: share((g) => g.own), lastTurnDamage: quantiles(own.map((g) => g.last)), lastTurnDamageHistogram: Array.from({ length: 16 }, (_, i) => own.filter((g) => Math.min(15, Math.floor(g.last / 10)) === i).length),
     lastTurnShareOfDamage: round(mean(own.map((g) => g.share))), lastTurnAttacks: round(mean(own.map((g) => g.attacks)), 2), storedBeforeLastTurn: quantiles(own.map((g) => g.stored)), shieldBeforeLastTurn: quantiles(own.map((g) => g.guard)), biggestAttack: quantiles(list.map((g) => g.blow)),
     fromMoreThanHalf: share((g) => g.own && g.from > 0.5), fromMoreThanThreeQuarters: share((g) => g.own && g.from > 0.75), fromMoreThanThird: share((g) => g.own && g.from > 1 / 3),
@@ -567,7 +570,7 @@ const ABOUT = {
   withBoth: 'Pairs that win more than 55 % (or less than 45 %) by fair, whether plain or ahead plays them.',
   length: 'Average win rate of each kind of pair for the health a game is set to, and by how many turns it took.',
   draft: 'Offers of six as in the game. Both drafters know how strong each pair is against each other one and choose the best for themselves. taken: share of all drafted pairs that are of this kind; offered: share they would have by chance; field: how they do against everybody by the forecast that the drafters use. plain, ahead: from the games of that player. planned: shield pairs as the saver plays them, all others as ahead does. played: such meetings really played, by ahead. againstRandom: ahead against ahead, when only one side drafts well.',
-  games: 'How games go, for each set, for each kind of the winning pair. minutes: estimated, as monsters-balance.mjs does. rewardsForMatches, rewardsForBerries: how often the arena gave its reward in a game, both sides together. turns, lastTurnDamage, biggestAttack, storedBeforeLastTurn (charge of the winner), shieldBeforeLastTurn: 10 %, 50 %, 90 % of games. lastTurnShareOfDamage: of all damage the winner dealt. damageBy: where the damage of the winners comes from. leadChanges: by health and shield, more than 5 points, without the extra health of whoever moves second. favouriteChanges: by the chance to win, more than 60 to 40. lastTurnDamageHistogram: steps of 10, the last is 150 and more. movesInUse: how many equally common moves would be as varied. mainMoveShare: how much of the damage of a winner comes from the one move that does most in that game. winnerWasBehind: how often the chance to win was below 50 % then.',
+  games: 'How games go, for each set, for each kind of the winning pair. minutes: estimated, as monsters-balance.mjs does. rewardsForMatches, rewardsForEvolutions, rewardsForBerries: how often the arena gave its reward in a game, both sides together. turns, lastTurnDamage, biggestAttack, storedBeforeLastTurn (charge of the winner), shieldBeforeLastTurn: 10 %, 50 %, 90 % of games. lastTurnShareOfDamage: of all damage the winner dealt. damageBy: where the damage of the winners comes from. leadChanges: by health and shield, more than 5 points, without the extra health of whoever moves second. favouriteChanges: by the chance to win, more than 60 to 40. lastTurnDamageHistogram: steps of 10, the last is 150 and more. movesInUse: how many equally common moves would be as varied. mainMoveShare: how much of the damage of a winner comes from the one move that does most in that game. winnerWasBehind: how often the chance to win was below 50 % then.',
   ways: 'Ways to win among the pairs that win most: what most of their damage comes from.',
   starter: 'How often whoever moves first wins, for each set in which both sides play alike.',
   plans: 'For each aim: the monsters that suit it, and how often a player who has only that aim and two of these monsters wins against ahead with all pairs, over all and by arena.',
@@ -627,7 +630,7 @@ function results(at) {
   }
   out.monsters = IDS.map((id, m) => {
     const mine = indexes.filter((d) => DUOS[d].includes(id)), partner = (d) => DUOS[d].find((x) => x !== id);
-    return { id, name: nameOf(id), evolved: ROSTER[id].names[1], traits: traitsOf[id], by: Object.fromEntries(names.map((p) => { const order = extra[p] ? mine.slice().sort((a, b) => extra[p].duos[b].fair - extra[p].duos[a].fair) : []; return [p, { ...counted(sumOf(p, mine)), strength: round(extra[p]?.monsters[m]), best: order.slice(0, 3).map((d) => [partner(d), extra[p].duos[d].fair]), worst: order.slice(-3).reverse().map((d) => [partner(d), extra[p].duos[d].fair]) }]; })) };
+    return { id, name: nameOf(id), evolved: ROSTER[id].names.slice(1), traits: traitsOf[id], by: Object.fromEntries(names.map((p) => { const order = extra[p] ? mine.slice().sort((a, b) => extra[p].duos[b].fair - extra[p].duos[a].fair) : []; return [p, { ...counted(sumOf(p, mine)), strength: round(extra[p]?.monsters[m]), best: order.slice(0, 3).map((d) => [partner(d), extra[p].duos[d].fair]), worst: order.slice(-3).reverse().map((d) => [partner(d), extra[p].duos[d].fair]) }]; })) };
   });
   const tableOf = (games, player) => { const t = tally(games, (g, seat) => (player && g.sides[seat] !== player ? null : kindOf[g.duos[seat]] * 10 + kindOf[g.duos[1 - seat]])); return KINDS.map((_, i) => KINDS.map((__, j) => counted(t.get(i * 10 + j)))); };
   out.kinds = KINDS.map(({ name, rule }, k) => { const ds = indexes.filter((d) => kindOf[d] === k); const fair = (p, d) => extra[p].duos[d].fair; return { name, rule, pairs: ds.length, by: Object.fromEntries(names.map((p) => [p, { ...counted(sumOf(p, ds)), ...(extra[p] && { synergy: round(mean(ds.map((d) => extra[p].duos[d].synergy))), above55: ds.filter((d) => fair(p, d) > 0.55).length, best: ds.slice().sort((a, b) => fair(p, b) - fair(p, a)).slice(0, 3).map((d) => [DUOS[d], fair(p, d)]) }) }])) }; });
@@ -684,7 +687,7 @@ function results(at) {
     const l = all[x].filter((g) => g.arena === id), won = tally(l.flatMap((g) => [0, 1].map((k) => ({ ...g, k }))), (g, seat) => DUOS[g.duos[seat]][g.k]);
     return [id, { name: ARENAS[id].name, games: l.length, starter: starter(l), turns: l.length ? quantiles(l.map((g) => g.turns)) : null, kinds: kindRates(l), monsters: Object.fromEntries(IDS.map((m) => [m, counted(won.get(m))])) }];
   }))]));
-  const plans = COUNTED.filter((aim) => all[`${aim}Plan`]);
+  const plans = AIMS.filter((aim) => all[`${aim}Plan`]);
   if (plans.length) out.plans = Object.fromEntries(plans.map((aim) => { const l = all[`${aim}Plan`], won = (games) => counted(tally(games, (g, seat) => seat).get(0)); return [aim, { monsters: SUITS[aim], all: won(l), ...Object.fromEntries(ARENA_IDS.map((id) => [id, won(l.filter((g) => g.arena === id))])) }]; }));
   const twices = once(filesOf(join(at.out, 'prizes')).flatMap((f) => JSON.parse(readFileSync(f, 'utf8')))).filter((g) => g.with !== null && g.without !== null);
   if (told.ahead) out.races = Object.fromEntries(['all', ...ARENA_IDS].map((id) => {
@@ -763,7 +766,7 @@ async function main() {
   if (steps.includes('plain')) await play(['plain'], at);
   if (steps.includes('learn')) await school(at);
   await play(steps.filter((x) => PLAYED.includes(x)), at);
-  if (steps.includes('plans')) await play(COUNTED.map((aim) => `${aim}Plan`), at);
+  if (steps.includes('plans')) await play(AIMS.map((aim) => `${aim}Plan`), at);
   if (steps.includes('again')) await again(at);
   if (steps.includes('draft')) await draft(at);
   if (steps.includes('replay')) await replay(at);

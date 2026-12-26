@@ -1,13 +1,13 @@
 // The past turns of both players, newest first, as pictures and numbers. Opens and closes with one button and stays as it is in between.
 // What a move, a monster or a sign in here means is on the same cards as everywhere else.
 import { el } from '../../core/dom.js';
-import { arenaCard, evolveCard, moveCard, redeemCard } from './about.js';
+import { arenaCard, evolveCard, lastCard, moveCard, redeemCard } from './about.js';
 import { ARENAS } from './arenas.js';
-import { SIGNS, formsOf, gemSVG, isLoaded, loadMonster } from './art.js';
+import { SIGNS, drawing, drawnLater, gemSVG, isLoaded } from './art.js';
 import { GEMS } from './board.js';
 import { RACES, goalOf } from './races.js';
 import { EVOLVE_COST } from './logic.js';
-import { ROSTER } from './roster.js';
+import { LAST_FORM, ROSTER } from './roster.js';
 import { KEYS, chip, drawn, pastCard, signsOf } from './signs.js';
 
 const ORDER = [...GEMS, '*'];
@@ -33,17 +33,17 @@ export function createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle }
   }
 
   /** A monster as a small still picture. All of them share one drawing per form, kept in a custom property of the panel. */
-  function face(id, evolved) {
-    const form = evolved ? 'evolved' : 'base', name = `--face-${id}-${form}`;
+  function face(id, form = 0) {
+    const name = `--face-${id}-${form}`;
     if (!panel.style.getPropertyValue(name)) {
-      if (isLoaded(id)) panel.style.setProperty(name, `url("data:image/svg+xml,${encodeURIComponent(formsOf(id)[form]('f'))}")`);
-      else loadMonster(id).then(() => { if (isLoaded(id)) face(id, evolved); });
+      if (isLoaded(id, form)) panel.style.setProperty(name, `url("data:image/svg+xml,${encodeURIComponent(drawing(id, form, 'f'))}")`);
+      else drawnLater(id, form, () => face(id, form));
     }
     return el('i', { class: 'mm-face', style: { backgroundImage: `var(${name})` } });
   }
 
   const count = (cls, sign, n) => (n ? el('b', { class: `mm-sum ${cls}` }, n > 0 ? `+${n}` : `−${-n}`, sign && el('i', { html: sign })) : null);
-  const COUNTED = { steal: ['is-berry', gemSVG(sheet, 'B')], drain: ['is-drain', SIGNS.drain, -1], charge: ['', SIGNS.charge], paint: ['', gemSVG(sheet, '*')] };
+  const COUNTED = { steal: ['is-berry', gemSVG(sheet, 'B')], drain: ['is-drain', SIGNS.drain, -1], charge: ['', SIGNS.charge], swaps: ['', SIGNS.swap], gems: ['', SIGNS.gems], ...Object.fromEntries(ORDER.map((g) => [g, ['', gemSVG(sheet, g)]])) };
   const signOf = (key, n) => { const [cls, sign, k = 1] = COUNTED[key] ?? []; return KEYS.includes(key) ? chip(key, n) : sign ? count(cls, sign, k * n) : el('span', { class: 'mm-chip is-held' }, el('i', { html: SIGNS.snow }), el('b', {}, n)); };
   const sums = (a) => [
     count('is-hurt', '', -(a.dmg ?? 0)), count(a.heal < 0 ? 'is-own' : 'is-heal', SIGNS.heart, a.heal), count('is-block', SIGNS.shield, a.shield),
@@ -54,9 +54,10 @@ export function createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle }
     const { name: place, race, reward } = ARENAS[arena], sign = (key) => el('i', { class: 'mm-act__gem', html: drawn(key, (g) => gemSVG(sheet, g)) });
     if (a.kind === 'match') return row('is-arena', () => arenaCard(arena), sign(signsOf(reward)[0][0]), name(place));
     if (a.kind === 'won') return row('is-arena is-won', () => arenaCard(arena), sign(RACES[race.by].sign), name(goalOf(race)));
-    if (a.kind === 'redeem') return row('is-arena', () => redeemCard(arena, null, who(seat)), face(a.id, true), name(el('i', { class: 'mm-act__gem', html: gemSVG(sheet, 'B') }), EVOLVE_COST));
-    const { names, moves } = ROSTER[a.id], mon = { id: a.id, evolved: a.kind === 'evolve' || !!a.evolved };
-    if (a.kind === 'evolve') return row('is-evolve', () => evolveCard(mon, null, who(seat)), face(a.id, false), el('i', { class: 'mm-act__to' }), face(a.id, true), name(names[1]));
+    if (a.kind === 'redeem') return row('is-arena', () => redeemCard(arena, null, who(seat)), face(a.id, LAST_FORM), name(el('i', { class: 'mm-act__gem', html: gemSVG(sheet, 'B') }), EVOLVE_COST));
+    const { names, moves } = ROSTER[a.id], form = a.kind === 'every' ? LAST_FORM : a.evolved ?? (a.kind === 'evolve' ? 1 : 0), mon = { id: a.id, evolved: form }, about = () => (form === LAST_FORM ? lastCard : evolveCard)(mon, null, { ...who(seat), arena });
+    if (a.kind === 'evolve') return row('is-evolve', about, face(a.id, form - 1), el('i', { class: 'mm-act__to' }), face(a.id, form), name(names[form]));
+    if (a.kind === 'every') return row('is-every', about, face(a.id, form), name(names[form]));
     return row(a.k ? 'is-big' : '', () => moveCard(mon, a.k, null, who(seat)), face(a.id, a.evolved), name(moves[a.k].name));
   }
   const turn = (t) => el('li', { class: `mm-turn-of is-${t.seat === me ? 'mine' : 'theirs'}`, 'data-turn-n': t.n },

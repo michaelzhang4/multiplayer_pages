@@ -1,12 +1,12 @@
 // Monster Match on screen: choosing monsters, then a battle in the arena with the gem board in the middle.
 // This file builds the page, keeps it in step with the state and takes clicks. What an action looks like while it happens is in play.js.
 import { el, render } from '../../core/dom.js';
-import { allCards, arenaCard, bonuses, evolveCard, growCards, homeCard, isAtHome, moveCard, specialOf } from './about.js';
-import { ARENAS, homeOf, keepsCharge, swapsToGrow } from './arenas.js';
-import { SIGNS, TONES, formsOf, gemSVG, gemSheet, isLoaded, loadMonster } from './art.js';
-import { EVOLVE_COST, RED_MOON, canFire, canGrow, pickOrder, picksMade, reduce } from './logic.js';
-import { ROSTER, effectsOf } from './roster.js';
-import { atHome, phraseFor, wordsFor } from './effects.js';
+import { allCards, arenaCard, bonuses, evolveCard, growCards, homeCard, isAtHome, lastCard, moveCard, specialOf } from './about.js';
+import { ARENAS, homeOf, swapsToGrow } from './arenas.js';
+import { SIGNS, TONES, drawing, drawnLater, enlarged, gemSVG, gemSheet, isLoaded, loadForm } from './art.js';
+import { EVOLVE_COST, RED_MOON, STATUS, canFire, canGrow, mostOf, pickOrder, picksMade, reduce } from './logic.js';
+import { LAST_FORM, ROSTER, effectsOf } from './roster.js';
+import { atHome, everyTurn, phraseFor, wordsFor } from './effects.js';
 import { createFx } from './fx.js';
 import { createHistory } from './history.js';
 import { createPace } from './pace.js';
@@ -18,7 +18,7 @@ import { chip, drawn, gifts, moonCard, shieldCard, signCard, signsOf } from './s
 import { createTiles } from './tiles.js';
 import { createTips } from './tip.js';
 import { createTray } from './tray.js';
-import { STATUS, vetted } from './vet.js';
+import { vetted } from './vet.js';
 
 /** My controls wake up this long after the turn becomes mine: a click aimed at the moment before must not count. */
 const WAKE_MS = 300;
@@ -61,16 +61,21 @@ export function mount(root, api) {
   const toneOf = (id) => TONES[ROSTER[id].gems.length > 2 ? '*' : ROSTER[id].gems[0]];
   const gem = (g, empty) => gemSVG(sheet, g, empty);
 
-  /** The drawing of a monster in a box of its own. It is redrawn once the file has arrived. */
-  function portrait(id, evolved, cls = '') {
-    const node = el('span', { class: `mm-art ${cls}`, 'data-monster': id, 'data-form': evolved ? 'evolved' : 'base' });
-    const draw = () => {
-      node.innerHTML = formsOf(id)[node.dataset.form](`${sheet}-${++drawings}`);
+  /** The drawing of a monster in a box of its own: 0 is the young one, then its two evolutions. It is redrawn once the file has arrived. */
+  function portrait(id, form, cls = '') {
+    const node = el('span', { class: `mm-art ${cls}`, 'data-monster': id });
+    const draw = (now) => {
+      node.innerHTML = drawing(id, now, `${sheet}-${++drawings}`);
       node.firstElementChild?.setAttribute('preserveAspectRatio', 'xMidYMax meet'); // feet on the ground, whatever shape the box has
     };
-    draw();
-    if (!isLoaded(id)) loadMonster(id).then(() => { if (!dead && isLoaded(id)) draw(); });
-    return Object.assign(node, { redraw: (form) => { node.dataset.form = form; draw(); } });
+    const become = (now) => {
+      node.dataset.form = now;
+      node.style.setProperty('--tall', enlarged(id, now));
+      draw(now);
+      if (!isLoaded(id, now)) drawnLater(id, now, () => { if (!dead && node.dataset.form === String(now)) draw(now); });
+    };
+    become(form);
+    return Object.assign(node, { become });
   }
 
   // ---------------------------------------------------------------- words on cards
@@ -100,20 +105,21 @@ export function mount(root, api) {
   const running = (key, n, seat, burn) => tips.set(Object.assign(chip(key, n, burn), { tabIndex: 0 }), () => signCard(key, n, { ...who(seat), home: homeOf(shown.arena) }, burn));
 
   const tones = (id) => { const { main, dark, light, text } = toneOf(id); return { '--tone': main, '--tone-dark': dark, '--tone-light': light, '--text': text ?? '#fff', '--loud': text ? '#8a0f3a' : 'var(--accent)' }; };
-  const nameLine = (id, evolved) => { const { names, gems } = ROSTER[id]; return el('span', { class: 'mm-card__name' }, names[evolved ? 1 : 0], el('span', { class: 'mm-gems-of' }, (gems.length > 2 ? ['*'] : gems).map((g) => el('i', { html: gem(g) })))); }; // a rainbow gem for whoever takes everything
+  const nameLine = (id, form) => { const { names, gems } = ROSTER[id]; return el('span', { class: 'mm-card__name' }, names[form], el('span', { class: 'mm-gems-of' }, (gems.length > 2 ? ['*'] : gems).map((g) => el('i', { html: gem(g) })))); }; // a rainbow gem for whoever takes everything
 
-  /** A monster on offer: picture, name, both moves and what evolving does. */
+  /** A monster on offer: picture, name, both moves and what both evolutions do. */
   function card(id, props) {
-    const { names, moves } = ROSTER[id], mon = { id, evolved: false }, tone = toneOf(id).main, reader = { mine: true, get arena() { return shown.arena; } };
+    const { names, moves, every } = ROSTER[id], mon = { id, evolved: 0 }, tone = toneOf(id).main, reader = { mine: true, get arena() { return shown.arena; } };
     const node = el('button', { ...props, type: 'button', class: 'mm-card', style: tones(id) });
-    const row = (price, name, words, about, cls = '') => tips.set(el('span', { class: `mm-row ${cls}` }, price, el('span', {}, el('b', {}, name), words)), about, { by: 'mouse', beside: true, clear: () => node, tone });
+    const row = (price, name, words, about, cls = '') => tips.set(el('span', { class: `mm-row ${cls}` }, price, el('span', {}, el('b', {}, name), words.replace(/(\d) /g, '$1\u00a0'))), about, { by: 'mouse', beside: true, clear: () => node, tone });
     const home = tips.set(el('span', { class: 'mm-card__home', role: 'img', hidden: true }), () => homeCard(shown.arena), { by: 'mouse', beside: true, clear: () => node, tone });
     node.append(
-      el('span', { class: 'mm-card__stage' }, portrait(id, true, 'is-shadow'), portrait(id, false), home), // what it can become looms on the wall behind it
-      nameLine(id, false),
+      el('span', { class: 'mm-card__stage' }, portrait(id, LAST_FORM, 'is-shadow'), portrait(id, 0), home), // what it can become looms on the wall behind it
+      nameLine(id, 0),
       el('span', { class: 'mm-card__text' },
         moves.map((m, k) => row(shortPrice(m.cost), m.name, moveWords(mon, k), () => moveCard(mon, k, null, reader))),
-        row(priceTag({ B: EVOLVE_COST }), names[1], evolveWords(id), () => evolveCard(mon, null, reader), 'is-evolve')),
+        row(priceTag({ B: EVOLVE_COST }), names[1], evolveWords(id), () => evolveCard(mon, null, reader), 'is-evolve'),
+        row(priceTag({ B: EVOLVE_COST }), names[LAST_FORM], everyTurn(every), () => lastCard(mon, null, reader), 'is-evolve is-last')),
       el('span', { class: 'mm-card__owner' }));
     return tips.set(node, () => [...(isAtHome(id, shown.arena) ? [homeCard(shown.arena)] : []), ...allCards(mon, null, reader)], { by: 'other', beside: true, tone });
   }
@@ -164,7 +170,7 @@ export function mount(root, api) {
       const seat = order[i], mon = left[seat].shift(), key = `${seat}${mon?.id ?? ''}`;
       slot.dataset.side = sideOf(seat);
       slot.classList.toggle('is-now', i === made);
-      if (slot.dataset.key !== key) { slot.dataset.key = key; render(slot, mon ? portrait(mon.id, false) : null); }
+      if (slot.dataset.key !== key) { slot.dataset.key = key; render(slot, mon ? portrait(mon.id, 0) : null); }
     });
     s.players.forEach((p, seat) => p.team.forEach((mon) => {
       const node = offered.get(mon.id);
@@ -198,10 +204,10 @@ export function mount(root, api) {
   /** One monster with its two moves. Mine are buttons, theirs show the same without being any. */
   function fighter(seat, m, mon) {
     const mine = seat === me, { names, moves } = ROSTER[mon.id], tone = toneOf(mon.id).main, now = () => shown.players[seat].team[m];
-    const art = portrait(mon.id, mon.evolved), label = el('span', { class: 'mm-mon__name' }), evolveText = el('span', { class: 'mm-evolve__words' });
+    const art = portrait(mon.id, mon.evolved), name = el('span', {}), each = el('span', { class: 'mm-each' }, gifts(ROSTER[mon.id].every, gem)), label = el('span', { class: 'mm-mon__name' }, name, each), evolveText = el('span', { class: 'mm-evolve__words' });
     const berries = Array.from({ length: EVOLVE_COST }, () => el('i', { html: gem('B', true) }));
-    const plate = el('span', { class: 'mm-evolve' }, el('span', { class: 'mm-marks' }, berries), evolveText);
-    const stock = createStock(sheet, ROSTER[mon.id].gems, 5, keepsCharge(shown.arena) ? {} : ROSTER[mon.id].full);
+    const plate = el('span', { class: 'mm-evolve' }, el('span', { class: 'mm-marks' }, berries), el('span', { class: 'mm-evolve__gift' }, gifts(ARENAS[shown.arena].reward, gem)), evolveText); // the reward of the arena comes with its last form
+    const stock = createStock(sheet, ROSTER[mon.id].gems, 5, mostOf(shown.arena, mon.id));
     stock.node.dataset.testid = `stock-${sideOf(seat)}-${m}`;
     const body = el('button', {
       class: 'mm-mon__body', type: 'button', 'data-testid': mine ? `evolve-${m}` : `enemy-${m}`,
@@ -219,7 +225,7 @@ export function mount(root, api) {
     });
     const frost = el('span', { class: 'mm-frost', hidden: true }); // over moves that are frozen
     const node = el('article', { class: 'mm-mon', 'data-monster': mon.id, 'aria-label': names[0] }, body, el('div', { class: 'mm-moves' }, buttons.map((b) => b.node), frost));
-    return { id: mon.id, node, art, body, label, stock, evolveText, berries, buttons, frost, form: mon.evolved ? 'evolved' : 'base' };
+    return { id: mon.id, node, art, body, name, each, stock, evolveText, berries, buttons, frost, form: mon.evolved };
   }
 
   const huds = [hud(0), hud(1)];
@@ -318,17 +324,17 @@ export function mount(root, api) {
 
   function paintMonster(seat, m) {
     const f = teams[seat][m], p = shown.players[seat], mon = p.team[m], mine = seat === me, { names } = ROSTER[mon.id];
-    const form = mon.evolved ? 'evolved' : 'base';
-    if (f.form !== form) { f.form = form; f.art.redraw(form); }
-    f.label.textContent = names[mon.evolved ? 1 : 0];
-    f.node.dataset.form = form;
-    const about = bonuses(shown, seat), words = mon.evolved ? wordsFor(ARENAS[shown.arena].reward) : evolveWords(mon.id, about);
+    const form = mon.evolved;
+    if (f.form !== form) { f.form = form; f.art.become(form); }
+    f.name.textContent = names[form];
+    f.node.dataset.form = form; // it shows what comes with the next form, and what the last one does
+    const about = bonuses(shown, seat), words = form === LAST_FORM ? wordsFor(ARENAS[shown.arena].reward) : form ? everyTurn(ROSTER[mon.id].every) : evolveWords(mon.id, about);
     f.evolveText.textContent = words;
     f.stock.set(mon.charge);
     f.berries.forEach((b, i) => { const full = p.berries > i; if (b.dataset.full !== String(full)) { b.dataset.full = full; b.innerHTML = gem('B', !full); } });
     const growing = mine && shown.turn === me && canGrow(shown, m);
     f.body.classList.toggle('is-ready', !!growing);
-    f.body.setAttribute('aria-label', [names[mon.evolved ? 1 : 0], f.stock.words() || 'no charge', mine && `${mon.evolved ? `${EVOLVE_COST} berries${swapsToGrow(shown.arena) ? ' and a swap' : ''}` : 'Evolve'}: ${words}`].filter(Boolean).join('. '));
+    f.body.setAttribute('aria-label', [names[form], f.stock.words() || 'no charge', form === LAST_FORM && everyTurn(ROSTER[mon.id].every), mine && `${form < LAST_FORM ? 'Evolve' : `${EVOLVE_COST} berries${swapsToGrow(shown.arena) ? ' and a swap' : ''}`}: ${words}`].filter(Boolean).join('. '));
     f.buttons.forEach((b, k) => {
       const words = moveWords(mon, k, about);
       if (b.words.textContent !== words) { // the numbers are always the ones that count now
@@ -488,8 +494,8 @@ export function mount(root, api) {
     finish(false);
   }
 
-  wrap.addEventListener('pointerdown', () => { pressed = ready(); start.replaceChildren(); }, true);
-  const onKey = (ev) => { start.replaceChildren(); if (ev.key !== 'Escape' || ev.defaultPrevented) return; if (tips.isOpen) tips.close(); else if (!look.hidden) look.hidden = true; else if (history.panel.contains(document.activeElement)) history.shut(); };
+  wrap.addEventListener('pointerdown', () => { pressed = ready(); start.replaceChildren(); player.hurry(); }, true);
+  const onKey = (ev) => { start.replaceChildren(); player.hurry(); if (ev.key !== 'Escape' || ev.defaultPrevented) return; if (tips.isOpen) tips.close(); else if (!look.hidden) look.hidden = true; else if (history.panel.contains(document.activeElement)) history.shut(); };
   document.addEventListener('keydown', onKey);
   const offPlayers = api.onPlayers(() => { if (shown && !busy) paintAll(); });
 
@@ -498,7 +504,8 @@ export function mount(root, api) {
       const from = state;
       real = next;
       state = vetted(next);
-      state.offer.forEach(loadMonster);
+      state.offer.forEach((id) => { loadForm(id, 0); loadForm(id, LAST_FORM); });
+      state.players.forEach((p) => p.team.forEach(({ id }) => { for (let form = 0; form <= LAST_FORM; form++) loadForm(id, form); })); // all of them from the start, so that no evolution has to wait
       if (!from || (info.initial && JSON.stringify(state) !== JSON.stringify(from))) return jump(state); // the partner's page comes back with what I already see: a gem I have taken stays taken
       if (state.last.n === from.last.n && state.last.type === from.last.type) return; // the host confirmed what I already see
       if (state.last.n !== from.last.n + 1 || ORDER.indexOf(state.phase) < ORDER.indexOf(from.phase)) return jump(state); // it cannot have come out of what is here
