@@ -659,6 +659,72 @@ test('two of three cannot reach each other: everybody still ends up in one room'
   agree(w);
 });
 
+test('two of three lose each other for good, and the page between them is refreshed: the one who can reach both still runs the room', async () => {
+  for (const bye of [true, false]) for (const phone of [false, true]) {
+    const w = await room(3), [ana, ben, cem] = w.all;
+    await w.play();
+    w.cut(ana, cem); await w.run(240_000); // so long that they have given each other up
+    w.close(ben, bye);
+    const back = w.come('Ben', { phone }); await w.run(20_000);
+    const three = [ana, back, cem];
+    assert.deepEqual(three.map((p) => p.session.isHost), [false, true, false]);
+    for (const [i, p] of three.entries()) { p.session.dispatch({ type: 'claim', i }); await w.run(2000); }
+    assert.deepEqual(three.map((p) => p.state.cells.slice(0, 3)), three.map(() => [0, 1, 2]), 'every move is on every screen');
+    const n = w.wire.length; await w.run(30_000);
+    assert.ok(w.wire.length - n < 200, 'and they do not take the room away from each other all the time');
+  }
+});
+
+/** Four people come in this order. `far` and the two others than `middle` cannot hear each other for so long that they give each other up. */
+async function split(order, far, middle, options) {
+  const w = await room(0, options), by = {};
+  for (const name of order) { by[name] = w.come(name); await w.run(900); }
+  await w.run(5000); await w.play(); await w.run(2000);
+  for (const name of order) if (name !== far && name !== middle) w.cut(by[far], by[name]);
+  await w.run(200_000);
+  return { w, by };
+}
+/** `middle` runs the room, every move is on every screen, and after that it stays like this. */
+async function settled(w, by, middle, about) {
+  const all = Object.values(by), hosts = () => all.filter((p) => p.session.isHost).map((p) => p.name);
+  assert.deepEqual(hosts(), [middle], about);
+  for (const [i, p] of all.entries()) { p.session.dispatch({ type: 'claim', i }); await w.run(1500); }
+  assert.deepEqual(all.map((p) => p.state.cells.slice(0, 4)), all.map(() => all.map((p) => p.session.seat)), `${about}: every move is on every screen`);
+  const n = w.wire.length; await w.run(30_000);
+  assert.deepEqual(hosts(), [middle], about);
+  assert.ok(w.wire.length - n < 300, `${about}: ${w.wire.length - n} messages while nothing happens`);
+}
+
+test('one is cut off from two others, and the one who hears everybody is offline for a moment: whoever claims the room is told that somebody else runs it', async () => {
+  for (const [names, far, middle, lag, meet] of [['Ana Cem Ben Dia', 'Dia', 'Ana', 20, 200], ['Ben Ana Cem Dia', 'Dia', 'Cem', 300, 200], ['Dia Ana Ben Cem', 'Cem', 'Ben', 60, 700], ['Ben Dia Cem Ana', 'Dia', 'Ana', 300, 1500]]) {
+    const { w, by } = await split(names.split(' '), far, middle, { lag: () => lag, meet: () => meet });
+    w.online(by[middle], false); await w.run(12_000); w.online(by[middle], true);
+    await w.run(10_000);
+    await settled(w, by, middle, names);
+  }
+});
+
+test('one is cut off from two others, and the one who runs the room is refreshed: whoever does not hear the new host asks the one who does, and not each other', async () => {
+  for (const [names, far, middle] of [['Ana Dia Ben Cem', 'Ana', 'Cem'], ['Ben Cem Ana Dia', 'Ben', 'Dia'], ['Cem Dia Ana Ben', 'Ana', 'Cem']]) {
+    const { w, by } = await split(names.split(' '), far, middle, { lag: () => 300, meet: () => 200 });
+    w.close(by[middle]); await w.run(1000); by[middle] = w.come(middle);
+    await w.run(5000);
+    await settled(w, by, middle, names);
+  }
+});
+
+test('whoever has asked somebody to run the room waits for the answer, also if a friend comes in at this moment', async () => {
+  const w = await room(3, { lag: () => 300 }), [ana, ben, cem] = w.all, said = (from, what) => w.wire.slice(from).filter((x) => x.from === 'Ben' && x.text.includes(what)).length;
+  await w.play();
+  w.cut(ana, ben); await w.run(240_000);
+  w.close(cem); const n = w.wire.length, back = w.come('Cem');
+  for (let i = 0; !said(n, '"lead"') && i < 100; i++) await w.run(50);
+  const asked = w.wire.length, dia = w.come('Dia');
+  await w.run(2000);
+  assert.equal(said(asked, '"id":"Ben'), 0, 'Ben does not claim it');
+  assert.deepEqual([ana, ben, back, dia].map((p) => p.session.isHost), [false, false, true, false]);
+});
+
 // ---------------------------------------------------------------- who plays, who watches
 
 test('somebody comes in during a match: they watch, and are in the next one', async () => {

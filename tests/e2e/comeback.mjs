@@ -224,6 +224,7 @@ function guests(name) {
     const pages = [a, await t.sit(t.ben)];
     await together(pages);
     await id(pages[1], 'profile-name').fill('Ben');
+    for (const p of pages) await until(p, () => window.__mp.session.players.some((x) => x.name === 'Ben')); // it is sent as soon as he stops typing for a moment
     if (!game) return pages;
     await a.evaluate((g) => { window.__mp.session.pick(g); window.__mp.session.start(); }, game);
     await playing(pages);

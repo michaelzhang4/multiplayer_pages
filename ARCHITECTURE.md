@@ -269,6 +269,10 @@ and it has nothing to do with seats. When it goes, another page takes over withi
   could not see each other for a while find out quickly which of them it is. If somebody still waits for another host with that number who is gone, the
   one who is there takes a higher one.
 - Everybody comes to the same answer who should run it (`rank`): the newest copy first, then rather a computer than a phone, then whoever is here longest.
+- Two pages may have no way to each other while a third one hears both. Whoever is told of a host that only others can hear waits two seconds and asks one of
+  them to run the room (`lead`): rather one that hears that host than one that has only been told of it, too (`far`), and not the same one again. Then it
+  waits for the answer. A page that has been silent for three minutes is given up, but it may still be there for others, and then the same holds.
+- Whoever claims the room and does not know that somebody else runs it is told so.
 - **What two people have seen together must not disappear because somebody went on alone.** So of two copies the one counts that two of those who play have
   shared last (`shared`), and after that the later one (`beats` in `copy.js`). Every page tells the host how much it has (`got`), so the host knows what
   only its own screen has shown so far, and passes it on (`pong`). A room where nobody has ever played gives way to what an old tab remembers of it, and

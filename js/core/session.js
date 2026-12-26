@@ -88,11 +88,11 @@ export function createSession({
     has: 0,                                                        // I run the room, and it has confirmed everything up to there
     judged: false,                                                 // I run the room and have compared its copy with mine. Whatever I do from then on does not make its copy better
     said: null, heard: false, hellos: 0, hello: 0,                 // what I told it about my copy, and whether it has told me since how things stand. How often I said hello, and the last one I have heard
-    knocked: 0, last: 0, checked: 0, pulled: 0, missed: 0, expected: 0, slow: 0, told: null, open: false, w: 0, room: '', held: [], stuck: null, ended: [],
+    knocked: 0, last: 0, checked: 0, pulled: 0, missed: 0, expected: 0, slow: 0, asked: 0, far: false, corrected: 0, told: null, open: false, w: 0, room: '', held: [], stuck: null, ended: [],
     taken: null,                                                   // { pid, at, asleep }: since then the room takes it for somebody else, see guessed(). This is what it had said itself
     hidden: false,                                                 // it is open, but in the background
   });
-  const dead = new Set();   // pages that said goodbye, or were given up
+  const dead = new Map();   // pages that said goodbye ('bye'), or were given up ('lost')
   const tabs = new Map();   // person -> { born, until }: the newest tab of theirs has gone, and is probably only being refreshed
 
   // The room, as this page knows it.
@@ -335,8 +335,13 @@ export function createSession({
     if (silent) { // it does not answer me. Does it answer anybody else?
       const left = noHost + (first === false ? WAIT.second : WAIT.others) - t;
       if (left > 0) return look(left);
-      const hears = rivals.filter((p) => p.follows === host.id).sort(rank)[0];
-      if (hears && !hears.slow) { hears.slow = t; send({ t: 'lead', term: top }, hears.id); return look(WAIT.claim); }
+      // Rather one that hears it than one that has only been told of it, like me, and not the same one again. Then its answer is all I wait for.
+      let asked = rivals.find((p) => p.asked >= noHost);
+      if (!asked && (asked = rivals.filter((p) => p.follows === host.id).sort((a, b) => Number(a.far) - Number(b.far) || a.asked - b.asked || rank(a, b))[0])) {
+        asked.slow = asked.asked = t;
+        send({ t: 'lead', term: top, id: host.id }, asked.id);
+      }
+      if (asked && t - asked.asked < WAIT.claim) return look(asked.asked + WAIT.claim - t);
     }
     const best = [me, ...rivals.filter((p) => p.slow <= noHost)].sort(rank)[0];
     if (best === me) { claim(); return lead(); }
@@ -347,6 +352,9 @@ export function createSession({
     best.expected = 0;
     return decide();
   }
+
+  /** I have only been told of this host, and have no way to it myself. */
+  const isFar = () => Boolean(host) && host.id !== me.id && !pages.has(host.id);
 
   /** Nobody else runs the room, and the storage knows more than this page: a newer tab of the same person has played on, and is closed by now. */
   const isBehind = () => !(hostAlive() && others().length) && shelf.at(protocol, pid) > Math.max(at, looked);
@@ -372,7 +380,7 @@ export function createSession({
     passOn();
   }
   /** Also to those whose hello is still on its way: mine said something else, and they would go on without waiting for my copy. */
-  const passOn = (from) => { for (const p of pages.values()) if (p.same && p.id !== from && p.id !== host.id) send({ t: 'host', term: host.term, id: host.id }, p.id); };
+  const passOn = (from) => { const far = isFar(); for (const p of pages.values()) if (p.same && p.id !== from && p.id !== host.id) send({ t: 'host', term: host.term, id: host.id, ...(far && { far }) }, p.id); };
 
   /** It grows by one with every handover. A number out of nowhere would leave no room for the next ones. Only a page that has just been opened cannot know. */
   const isTerm = (v) => isInt(v) && v < (host ? top + 1e6 : 1e9);
@@ -380,8 +388,16 @@ export function createSession({
   function consider(term, id, from) {
     if (!isTerm(term) || !isStr(id, 32) || !id || id === me.id) return;
     top = Math.max(top, term);
-    if (host?.id === id) { host.term = Math.max(host.term, term); return; }
-    if (host && (host.term > term || (host.term === term && host.id < id))) { if (leads()) insist(from); return; }
+    if (host?.id === id) { if (term > host.term) { host.term = term; passOn(from); } return; }
+    if (host && (host.term > term || (host.term === term && host.id < id))) {
+      if (leads()) insist(from);
+      else if (from === id && hostAlive() && pages.get(from)?.corrected < clock() - 1000) { // it runs the room, and does not know that somebody else does. At most once a second, whatever it makes of that
+        pages.get(from).corrected = clock();
+        send({ t: 'host', term: host.term, id: host.id }, from);
+      }
+      return;
+    }
+    if (dead.get(id) === 'lost') dead.delete(id); // whoever says so can hear it, only this page cannot. Then the room is not mine to take: decide() asks somebody who hears it
     follow(term, id, from);
   }
   /** I run the room, and somebody does not know that, or has heard of a higher term. Or of another host with the same one (`tie`), who is gone, but they would wait for that one. */
@@ -450,7 +466,7 @@ export function createSession({
     Object.assign(p, {
       greeted: true, same: true, pid: isStr(msg.pid) && msg.pid ? msg.pid : p.id, born: isInt(msg.born) ? msg.born : 0, phone: msg.phone === true, first: typeof msg.first === 'boolean' ? msg.first : null,
       wanted: isInt(msg.wanted) && msg.wanted < MOST ? msg.wanted : 1, hello: isInt(msg.n) ? msg.n : 0, wish: cleanProfile(msg.profile, known), at: isInt(msg.at) ? msg.at : 0, l: isInt(msg.l) ? msg.l : 0,
-      shared: isInt(msg.shared) && isInt(msg.at) ? Math.min(msg.shared, msg.at) : 0, kind: [-1, 0, 1, 2].includes(msg.kind) ? msg.kind : 0, follows: isStr(msg.host, 32) ? msg.host : null, final: true, judged: false, open: false, room: '', told: null, pulled: 0, ended: cleanEnded(msg.ended), taken: takenOf(msg),
+      shared: isInt(msg.shared) && isInt(msg.at) ? Math.min(msg.shared, msg.at) : 0, kind: [-1, 0, 1, 2].includes(msg.kind) ? msg.kind : 0, follows: isStr(msg.host, 32) ? msg.host : null, far: false, final: true, judged: false, open: false, room: '', told: null, pulled: 0, ended: cleanEnded(msg.ended), taken: takenOf(msg),
     });
     if (p.at === stamp() || been.has(p.at)) shared = Math.max(shared, p.shared); // it is this copy, as it is or as it was: mine has all of it, and they may know better who else has
     if (isTerm(msg.term)) top = Math.max(top, msg.term);
@@ -1189,11 +1205,15 @@ export function createSession({
     if (!p.greeted || !p.same) return undefined; // nothing else is understood before that
     if (msg.t === 'room') p.heard = true;
     switch (msg.t) {
-      case 'host': p.follows = isStr(msg.id, 32) ? msg.id : null; p.final = false; consider(msg.term, msg.id, from); return change();
+      case 'host': p.follows = isStr(msg.id, 32) ? msg.id : null; p.far = msg.far === true; p.final = false; consider(msg.term, msg.id, from); return change();
       case 'iam': if (isStr(msg.pid) && msg.pid && isInt(msg.born)) { p.pid = msg.pid; p.born = msg.born; p.taken = takenOf(msg); if (isInt(msg.n)) p.hello = msg.n; p.room = ''; p.told = null; } return change();
       case 'pull': return send({ t: 'copy', copy: { ...pack(), clock: now() } }, from);
       case 'copy': return onCopy(msg, p);
-      case 'lead': if (!outdone(me) && !leads() && !(host?.term > msg.term)) { claim(); change(); } return undefined; // it may be long ago: somebody else runs the room by now
+      case 'lead':
+        if (outdone(me) || leads() || host?.term > msg.term) return undefined; // it may be long ago: somebody else runs the room by now
+        if (msg.id === host?.id && isFar() && others().some((q) => q !== p && q.follows === host.id && !q.far && !outdone(q))) return undefined; // I cannot hear that one either, and ask somebody who may
+        claim();
+        return change();
       case 'bye': return onLeave(p);
     }
     if (from === host?.id && host.id !== me.id) {
@@ -1280,7 +1300,7 @@ export function createSession({
 
   function onLeave(p) {
     if (host?.id === p.id) host.left = true;
-    dead.add(p.id);
+    dead.set(p.id, 'bye');
     pages.delete(p.id);
     let place = placeOf(p.id);
     // Perhaps my copy does not know that page yet, only an older one of theirs. If somebody else runs the room, they know better who is still here.
@@ -1344,8 +1364,8 @@ export function createSession({
   })));
   offs.push(transport.on('gone', ({ id, why }) => run(() => {
     const p = pages.get(id);
-    dead.add(id);
-    if (dead.size > 200) dead.delete(dead.values().next().value);
+    if (dead.get(id) !== 'bye') dead.set(id, why);
+    if (dead.size > 200) dead.delete(dead.keys().next().value);
     pages.delete(id);
     if (p?.greeted && why === 'bye' && !outdone(p) && !guessed(p)) tabs.set(p.pid, { born: p.born, until: clock() + WAIT.hold });
     change();
