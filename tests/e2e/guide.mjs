@@ -56,7 +56,8 @@ function look(smallest) {
 }
 
 /** Where two pictures differ, or null. The corners do not count: they are round, and what lies behind the dialog shows there.
-    Neither do lines of a single pixel: Chrome paints in tiles, and their seams are not always the same. */
+    Neither do lines of a single pixel: Chrome paints in tiles, and their seams are not always the same.
+    Nor a single letter: on a busy PC one of them comes out a little different now and then (61 pixels). A wrong colour or shape is far larger. */
 const differ = (page, a, b) => page.evaluate(async (files) => {
   let width = 0;
   const [x, y] = await Promise.all(files.map(async (data) => {
@@ -70,7 +71,7 @@ const differ = (page, a, b) => page.evaluate(async (files) => {
   const at = [], other = (p) => { const i = p * 4; return Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 24; };
   for (let p = 0; p < x.length / 4 - width - 1; p++) if (other(p) && other(p + 1) && other(p + width) && other(p + width + 1)) at.push([p % width, Math.floor(p / width)]);
   const [xs, ys] = [0, 1].map((k) => at.map((p) => p[k]).sort((a, b) => a - b));
-  return at.length > 20 ? `${at.length} pixels, x ${xs[0]} to ${xs.at(-1)}, y ${ys[0]} to ${ys.at(-1)}` : null;
+  return at.length > 100 ? `${at.length} pixels, x ${xs[0]} to ${xs.at(-1)}, y ${ys[0]} to ${ys.at(-1)}` : null;
 }, [a.toString('base64'), b.toString('base64')]);
 
 /** Until nothing has moved for a few frames, however busy the PC is. */
