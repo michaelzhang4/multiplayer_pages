@@ -42,6 +42,7 @@ export function createTips(root, id) {
   root.addEventListener('pointerleave', (ev) => { if (ev.pointerType !== 'touch') aim(null); });
   root.addEventListener('pointerdown', (ev) => { was = shown; if (ev.pointerType === 'touch') { wanted = null; close(); } }, true);
   root.addEventListener('click', (ev) => { // a second tap on the same thing closes its card again
+    if (ev.defaultPrevented) return close(); // it was a move
     const node = find(ev.target);
     if (node && !(ev.detail && was === node && ev.pointerType === 'touch')) open(node); else if (ev.detail) close();
   });

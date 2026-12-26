@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
-import { BONUS, COPIES, GOALS, KINDS, KNOT, PATCH, PUMP, SEVEN, TWICE, apply, away, isOver, points, reduce, setup, view } from '../../js/games/seven/logic.js';
+import { BONUS, COPIES, FLIP_THREE, FREEZE, GOALS, KINDS, SECOND_CHANCE, SEVEN, TWICE, apply, away, isOver, points, reduce, setup, view } from '../../js/games/seven/logic.js';
 import { vetted } from '../../js/games/seven/vet.js';
-import { SEVENTH, about, cardName, formula, news, question } from '../../js/games/seven/words.js';
-import { MOODS, SHREDS, backSVG, balloonSVG, bangSVG, cardSVG, moodOf, shredSVG, stickerSVG, thingSVG } from '../../js/games/seven/art.js';
+import { SEVENTH, SHOUT, about, cardName, formula, news, question } from '../../js/games/seven/words.js';
+import { TONE, backSVG, cardSVG, extraText, signSVG } from '../../js/games/seven/art.js';
+import { PALETTE } from '../../js/config.js';
 
 const NAMES = ['Anna', 'Ben', 'Cleo', 'Dan'];
 
@@ -41,7 +42,7 @@ function sane(v, seats) {
   assert.equal(v.seats, seats);
   assert.ok(GOALS.includes(v.goal) && ['play', 'pause', 'over'].includes(v.phase));
   whole(v.round); whole(v.first); seat(v.turn, true); seat(v.winner, true);
-  if (v.ask) { seat(v.ask.seat); assert.ok([KNOT, PUMP, PATCH].includes(v.ask.card) && v.ask.to.length); v.ask.to.forEach((s) => seat(s)); }
+  if (v.ask) { seat(v.ask.seat); assert.ok([FREEZE, FLIP_THREE, SECOND_CHANCE].includes(v.ask.card) && v.ask.to.length); v.ask.to.forEach((s) => seat(s)); }
   for (const list of [v.hands, v.score, v.away, ...(v.won ? [v.won] : [])]) assert.equal(list.length, seats);
   v.score.forEach(whole); v.won?.forEach(whole);
   assert.ok(v.away.every((x) => typeof x === 'boolean'));
@@ -50,10 +51,10 @@ function sane(v, seats) {
   for (const h of v.hands) {
     assert.ok(h.cards.length <= SEVEN && new Set(h.cards).size === h.cards.length && h.cards.every((c) => Number.isInteger(c) && c >= 0 && c <= 12));
     assert.ok(new Set(h.extras).size === h.extras.length && h.extras.every((c) => Number.isInteger(c) && c > 12 && c <= TWICE));
-    for (const c of [...h.kept, ...h.got]) assert.ok(c >= KNOT && c < KINDS);
+    for (const c of [...h.kept, ...h.got]) assert.ok(c >= FREEZE && c < KINDS);
     assert.ok(h.double === null || h.cards.includes(h.double));
-    assert.ok([null, 'stay', 'knot', 'bust', 'away'].includes(h.out) && typeof h.patch === 'boolean');
-    whole(h.saved); whole(points(h));
+    assert.ok([null, 'stay', 'freeze', 'bust', 'away'].includes(h.out) && typeof h.chance === 'boolean');
+    whole(points(h));
   }
   whole(v.last.n); seat(v.last.seat); assert.ok(Number.isFinite(v.last.at) && typeof v.last.type === 'string' && v.last.steps.length <= 60);
   const table = structuredClone(v);
@@ -100,11 +101,12 @@ test('everything that happens can be said, to whoever it happens and to the othe
       const words = news(step, { name: (s) => NAMES[s], me, sum: 23, round: state.round });
       assert.ok(words && words.length < 60, words);
       assert.doesNotMatch(words, /undefined|NaN|null|\[object|  /);
-      assert.doesNotMatch(words, /You (has|is|takes|stays|turns)|(Anna|Ben|Cleo|Dan) (have|are|take|stay|turn)\b/, words);
-      said.add(step.k + (step.as ?? '') + (step.card >= KNOT ? step.card : '') + (step.seat === me));
+      assert.doesNotMatch(words, /\byou (has|is|takes|stays|turns)\b/i, words);
+      assert.doesNotMatch(words, /(Anna|Ben|Cleo|Dan) (have|are|take|stay|turn)\b/, words);
+      said.add(step.k + (step.as ?? '') + (step.card >= FREEZE ? step.card : '') + (step.seat === me));
     }
   });
-  for (const as of ['new', 'extra', 'patch', 'saved', 'double']) for (const mine of [true, false]) assert.ok([...said].some((s) => s.startsWith(`card${as}`) && s.endsWith(String(mine))), `${as} ${mine}`);
+  for (const as of ['new', 'extra', 'chance', 'saved', 'double']) for (const mine of [true, false]) assert.ok([...said].some((s) => s.startsWith(`card${as}`) && s.endsWith(String(mine))), `${as} ${mine}`);
   for (const k of ['give19', 'give20', 'give21', 'drop', 'stay', 'leave', 'back', 'shuffle', 'end', 'round']) assert.ok([...said].some((s) => s.startsWith(k)), k);
   assert.equal(news({ k: 'nonsense' }, { name: String, me: 0 }), '');
 });
@@ -128,21 +130,42 @@ test('every card has a name and a full text, and the text knows how many are lef
     if (card <= 12 && COPIES[card] > 1) assert.ok(text.includes(n === 0 ? 'None is left' : n === 1 ? '1 is still' : `${n} are still`), text);
   }
   assert.equal(new Set(Array.from({ length: KINDS }, (_, card) => cardName(card))).size, KINDS, 'no two have the same name');
-  for (const card of [KNOT, PUMP, PATCH]) assert.match(question(card), /\?$/);
+  for (const card of [FREEZE, FLIP_THREE, SECOND_CHANCE]) assert.match(question(card), /\?$/);
   assert.ok(SEVENTH.text.includes(String(BONUS)));
 });
 
 // ---------------------------------------------------------------- the drawings
 
-test('every drawing is there and complete', () => {
-  const draw = [...Array.from({ length: KINDS }, (_, card) => cardSVG(card)), backSVG(), bangSVG(), ...Array.from({ length: SHREDS.length }, (_, i) => shredSVG(i)), ...Array.from({ length: 6 }, (_, i) => stickerSVG(13 + i)), ...[KNOT, PUMP, PATCH].map((c) => thingSVG(c)),
-    ...MOODS.flatMap((mood) => ['limp', 'full', 'rags'].flatMap((shape) => [balloonSVG(mood, { shape }), balloonSVG(mood, { shape, tied: true, saved: 2 })]))];
-  for (const svg of draw) {
+test('every drawing is there and complete, and the back tells nothing', () => {
+  for (const svg of [...Array.from({ length: KINDS }, (_, card) => cardSVG(card)), backSVG(), ...[FREEZE, FLIP_THREE, SECOND_CHANCE].map((card) => signSVG(card))]) {
     assert.match(svg, /^<svg[^>]*viewBox="[-\d. ]+"/);
     assert.doesNotMatch(svg, /undefined|NaN|\[object/);
     assert.equal((svg.match(/<(?!\/)[a-z]+(?:\s[^<>]*[^/<>]|)>/gi) ?? []).length, (svg.match(/<\/[a-z]+>/gi) ?? []).length, 'everything is closed');
   }
   assert.doesNotMatch(backSVG(), /<text/, 'no number on the back: it would look like the next card');
-  for (const shape of ['limp', 'full']) assert.deepEqual([true, false].map((tied) => /class="bow"/.test(balloonSVG('huh', { shape, tied }))), [true, false], 'who has to stay wears a bow, an empty balloon as well');
-  for (let level = 0; level <= SEVEN; level++) assert.ok(MOODS.includes(moodOf(level)), `a face for ${level} numbers`);
+});
+
+test('a card says what it is: the number alone, or the sign and the name', () => {
+  const written = (card) => [...cardSVG(card).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' ');
+  for (let card = 0; card <= 12; card++) assert.equal(written(card), String(card));
+  for (let card = 13; card <= TWICE; card++) assert.equal(written(card), extraText(card));
+  for (const card of [FREEZE, FLIP_THREE, SECOND_CHANCE]) assert.equal(written(card), cardName(card));
+});
+
+test('a large word for each big moment, in a colour that no player can have', () => {
+  assert.deepEqual(Object.keys(SHOUT).sort(), Object.keys(TONE).sort());
+  for (const text of Object.values(SHOUT)) assert.match(text, /^[A-Z][a-z7 ]+!$/);
+  const light = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4));
+  /** OKLab, in which equal distances look equally large. */
+  const lab = (hex) => {
+    const [r, g, b] = light(hex), [l, m, s] = [[.4122, .5363, .0514], [.2119, .6807, .1074], [.0883, .2817, .63]].map(([x, y, z]) => Math.cbrt(x * r + y * g + z * b));
+    return [.2105 * l + .7936 * m - .0041 * s, 1.978 * l - 2.4286 * m + .4506 * s, .0259 * l + .7828 * m - .8087 * s];
+  };
+  const apart = (a, b) => 100 * Math.hypot(...lab(a).map((v, i) => v - lab(b)[i])), bright = (hex) => { const [r, g, b] = light(hex); return .2126 * r + .7152 * g + .0722 * b; };
+  const all = Object.entries(TONE);
+  for (const [kind, tone] of all) {
+    for (const { name, hex } of PALETTE) assert.ok(apart(tone, hex) > 8.5, `${kind} looks like a player in ${name}: ${apart(tone, hex).toFixed(1)}`);
+    for (const [other, hex] of all) if (other !== kind) assert.ok(apart(tone, hex) > 12, `${kind} looks like ${other}`);
+    for (const ground of ['#191f2d', '#232a3b', '#2f3950']) assert.ok((bright(tone) + .05) / (bright(ground) + .05) > 3, `${kind} can be read on ${ground}`); // large letters
+  }
 });

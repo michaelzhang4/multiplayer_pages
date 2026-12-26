@@ -1,19 +1,19 @@
 // The host's page sends what everybody shows, and it could send anything. This makes a clean view out of it: known words, plain numbers in range, no number
 // twice. Behind this point the view can rely on every type. A real view stays as it is.
-import { COPIES, GOALS, KINDS, KNOT, SEVEN, isExtra, isNumber } from './logic.js';
+import { COPIES, FREEZE, GOALS, KINDS, SEVEN, isExtra, isNumber } from './logic.js';
 
-const OUT = ['stay', 'knot', 'bust', 'away'], AS = ['new', 'extra', 'patch', 'saved', 'double', 'special', 'kept'], MOST_STEPS = 60;
+const OUT = ['stay', 'freeze', 'bust', 'away'], AS = ['new', 'extra', 'chance', 'saved', 'double', 'special', 'kept'], MOST_STEPS = 60;
 const list = (v) => (Array.isArray(v) ? v : []);
 const int = (v, lo, hi, other = lo) => (Number.isInteger(v) && v >= lo && v <= hi ? v : other);
 const card = (v) => int(v, 0, KINDS - 1, null);
-const isCard = (v) => card(v) !== null, isSpecial = (v) => isCard(v) && v >= KNOT;
+const isCard = (v) => card(v) !== null, isSpecial = (v) => isCard(v) && v >= FREEZE;
 const once = (v, ok) => [...new Set(list(v).slice(0, 50).filter((c) => isCard(c) && ok(c)))];
 const lefts = (v) => COPIES.map((all, c) => int(list(v)[c], 0, all));
 
 function hand(h) {
   const cards = once(h?.cards, isNumber).slice(0, SEVEN);
   return {
-    cards, extras: once(h?.extras, isExtra), patch: h?.patch === true, saved: int(h?.saved, 0, 3),
+    cards, extras: once(h?.extras, isExtra), chance: h?.chance === true,
     kept: list(h?.kept).filter(isSpecial).slice(0, 9), got: list(h?.got).filter(isSpecial).slice(0, 6),
     double: cards.includes(h?.double) ? h.double : null, out: OUT.includes(h?.out) ? h.out : null,
   };

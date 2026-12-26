@@ -1,73 +1,69 @@
-// "How to play" for Seven or Bust. The pictures are made of the game's own cards and balloons, and every sum in them is worked out by the rules, so an example
-// cannot be wrong.
-import { arrow, cross, label, picture, pointer, tick } from '../../core/guide-art.js';
-import { balloon, bangSVG, card, cardBack, moodOf, thing } from './art.js';
-import { BONUS, COPIES, KNOT, PATCH, PUMP, TWICE, points } from './logic.js';
+// "How to play" for Seven or Bust. The pictures are made of the game's own cards, and every sum in them is worked out by the rules, so an example cannot be wrong.
+import { arrow, label, picture, pointer, tick } from '../../core/guide-art.js';
+import { CARD_H, CARD_W, TONE, card, cardBack } from './art.js';
+import { BONUS, COPIES, FLIP_THREE, FREEZE, SECOND_CHANCE, TWICE, points } from './logic.js';
+import { SHOUT } from './words.js';
 
-const RED = '#ff7a66', GREEN = '#41cdbb', BLUE = '#8fb4ff', INK = '#1a1433', NIGHT = '#262b57', PLUS4 = 14;
+const INK = '#1b1a2a', PAPER = '#fff6e0', GROUND = '#191f2d', ROW = '#2a3247', PLUS4 = 14;
 const each = (list, fn) => list.map(fn).join('');
-const inside = (svg) => svg.replace(/^<svg[^>]*>|<\/svg>\s*$/g, '');
 const worth = (cards, extras = []) => points({ cards, extras, out: null });
 
 // ---------------------------------------------------------------- the pieces
 
-const word = (x, y, size, text, fill = '#fff') => `<text class="type" x="${x}" y="${y}" text-anchor="middle" font-size="${size}" fill="${fill}">${text}</text>`;
-/** A balloon on its machine. x, y is the place where its mouth sits, `text` what the machine says. */
-function stand(x, y, s, mood, text, { by = RED, up = 0, ...look } = {}) {
-  return `<path d="M${x - 9} ${y - 2}h18v14h-18z" fill="#aab4d6" stroke="${INK}" stroke-width="4"/><g transform="translate(${x} ${y - 63 * s - up}) scale(${s})" style="--by:${by}">${balloon(mood, look)}</g>
-    <rect x="${x - 40}" y="${y + 10}" width="80" height="34" rx="10" fill="#3d4576" stroke="${INK}" stroke-width="4"/>${word(x, y + 35, 24, text, text === 'Bust' ? '#ff9a8d' : '#fff')}`;
-}
-const button = (x, y, w, text, fill) => `<rect x="${x}" y="${y + 5}" width="${w}" height="50" rx="14" fill="#0e1125"/><rect x="${x}" y="${y}" width="${w}" height="50" rx="14" fill="${fill}" stroke="${INK}" stroke-width="4"/>${word(x + w / 2, y + 34, 25, text, INK)}`;
-const turned = (id, x, y, w, deg) => `<g transform="rotate(${deg} ${x + w / 2} ${y + w * .65})">${card(id, x, y, w)}</g>`;
-const bang = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})"><g class="sb-bang">${inside(bangSVG())}</g></g>`;
-const paper = (spots) => each(spots, ([x, y, deg], i) => `<rect x="${x}" y="${y}" width="13" height="7" rx="2" transform="rotate(${deg} ${x} ${y})" fill="${['#ff7a66', '#41cdbb', '#ffc65c', '#8fc1ff'][i % 4]}"/>`);
-const scene = (body) => picture(body, NIGHT);
+/** Large letters, as in the game. y is their foot. */
+const big = (x, y, size, text, fill = PAPER, anchor = 'middle') => `<text class="type" x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" fill="${fill}">${text}</text>`;
+const word = (x, y, size, kind) => `<g>${big(x, y + size * .05, size, SHOUT[kind], '#0b0e16')}${big(x, y, size, SHOUT[kind], TONE[kind])}</g>`;
+const high = (w) => (w * CARD_H) / CARD_W;
+/** What lies in front of somebody: cards beside each other on one strip, and what they are worth. */
+const strip = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="${ROW}"/>`;
+const line = (cards, x, y, w, gap = 5) => each(cards, (id, i) => card(id, x + i * (w + gap), y, w));
+const button = (x, y, w, text, fill) => `<rect x="${x}" y="${y}" width="${w}" height="58" rx="15" fill="${fill}"/>${big(x + w / 2, y + 38, 26, text, INK)}`;
+const tilted = (id, x, y, w, deg) => `<g transform="rotate(${deg} ${x + w / 2} ${y + high(w) / 2})">${card(id, x, y, w)}</g>`;
+/** This card and the other one are the same. */
+const marked = (id, x, y, w) => `<rect x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${high(w) + 10}" rx="${w * .13 + 5}" fill="#fff"/>${card(id, x, y, w)}`;
+const scene = (body) => picture(body, GROUND);
 
 // ---------------------------------------------------------------- the pages
 
-const FIRST = [5, 11, 8], ALL = [3, 12, 8, 1, 10, 5, 9], SUM = [[5, 11], [TWICE, PLUS4]];
+const HAND = [5, 11, 8], ALL = [3, 12, 8, 1, 10, 5, 9];
 
 export default [
   {
-    title: 'Blow up your balloon', text: 'Every number you take brings that many points. After the round in which somebody reaches the goal, whoever has the most wins.',
-    art: () => scene(`${stand(92, 142, .74, moodOf(1), worth(FIRST.slice(0, 1)))}${card(FIRST[0], 72, 198, 40)}
-      ${arrow(168, 116, 238, 104, { bend: .12 })}${stand(352, 154, 1.150, moodOf(3), worth(FIRST))}${each(FIRST, (c, i) => card(c, 284 + i * 47, 206, 42))}`),
+    title: 'Numbers are points', text: 'Every number you take brings that many points. After the round in which somebody reaches the goal, whoever has the most wins.',
+    art: () => scene(`${strip(14, 68, 452, 134)}${line(HAND, 28, 82, 82, 8)}${big(388, 158, 78, worth(HAND))}`),
   },
   {
     title: 'One more, or stay?', text: 'On your turn, take one more card, or stay. If you stay, the points of this round are yours.',
-    art: () => scene(`${cardBack(36, 44, 74)}${arrow(120, 92, 146, 92)}${card(8, 154, 44, 74)}${button(28, 196, 206, 'One more', '#ffc65c')}
-      ${stand(350, 134, .9, 'calm', `+${worth(FIRST)}`, { tied: true, up: 7 })}${button(250, 196, 202, `Stay +${worth(FIRST)}`, '#86c8ff')}${pointer(418, 226)}`),
+    art: () => scene(`${strip(14, 34, 452, 112)}${line(HAND, 26, 47, 66, 7)}${big(388, 113, 64, worth(HAND))}
+      ${button(14, 172, 232, 'One more', '#ffc65c')}${button(256, 172, 210, `Stay +${worth(HAND)}`, '#a9c6ff')}${pointer(420, 208)}`),
   },
   {
-    title: 'Twice is too much', text: 'The same number a second time, and your balloon bursts: no points in this round.',
-    art: () => scene(`${card(4, 26, 104, 74)}${card(8, 108, 104, 74)}${card(11, 190, 104, 74)}${turned(8, 132, 34, 74, 10)}
-      ${bang(374, 112, 1.500)}${stand(374, 196, .86, 'dizzy', 'Bust', { shape: 'rags' })}`),
+    title: 'Twice is bust', text: 'The same number a second time, and you are bust: no points in this round.',
+    art: () => scene(`${word(240, 98, 92, 'bust')}${strip(14, 132, 452, 124)}<g opacity=".3">${card(4, 34, 145, 75)}${card(11, 206, 145, 75)}</g>${marked(8, 120, 145, 75)}${marked(8, 292, 145, 75)}`),
   },
   {
     title: 'High numbers come often', text: 'There are twelve 12s, eleven 11s and so on, but only one 1 and one 0. Point at the pile, or tap it, to see what is left.',
-    art: () => scene(`${each(COPIES.slice(0, 13), (n, c) => each(Array.from({ length: n }), (_, k) => `<circle cx="${36 + c * 34}" cy="${206 - k * 14.500}" r="5" fill="#ffd166"/>`) + card(c, 21.500 + c * 34, 217, 29))}
-      ${cardBack(52, 28, 86)}${pointer(108, 96)}`),
+    art: () => scene(`${each(COPIES.slice(0, 13), (n, c) => each(Array.from({ length: n }), (_, k) => `<circle cx="${36 + c * 34}" cy="${206 - k * 14.5}" r="5" fill="#ffc65c"/>`) + card(c, 21.5 + c * 34, 217, 29))}
+      ${cardBack(46, 26, 88)}${pointer(104, 96)}`),
   },
   {
-    title: 'Seven ends the round', text: 'Seven different numbers end the round for everybody at once, and bring you 15 points more.',
-    art: () => scene(`${paper([[96, 60, 20], [140, 120, -30], [60, 130, 60], [330, 46, 40], [372, 120, -20], [420, 70, 15], [30, 70, -50], [300, 140, 70]])}
-      ${stand(240, 146, 1.050, 'stars', worth(ALL), {})}${each(ALL, (c, i) => card(c, 21 + i * 63, 196, 56))}${label(364, 92, `+${BONUS}`, { size: 34, color: '#ffd166' })}`),
+    title: 'Seven ends the round', text: `Seven different numbers end the round for everybody at once, and bring you ${BONUS} points more.`,
+    art: () => scene(`${word(178, 104, 88, 'seven')}${big(392, 104, 60, `+${BONUS}`, TONE.seven)}${strip(12, 146, 456, 92)}${line(ALL, 21, 154, 58, 5.3)}`),
   },
   {
     title: 'Points on top', text: 'Plus cards add points, and ×2 doubles your numbers. They are no numbers: never a double, and not one of the seven.',
-    art: () => scene(`${card(5, 24, 62, 72)}${card(11, 102, 62, 72)}${card(TWICE, 194, 62, 72)}${card(PLUS4, 286, 62, 72)}${arrow(368, 108, 392, 108)}
-      ${label(98, 196, `5 + 11 = ${worth(SUM[0])}`, { size: 21 })}${label(230, 196, `= ${worth(SUM[0], [TWICE])}`, { size: 21 })}${label(322, 196, `= ${worth(...SUM)}`, { size: 21 })}
-      <rect x="398" y="86" width="70" height="44" rx="12" fill="#3d4576" stroke="${INK}" stroke-width="4"/>${word(433, 118, 28, worth(...SUM))}`),
+    art: () => scene(`${line([5, 11, TWICE, PLUS4], 20, 64, 74, 10)}${arrow(358, 112, 384, 112)}${big(430, 131, 54, worth(HAND.slice(0, 2), [TWICE, PLUS4]))}
+      ${label(98, 200, `5 + 11 = ${worth(HAND.slice(0, 2))}`, { size: 22 })}${label(225, 200, `= ${worth(HAND.slice(0, 2), [TWICE])}`, { size: 22 })}${label(309, 200, `= ${worth(HAND.slice(0, 2), [TWICE, PLUS4])}`, { size: 22 })}`),
   },
   {
-    title: 'Knot and Pump', text: 'You choose who gets them, and it may be you. The Knot makes them stay, the Pump makes them take three cards.',
-    art: () => scene(`${card(KNOT, 18, 26, 72)}${arrow(98, 92, 126, 112, { bend: -.15 })}${stand(180, 172, 1, 'huh', worth([12, 7, 9]), { by: BLUE, tied: true, up: 8 })}
-      <path d="M240 24V246" stroke="#4a5290" stroke-width="3" stroke-dasharray="2 10" stroke-linecap="round"/>
-      ${card(PUMP, 258, 26, 72)}${arrow(338, 92, 366, 112, { bend: -.15 })}${stand(420, 172, 1.060, 'panic', worth([12, 7, 9]), { by: GREEN })}${each([0, 1, 2], (i) => cardBack(258 + i * 30, 176 + i * 7, 46))}`),
+    title: 'Freeze and Flip Three', text: 'You choose who gets them, and it may be you. Freeze makes them stay, Flip Three makes them take three cards.',
+    art: () => scene(`${card(FREEZE, 24, 18, 104)}${arrow(76, 164, 76, 190)}${strip(14, 200, 216, 56)}${line([12, 7], 24, 207, 32)}${big(166, 239, 30, `+${worth([12, 7])}`)}
+      <path d="M241 22V250" stroke="#3a4663" stroke-width="3" stroke-dasharray="2 10" stroke-linecap="round"/>
+      ${card(FLIP_THREE, 262, 18, 104)}${arrow(314, 164, 314, 190)}${strip(252, 200, 216, 56)}${line([12, 7], 262, 207, 32)}${each([0, 1, 2], (i) => cardBack(346 + i * 37, 207, 32))}`),
   },
   {
-    title: 'The Patch', text: 'It saves you from one double: both cards go away. If you already have one, the next goes to somebody else.',
-    art: () => scene(`${card(8, 26, 60, 84)}${turned(8, 104, 44, 84, 9)}${cross(146, 98, 2.200)}${thing(PATCH, 236, 112, 1)}${arrow(276, 112, 306, 112)}
-      ${stand(384, 170, 1.120, 'fine', worth(FIRST), { saved: 1 })}${tick(448, 58, 1.300)}`),
+    title: 'Second Chance', text: 'It saves you from one double: both cards go away. If you already have one, the next goes to somebody else.',
+    art: () => scene(`<g opacity=".45">${card(8, 26, 76, 84)}${tilted(8, 122, 70, 84, 9)}</g><path d="M30 70L204 188M204 70L30 188" stroke="#0b0e16" stroke-width="15" stroke-linecap="round"/><path d="M30 70L204 188M204 70L30 188" stroke="${TONE.bust}" stroke-width="8" stroke-linecap="round"/>
+      ${arrow(266, 130, 232, 130)}${card(SECOND_CHANCE, 284, 32, 150)}${tick(444, 222, 1.4)}`),
   },
 ];

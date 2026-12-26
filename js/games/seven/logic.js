@@ -7,10 +7,10 @@ import { createRng } from '../../core/rng.js';
 
 // A card is a number: 0 to 12 are the number cards themselves, then come the others.
 export const PLUS = { 13: 2, 14: 4, 15: 6, 16: 8, 17: 10 };
-export const TWICE = 18, KNOT = 19, PUMP = 20, PATCH = 21, KINDS = 22;
+export const TWICE = 18, FREEZE = 19, FLIP_THREE = 20, SECOND_CHANCE = 21, KINDS = 22;
 /** How often each card is in the pile: a 12 twelve times, a 1 once, and one 0. */
 export const COPIES = Array.from({ length: KINDS }, (_, card) => (card <= 12 ? Math.max(1, card) : card <= TWICE ? 1 : 3));
-export const SEVEN = 7, BONUS = 15, BLOWS = 3, GOALS = [100, 200], SEATS = [2, 4];
+export const SEVEN = 7, BONUS = 15, THREE = 3, GOALS = [100, 200], SEATS = [2, 4];
 
 export const isNumber = (card) => card <= 12;
 export const isExtra = (card) => card > 12 && card <= TWICE;
@@ -25,19 +25,18 @@ export function points({ cards, extras, out }) {
 const newHand = (out = null) => ({
   cards: [],     // numbers, in the order they came
   extras: [],    // +2 … +10 and ×2
-  patch: false,  // saves from one double
-  saved: 0,      // how often one did
+  chance: false, // a Second Chance: saves from one double
   kept: [],      // special cards that have still to be given to somebody
-  got: [],       // Knots and Pumps that were
+  got: [],       // the Freeze and every Flip Three that was given to this seat
   double: null,  // the number that was one too many
-  out,           // null: still in | 'stay' | 'knot' | 'bust' | 'away'
+  out,           // null: still in | 'stay' | 'freeze' | 'bust' | 'away'
 });
 
 // ---------------------------------------------------------------- the table, step by step
 
 /**
  * Changes the table the way one step does.
- *   card { seat, card, as }     turned up. as: new, extra, patch, saved, double, or a special card: special if it is given at once, kept if after a Pump
+ *   card { seat, card, as }     turned up. as: new, extra, chance, saved, double, or a special card: special if it is given at once, kept if after a Flip Three
  *   give { by, seat, card }     `seat` gets the special card
  *   drop { seat, card }         a special card goes away unused
  *   stay { seat }, leave { seat }, back { seat }
@@ -54,15 +53,15 @@ export function apply(table, step) {
       table.left[card]--;
       if (step.as === 'new') hand.cards.push(card);
       if (step.as === 'extra') hand.extras.push(card);
-      if (step.as === 'patch') hand.patch = true;
-      if (step.as === 'saved') { hand.patch = false; hand.saved++; }
+      if (step.as === 'chance') hand.chance = true;
+      if (step.as === 'saved') hand.chance = false;
       if (step.as === 'double') { hand.double = card; hand.out = 'bust'; }
       if (step.as === 'special' || step.as === 'kept') hand.kept.push(card);
       break;
     case 'give':
       table.hands[step.by].kept = without(table.hands[step.by].kept);
-      if (card === PATCH) hand.patch = true; else hand.got.push(card);
-      if (card === KNOT) hand.out = 'knot';
+      if (card === SECOND_CHANCE) hand.chance = true; else hand.got.push(card);
+      if (card === FREEZE) hand.out = 'freeze';
       break;
     case 'drop': hand.kept = without(hand.kept); break;
     case 'stay': hand.out = 'stay'; break;
@@ -98,7 +97,7 @@ export function setup({ seed, options, startingSeat, seats } = {}) {
     pile: [],               // the next card is the last one
     used: COPIES.flatMap((copies, card) => Array(copies).fill(card)),
     left: Array(KINDS).fill(0), // how many of each are in the pile. Everybody may know that, but not in which order
-    todo: [],               // what has still to happen before the next turn, the next thing last: { deal: seat } | { pump: seat, blows, held } | { card, by }
+    todo: [],               // what has still to happen before the next turn, the next thing last: { deal: seat } | { flip: seat, cards, held } | { card, by }
     round: 0,
     first,                  // gets the first card of the round, and the first turn
     phase: 'play',          // 'play' | 'pause': between two rounds | 'over'
@@ -122,7 +121,7 @@ export function setup({ seed, options, startingSeat, seats } = {}) {
 
 const active = ({ hands }) => hands.flatMap((hand, seat) => (hand.out ? [] : [seat]));
 /** Staying takes a card to stay with. */
-export const canStay = ({ hands }, seat) => { const { cards, extras, patch } = hands[seat]; return cards.length + extras.length > 0 || patch; };
+export const canStay = ({ hands }, seat) => { const { cards, extras, chance } = hands[seat]; return cards.length + extras.length > 0 || chance; };
 
 export function reduce(state, action, ctx) {
   const seat = ctx?.seat, now = ctx?.now;
@@ -165,17 +164,17 @@ function play(before, type, seat, now, act) {
     step('shuffle', { left: count(table.pile) });
   }
 
-  /** `held`: a Pump is at work, and collects here what has to wait until it is over. */
+  /** `held`: during a Flip Three, what has to wait until it is over is collected here. */
   function turnUp(seat, held = null) {
     refill();
-    const card = table.pile.pop(), { cards, patch } = table.hands[seat];
+    const card = table.pile.pop(), { cards, chance } = table.hands[seat];
     if (card === undefined) return step('stay', { seat }); // cannot happen: four hands never hold all the cards
     let as = 'extra';
-    if (isNumber(card)) as = !cards.includes(card) ? 'new' : patch ? 'saved' : 'double';
-    else if (card === PATCH) as = patch ? 'special' : 'patch';
+    if (isNumber(card)) as = !cards.includes(card) ? 'new' : chance ? 'saved' : 'double';
+    else if (card === SECOND_CHANCE) as = chance ? 'special' : 'chance';
     else if (!isExtra(card)) as = held ? 'kept' : 'special';
     step('card', { seat, card, as });
-    if (as === 'saved') table.used.push(card, PATCH);
+    if (as === 'saved') table.used.push(card, SECOND_CHANCE);
     if (as === 'special') table.todo.push({ card, by: seat });
     if (as === 'kept') held.push(card);
     if (cards.length < SEVEN) refill();
@@ -183,13 +182,13 @@ function play(before, type, seat, now, act) {
 
   function give(card, by, seat) {
     step('give', { by, seat, card });
-    if (card === PUMP) table.todo.push({ pump: seat, blows: BLOWS, held: [] });
+    if (card === FLIP_THREE) table.todo.push({ flip: seat, cards: THREE, held: [] });
   }
 
   function drop(card, seat) { step('drop', { seat, card }); table.used.push(card); }
 
   function begin(first) {
-    for (const { cards, extras, patch, kept, got, double } of table.hands) table.used.push(...cards, ...extras, ...kept, ...got, ...(patch ? [PATCH] : []), ...(double === null ? [] : [double]));
+    for (const { cards, extras, chance, kept, got, double } of table.hands) table.used.push(...cards, ...extras, ...kept, ...got, ...(chance ? [SECOND_CHANCE] : []), ...(double === null ? [] : [double]));
     step('round', { round: table.round + 1, first });
     table.turn = null;
     table.todo = table.hands.map((_, i) => ({ deal: (first + i) % table.seats })).reverse();
@@ -205,17 +204,17 @@ function play(before, type, seat, now, act) {
 
   /** Does the next thing on the list. True: somebody has to decide first. */
   function next() {
-    const task = table.todo.pop(), { deal, pump, blows, held, card, by } = task;
+    const task = table.todo.pop(), { deal, flip, cards, held, card, by } = task;
     if (deal !== undefined) { if (!table.hands[deal].out) turnUp(deal); return false; }
-    if (pump !== undefined) {
-      if (table.hands[pump].out) for (const c of held) drop(c, pump);
-      else if (blows > 0) { table.todo.push({ pump, blows: blows - 1, held }); turnUp(pump, held); }
-      else table.todo.push(...held.map((c) => ({ card: c, by: pump })).reverse()); // whichever came first is given first
+    if (flip !== undefined) {
+      if (table.hands[flip].out) for (const c of held) drop(c, flip);
+      else if (cards > 0) { table.todo.push({ flip, cards: cards - 1, held }); turnUp(flip, held); }
+      else table.todo.push(...held.map((c) => ({ card: c, by: flip })).reverse()); // whichever came first is given first
       return false;
     }
-    // A second Patch goes to somebody who has none. Whoever has bust or left gives nothing to anybody.
+    // Nobody has two of a Second Chance: the next one goes to somebody who has none. Whoever has bust or left gives nothing to anybody.
     const mute = table.hands[by].out === 'bust' || table.away[by];
-    const to = mute ? [] : active(table).filter((s) => card !== PATCH || (s !== by && !table.hands[s].patch));
+    const to = mute ? [] : active(table).filter((s) => card !== SECOND_CHANCE || (s !== by && !table.hands[s].chance));
     if (!to.length) drop(card, by);
     else if (to.length === 1) give(card, by, to[0]); // nothing to decide
     else { table.todo.push(task); table.ask = { seat: by, card, to }; return true; }
@@ -228,7 +227,7 @@ function play(before, type, seat, now, act) {
     const seven = table.hands.findIndex((hand) => hand.cards.length >= SEVEN);
     if (seven >= 0 || !active(table).length) { end(seven < 0 ? null : seven); break; }
     if (table.todo.length) { if (next()) break; continue; }
-    // The turn goes on from whoever had it, no matter who got a Pump in between. If only somebody else has come or gone, it stays where it is.
+    // The turn goes on from whoever had it, no matter who got a Flip Three in between. If only somebody else has come or gone, it stays where it is.
     const { turn, first, seats, hands } = table, stays = (type === 'leave' || type === 'back') && !before.ask && turn !== null && !hands[turn].out;
     if (!stays) table.turn = hands.map((_, i) => ((turn ?? first - 1) + 1 + i + seats) % seats).find((s) => !hands[s].out);
     break;

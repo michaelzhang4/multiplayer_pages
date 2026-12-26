@@ -1,11 +1,13 @@
-// Plays Seven or Bust through the real screen: node tests/e2e/seven.mjs [part ...] [--shots=dir] [--headed] [--at-once=2]
+// Plays Seven or Bust through the real screen: node tests/e2e/seven.mjs [part ...] [--shots=dir] [--headed] [--at-once=2] [--size=360x592,1280x672]
 // Two play in the harness, through the real room. Three and four, and tables that are stacked for a rule, are on a page of their own: pages/seven.html.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
 import { choose } from '../../dev/seven-bots.mjs';
-import { COPIES, KNOT, PATCH, PUMP, SEVEN, TWICE, canStay, points } from '../../js/games/seven/logic.js';
+import { TONE } from '../../js/games/seven/art.js';
+import { BONUS, COPIES, FLIP_THREE, FREEZE, SECOND_CHANCE, SEVEN, TWICE, canStay, points } from '../../js/games/seven/logic.js';
+import { SHOUT } from '../../js/games/seven/words.js';
 
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`))?.split('=')[1];
 const filters = process.argv.slice(2).filter((a) => !a.startsWith('--')), shots = flag('shots') ?? null, AT_ONCE = Number(flag('at-once') ?? 2);
@@ -14,7 +16,7 @@ if (shots) await mkdir(shots, { recursive: true });
 const server = await startServer(0), base = `http://localhost:${server.address().port}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: !process.argv.includes('--headed') });
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const GUARD_MS = 260, GUARD = GUARD_MS + 40; // a click right after a card was shown was meant for the moment before, and does not count
+const GUARD_MS = 260; // a click right after a card was shown was meant for the moment before. So long the buttons wait, and say so
 const sumOf = (list) => list.reduce((a, b) => a + b, 0);
 
 // ---------------------------------------------------------------- opening it
@@ -79,9 +81,9 @@ const read = (sb) => {
   const seats = [...sb.querySelectorAll('.sb-seat')].map((n) => Number(n.dataset.testid.slice(5))).sort();
   return {
     hands: seats.map((s) => ({ cards: [...q(`seat-${s}`).querySelectorAll('.sb-slot')].map((n) => n.dataset.card).filter(Boolean).map(Number), extras: [...q(`seat-${s}`).querySelectorAll('.sb-extra')].map((n) => Number(n.dataset.card)),
-      out: q(`seat-${s}`).dataset.out || null, double: q(`seat-${s}`).querySelectorAll('.sb-twin').length, sum: q(`sum-${s}`).textContent, score: Number(q(`score-${s}`).textContent) })),
-    left: Number(q('left').textContent), sign: there(q('sign').firstChild) ? q('sign').textContent : '', turn: sb.dataset.turn, open: sb.querySelector('.sb-top').dataset.look,
-    can: ['more', 'stay', 'next', ...seats.map((s) => `give-${s}`)].filter((name) => there(q(name)) && q(name).getAttribute('aria-disabled') !== 'true'), stay: there(q('stay')) ? q('stay').textContent : null, ask: there(q('ask')) ? q('ask').textContent : null,
+      out: q(`seat-${s}`).dataset.out || null, equal: [...q(`seat-${s}`).querySelectorAll('.is-double')].map((n) => Number(n.dataset.card)), sum: q(`sum-${s}`).textContent, score: Number(q(`score-${s}`).textContent) })),
+    left: Number(q('left').textContent), sign: there(q('sign')) ? q('sign').textContent : '', turn: sb.dataset.turn, open: sb.querySelector('.sb-top').dataset.look,
+    can: ['more', 'stay', 'next', ...seats.map((s) => `give-${s}`)].filter((name) => q(name).getAttribute('aria-disabled') !== 'true').map((name) => (there(q(name)) ? name : `${name}, but it is not there`)), stay: there(q('stay')) ? q('stay').textContent : null,
     moving: sb.querySelectorAll('.sb-fx > *, .is-coming').length,
   };
 };
@@ -90,14 +92,14 @@ function wanted(s, me, names) {
   const { phase, ask, turn, hands, score, left } = s, actor = phase === 'play' ? ask?.seat ?? turn : null, mine = actor === me;
   return {
     hands: hands.map((h, seat) => {
-      const extras = [...h.extras, ...(h.patch ? [PATCH] : []), ...h.kept], sum = points(h);
-      if (ask?.seat === seat) extras.splice(ask.card === PATCH ? extras.lastIndexOf(PATCH) : extras.indexOf(ask.card), 1); // it lies on the pile, for all to see
-      return { cards: h.cards, extras, out: h.out, double: h.double === null ? 0 : 1, sum: h.out === 'bust' ? 'Bust' : h.out === 'away' && !sum ? 'Away' : `${phase === 'play' ? '' : '+'}${sum}`, score: score[seat] };
+      const extras = [...h.extras, ...(h.chance ? [SECOND_CHANCE] : []), ...h.kept], bust = h.double !== null;
+      if (ask?.seat === seat) extras.splice(ask.card === SECOND_CHANCE ? extras.lastIndexOf(SECOND_CHANCE) : extras.indexOf(ask.card), 1); // it lies on the pile, for all to see
+      return { cards: bust ? [...h.cards, h.double] : h.cards, extras, out: h.out, equal: bust ? [h.double, h.double] : [], sum: bust ? 'Bust' : `${phase === 'play' ? '' : '+'}${points(h)}`, score: score[seat] };
     }),
-    left: sumOf(left), sign: phase === 'over' ? '' : phase === 'pause' ? 'Round over' : mine ? 'Your turn' : `${names[actor]}’s turn`, turn: actor === null ? 'none' : mine ? 'me' : 'other', open: ask ? 'front' : 'none',
+    left: sumOf(left), sign: phase === 'over' ? '' : phase === 'pause' ? 'Round over' : !mine ? `${names[actor]}’s turn` : ask ? { [FREEZE]: 'Who has to stay?', [FLIP_THREE]: 'Who takes three cards?', [SECOND_CHANCE]: 'Who gets this one?' }[ask.card] : 'Your turn', turn: actor === null ? 'none' : mine ? 'me' : 'other', open: ask ? 'front' : 'none',
     can: phase === 'pause' ? ['next'] : phase === 'over' || !mine ? [] : ask ? hands.flatMap((_, seat) => (ask.to.includes(seat) ? [`give-${seat}`] : [])) : ['more', ...(canStay(s, me) ? ['stay'] : [])],
     stay: phase !== 'play' || (ask && mine) ? null : `Stay${hands[me].out === 'bust' || !canStay(s, me) ? '' : ` +${points(hands[me])}`}`,
-    ask: ask && mine ? { [KNOT]: 'Who has to stay?', [PUMP]: 'Who takes three cards?', [PATCH]: 'Who gets the spare Patch?' }[ask.card] : null, moving: 0,
+    moving: 0,
   };
 }
 /** Every screen has come to rest and shows this state, and nothing else. */
@@ -115,13 +117,10 @@ async function shows(g, s, seats = screensOf(g), timeout = 12000) {
 
 // ---------------------------------------------------------------- playing
 
-/** A person's click: they see that they may, and then press. */
-async function press(g, seat, name) {
-  const button = id(g, seat, name);
-  await button.and(rootOf(g, seat).locator('[aria-disabled="false"]')).waitFor({ timeout: 12000 });
-  await pause(GUARD);
-  await button.click({ timeout: 8000 });
-}
+/** The button is there and says that it can be pressed: from this moment on a press counts. */
+const ready = async (g, seat, name) => { const button = id(g, seat, name); await button.and(rootOf(g, seat).locator('[aria-disabled="false"]')).waitFor({ timeout: 12000 }); return button; };
+/** A person's click. */
+const press = async (g, seat, name) => (await ready(g, seat, name)).click({ timeout: 8000 });
 /** Whoever has to do something does it, the way a bot thinks. Returns the state after it. */
 async function move(g, s, bot = 'gut', by = press) {
   const seat = s.phase === 'pause' ? s.last.n % s.seats : s.ask?.seat ?? s.turn, act = s.phase === 'pause' ? { type: 'next' } : choose(s, seat, bot);
@@ -134,8 +133,8 @@ async function move(g, s, bot = 'gut', by = press) {
 /** The bench: these hands lie there, these cards come next, and it is seat 0's turn. */
 const table = (g, hands, next = [], more = {}) => g.page.evaluate(({ hands, next, more, COPIES }) => {
   const s = structuredClone(bench.state), all = COPIES.flatMap((n, card) => Array(n).fill(card)), take = (card) => { const i = all.indexOf(card); if (i < 0) throw new Error(`no card ${card} left`); all.splice(i, 1); return card; };
-  const full = Array.from({ length: s.seats }, (_, seat) => ({ cards: [], extras: [], patch: false, saved: 0, kept: [], got: [], double: null, out: null, ...hands[seat] }));
-  for (const h of full) { [...h.cards, ...h.extras, ...h.kept, ...h.got].forEach(take); if (h.patch) take(21); if (h.double !== null) take(h.double); }
+  const full = Array.from({ length: s.seats }, (_, seat) => ({ cards: [], extras: [], chance: false, kept: [], got: [], double: null, out: null, ...hands[seat] }));
+  for (const h of full) { [...h.cards, ...h.extras, ...h.kept, ...h.got].forEach(take); if (h.chance) take(21); if (h.double !== null) take(h.double); }
   const pile = next.map(take).reverse(), used = more.empty ? all.splice(0) : [], left = Array(22).fill(0);
   delete more.empty;
   for (const card of [...all, ...pile]) left[card]++;
@@ -167,7 +166,7 @@ const PARTS = {
     /** The cards of the last round and both scores can still be seen beside the result. */
     const free = (seat) => g.frames[seat].evaluate(() => {
       const box = (n) => n.getBoundingClientRect(), r = box(document.querySelector('[data-testid="result"]')), hits = (a) => a.width && a.left < r.right - 1 && a.right > r.left + 1 && a.top < r.bottom - 1 && a.bottom > r.top + 1;
-      return [...document.querySelectorAll('.g-seven .sb-slot:not(.is-empty), .g-seven .sb-total, .g-seven .sb-base')].filter((n) => hits(box(n))).map((n) => n.className);
+      return [...document.querySelectorAll('.g-seven .sb-slot:not(.is-empty), .g-seven .sb-total, .g-seven .sb-round')].filter((n) => hits(box(n))).map((n) => n.className);
     });
     for (const seat of [0, 1]) assert.deepEqual(await free(seat), [], 'the result covers nothing that counts');
     await g.frames[1].evaluate(() => { window.__old = true; location.reload(); });
@@ -211,20 +210,19 @@ const PARTS = {
       if (next && s.last.steps.length === 1) waits.push(next - front([a, b][s.turn]));
     }
     const top = (list) => Math.round(Math.max(...list)), mid = (list) => Math.round(list.slice().sort((x, y) => x - y)[Math.floor(list.length / 2)]);
-    t.note(`${apart.length} cards: turned up ${mid(apart)} ms apart in the middle, ${top(apart)} at most. My own breath: ${breaths.map((b) => `${Math.round(b.ms)}${b.risk ? '' : ' (safe)'}`).join(', ')} ms. The buttons of the next one light up ${mid(waits)} ms after the card begins to turn, ${top(waits)} at most, and a click counts ${GUARD_MS} ms after that`);
+    t.note(`${apart.length} cards: turned up ${mid(apart)} ms apart in the middle, ${top(apart)} at most. My own breath: ${breaths.map((b) => `${Math.round(b.ms)}${b.risk ? '' : ' (safe)'}`).join(', ')} ms. The next one can press ${mid(waits)} ms after the card begins to turn, ${top(waits)} at most`);
     assert.ok(apart.length >= 6);
     assert.ok(mid(apart) < 60, 'both see it at the same moment');
-    for (const b of breaths) assert.ok(b.ms < (b.risk ? 1100 : 480), `a breath of ${b.ms} ms`);
-    assert.ok(mid(waits) < 190 && top(waits) < 320, 'the buttons of the next one are there as soon as the card can be read, and that is 120 ms after it begins to turn');
+    for (const b of breaths) assert.ok(b.ms < (b.risk ? 900 : 480), `a breath of ${b.ms} ms`);
+    assert.ok(mid(waits) < GUARD_MS + 190 && top(waits) < GUARD_MS + 320, 'the card can be read 120 ms after it begins to turn, and only the moment in which a click would be too soon goes by until the next one can press');
   },
 
   async 'one click is one card, however often one presses'(t) {
     const g = await open(t, { seed: 'twice', lag: 60 });
     let s = await shows(g, await now(g));
     while (s.ask || s.phase !== 'play') s = await shows(g, await move(g, s));
-    const seat = s.turn, more = id(g, seat, 'more');
-    await pause(GUARD);
-    await more.evaluate((n) => { for (let i = 0; i < 6; i++) n.click(); });
+    const seat = s.turn;
+    await (await ready(g, seat, 'more')).evaluate((n) => { for (let i = 0; i < 6; i++) n.click(); });
     await pause(1600);
     const after = await now(g, s.last.n + 1);
     assert.equal(after.last.n, s.last.n + 1, 'six clicks, one card');
@@ -239,91 +237,96 @@ const PARTS = {
     // The other one has stayed, so it is my turn again right after each of my cards. A second press that comes too soon was meant for the first card, and later it counts
     const b = await bench(t, { seats: 2, show: [0], lag: 0 }), left = () => b.page.evaluate(() => bench.state.hands[0].cards.length);
     s = await shows(b, await table(b, [{ cards: [5] }, { cards: [9], out: 'stay' }], [7, 3, 1]));
-    await pause(GUARD);
-    await id(b, 0, 'more').evaluate((n) => new Promise((ok) => {
+    await (await ready(b, 0, 'more')).evaluate((n) => new Promise((ok) => {
       n.click();
       new MutationObserver((_, watch) => { if (document.querySelector('.sb-top').dataset.look === 'front') { watch.disconnect(); setTimeout(() => { n.click(); ok(); }, 40); } }).observe(n.closest('.g-seven'), { subtree: true, attributes: true, attributeFilter: ['data-look'] });
     }));
     assert.equal(await rootOf(b, 0).locator('.sb-top').getAttribute('data-look'), 'front', 'the card stays there for a look, although it is my turn again');
+    assert.equal(await id(b, 0, 'more').getAttribute('aria-disabled'), 'true', 'and the button says that it is too soon');
     await pause(500);
     assert.equal(await left(), 2, 'too soon');
-    await id(b, 0, 'more').click();
+    await press(b, 0, 'more');
     await shows(b, await now(b, s.last.n + 2));
     assert.equal(await left(), 3, 'and now it counts');
   },
 
-  async 'a Knot, a Pump and a Patch: who gets them is one click, on the name or on the balloon'(t) {
-    const g = await bench(t, { seats: 3, w: 420, h: 700 });
-    // The Knot, to somebody by name
-    let s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [KNOT]);
+  async 'Freeze, Flip Three and Second Chance: who gets them is one click, on the name or on the row of cards'(t) {
+    const g = await bench(t, { seats: 3, w: 420, h: 700 }), tip = rootOf(g, 0).locator('.sb-tip');
+    // Freeze, to somebody by name
+    let s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [FREEZE]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
-    assert.deepEqual([s.ask.card, s.ask.to], [KNOT, [0, 1, 2]]);
+    assert.deepEqual([s.ask.card, s.ask.to], [FREEZE, [0, 1, 2]]);
     await snap(g, 'ask');
     for (const other of [1, 2]) assert.equal(await id(g, other, 'more').getAttribute('aria-disabled'), 'true', 'the others wait');
     await press(g, 0, 'give-1');
     s = await shows(g, await now(g, s.last.n + 1));
-    assert.deepEqual([s.hands[1].out, s.turn], ['knot', 2]);
-    assert.equal(await id(g, 2, 'news').textContent(), 'The Knot: Ben stays with 19');
-    // The Pump, by a click on the balloon of the other one. Three cards come, one after the other
-    s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [PUMP, 2, 3, 4]);
+    assert.deepEqual([s.hands[1].out, s.turn], ['freeze', 2]);
+    assert.equal(await id(g, 2, 'news').textContent(), 'Freeze: Ben stays with 19');
+    // Flip Three, by a click on the cards of the other one. Three cards come, one after the other
+    s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [FLIP_THREE, 2, 3, 4]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
-    await pause(GUARD);
-    const other = await box(id(g, 0, 'seat-2'));
-    await g.page.mouse.click(other.x + other.width / 2, other.y + other.height * .3);
+    await ready(g, 0, 'give-2');
+    await rootOf(g, 0).locator('[data-testid="seat-2"] .sb-slot').first().click();
+    assert.ok(await tip.isHidden(), 'the click was a move, and no text opens');
     s = await shows(g, await now(g, s.last.n + 1));
     assert.deepEqual([s.hands[2].cards, s.turn], [[12, 2, 3, 4], 1], 'three cards for Cleo, and it goes on after me');
-    // The Pump for myself, by a click on my own balloon, with a double at the second card: then the third does not come
-    s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [PUMP, 2, 5, 4]);
+    // Flip Three for myself, by a click on my own row, with a double at the second card: then the third does not come
+    s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [FLIP_THREE, 2, 5, 4]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
-    await pause(GUARD);
-    await rootOf(g, 0).locator('.is-me .sb-air').click({ position: { x: 60, y: 60 } });
+    await ready(g, 0, 'give-0');
+    await rootOf(g, 0).locator('.is-me .sb-slot').nth(4).click();
     s = await shows(g, await now(g, s.last.n + 1));
     assert.deepEqual([s.hands[0].cards, s.hands[0].out, s.hands[0].double], [[5, 11, 2], 'bust', 5]);
     await snap(g, 'bust');
-    // A second Patch: only who has none can get it
-    s = await table(g, [{ cards: [5, 11], patch: true }, { cards: [9, 10] }, { cards: [12] }], [PATCH]);
+    // Another Second Chance: only who has none can get it
+    s = await table(g, [{ cards: [5, 11], chance: true }, { cards: [9, 10] }, { cards: [12] }], [SECOND_CHANCE]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
-    assert.deepEqual([s.ask.card, s.ask.to], [PATCH, [1, 2]]);
+    assert.deepEqual([s.ask.card, s.ask.to], [SECOND_CHANCE, [1, 2]]);
     assert.ok(!(await id(g, 0, 'give-0').isVisible()));
+    const { n } = s.last;
+    await ready(g, 0, 'give-1');
+    await rootOf(g, 0).locator('.is-me .sb-slot').first().click();
+    await pause(300);
+    assert.equal((await now(g)).last.n, n, 'I have one, so a click on my row gives it to nobody');
     await press(g, 0, 'give-2');
     s = await shows(g, await now(g, s.last.n + 1));
-    assert.deepEqual(s.hands.map((h) => h.patch), [true, false, true]);
+    assert.deepEqual(s.hands.map((h) => h.chance), [true, false, true]);
     // Nobody else is there: it is mine, without a question
-    s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10], out: 'stay' }, { cards: [12], out: 'stay' }], [KNOT]);
+    s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10], out: 'stay' }, { cards: [12], out: 'stay' }], [FREEZE]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
     assert.deepEqual([s.phase, s.won], ['pause', [16, 19, 12]]);
   },
 
-  async 'a double, a Patch that saves, seven, and the last card of the pile'(t) {
+  async 'a double, a Second Chance that saves, seven, and the last card of the pile'(t) {
     const g = await bench(t, { seats: 3, w: 420, h: 700 });
     let s = await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [11]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
     assert.deepEqual([s.hands[0].out, s.turn], ['bust', 1]);
-    for (const me of [0, 1, 2]) assert.equal(await id(g, me, 'news').textContent(), me ? 'Two 11s: Ada is out' : 'Two 11s: you are out');
-    s = await table(g, [{ cards: [5, 11], patch: true, extras: [TWICE] }, { cards: [9, 10] }, { cards: [12] }], [11]);
+    for (const me of [0, 1, 2]) assert.equal(await id(g, me, 'news').textContent(), me ? 'Two 11s: Ada is bust' : 'Two 11s: you are bust');
+    s = await table(g, [{ cards: [5, 11], chance: true, extras: [TWICE] }, { cards: [9, 10] }, { cards: [12] }], [11]);
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
-    assert.deepEqual([s.hands[0].cards, s.hands[0].patch, s.hands[0].out, s.turn], [[5, 11], false, null, 1], 'both cards are gone, and it goes on');
-    assert.equal(await rootOf(g, 1).locator('[data-testid="seat-0"] .plaster').count(), 1, 'the plaster can be seen on the balloon');
+    assert.deepEqual([s.hands[0].cards, s.hands[0].chance, s.hands[0].out, s.turn], [[5, 11], false, null, 1], 'both cards are gone, and it goes on');
+    assert.equal(await id(g, 1, 'news').textContent(), 'A second 11: the Second Chance saves Ada');
     s = await table(g, [{ cards: [5, 11, 1, 2, 3, 4], extras: [TWICE, 14] }, { cards: [9, 10] }, { cards: [12, 6], out: 'bust', double: 12 }], [0], { score: [10, 20, 30] });
     await shows(g, s);
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
     assert.deepEqual([s.phase, s.won, s.score], ['pause', [71, 19, 0], [81, 39, 30]], 'seven ends it for everybody');
-    assert.match(await id(g, 1, 'news').textContent(), /^Seven for Ada/);
+    assert.equal(await id(g, 1, 'news').textContent(), 'Flip 7: 15 points more for Ada');
     await snap(g, 'seven');
     await press(g, 2, 'next');
     s = await shows(g, await now(g, s.last.n + 1));
@@ -337,9 +340,79 @@ const PARTS = {
     assert.deepEqual([s.last.steps.map((x) => x.k), sumOf(s.left)], [['card', 'shuffle'], 94 - 6]);
   },
 
+  async 'the large words: in whose row, how large, for how long, and nothing that counts is under them'(t) {
+    const SCREENS = [[360, 592, 2], [1280, 672, 2], [667, 327, 3], [360, 592, 4]];
+    const said = [];
+    for (const [w, h, seats] of SCREENS) {
+      const g = await bench(t, { seats, show: [0], w, h, width: w, height: h, lag: 0 });
+      for (const seat of [0, seats - 1]) for (const [kind, { hand, next, gives }] of Object.entries(WORDS)) {
+        const what = `${kind} for seat ${seat} of ${seats}, ${w} × ${h}`, hands = [{ cards: [12, 3, 8] }, { cards: [10, 7] }, { cards: [9, 6, 2] }, { cards: [1] }].slice(0, seats);
+        hands[seat] = hand;
+        let s = await shows(g, await table(g, hands, next, { turn: seat, first: seat }));
+        await g.page.evaluate(watchWords);
+        await g.page.evaluate(([seat, n]) => bench.act(seat, { type: 'card', n }), [seat, s.last.n]);
+        s = await now(g, s.last.n + 1);
+        if (gives) { await rootOf(g, 0).locator('.sb-top[data-look="front"]').waitFor(); await pause(350); await g.page.evaluate(([seat, n]) => bench.act(seat, { type: 'give', to: seat, n }), [seat, s.last.n]); s = await now(g, s.last.n + 1); }
+        await g.page.waitForFunction(() => window.words.some((x) => x.at !== 'loud'), null, { timeout: 6000 });
+        await g.page.waitForFunction(() => !document.querySelector('.sb-big'), null, { timeout: 6000 });
+        const seen = await g.page.evaluate(() => window.words), loud = seen.filter((x) => x.at === 'loud'), low = seen.filter((x) => x.at !== 'loud'), last = low.at(-1);
+        assert.deepEqual([...new Set(seen.map((x) => x.text))].sort(), kind === 'seven' ? [SHOUT.seven, `${SHOUT.seven}+${BONUS}`].sort() : [SHOUT[kind]], what);
+        assert.deepEqual([...new Set(low.map((x) => x.at))], [seat], `${what}: it stands in their row and in no other`);
+        assert.ok(kind === 'freeze' || seen.every((x) => x.color === last.color), what); // that one is white until it is stiff
+        assert.equal(last.color, `rgb(${[1, 3, 5].map((i) => parseInt(TONE[kind].slice(i, i + 2), 16)).join(', ')})`, what);
+        if (kind === 'bust' || kind === 'seven') {
+          assert.ok(loud.length, `${what}: large at first`);
+          const [wide, high] = [Math.max(...loud.map((x) => x.wide)), Math.max(...loud.map((x) => x.size))];
+          assert.ok(wide > .8 * w || high > .36 * h, `${what}: ${Math.round(wide)} wide, letters of ${Math.round(high)}`);
+          assert.ok(loud.every((x) => x.hits), `${what}: a click goes through it`);
+        } else assert.equal(loud.length, 0, what);
+        const over = [...new Set(seen.flatMap((x) => x.over))];
+        assert.deepEqual(over, [], `${what}: something that counts is under it`);
+        const ms = last.t - seen[0].t;
+        assert.ok(ms > 700 && ms < 3200, `${what}: it stands for ${Math.round(ms)} ms`);
+        said.push(ms);
+        s = await shows(g, s);
+        if (kind === 'seven') assert.equal(await id(g, 0, `sum-${seat}`).textContent(), `+${points(s.hands[seat])}`, `${what}: the ${BONUS} points are counted`);
+      }
+      await g.page.context().close();
+    }
+    t.note(`${said.length} words, for ${Math.round(Math.min(...said))} to ${Math.round(Math.max(...said))} ms`);
+  },
+
+  async 'nobody waits for a word: the next press counts at once, and puts it where it belongs'(t) {
+    const g = await bench(t, { seats: 2, show: [0], w: 420, h: 700, lag: 0 }), loud = rootOf(g, 0).locator('.sb-loud .sb-big'), word = (seat) => id(g, 0, `word-${seat}`).innerText();
+    // Ben is bust, and I take my card while the word is still large
+    let s = await shows(g, await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }], [9, 7, 3], { turn: 1 }));
+    await g.page.evaluate((n) => bench.act(1, { type: 'card', n }), s.last.n);
+    await loud.waitFor();
+    const at = await g.page.evaluate(() => performance.now()), more = await ready(g, 0, 'more');
+    assert.ok(await loud.count(), 'my button counts before the large word is gone');
+    await more.click();
+    await g.page.waitForFunction(() => !document.querySelector('.sb-loud'), null, { polling: 'raf', timeout: 2000 });
+    t.note(`${Math.round(await g.page.evaluate((at) => performance.now() - at, at))} ms from the word to my next card`);
+    assert.match(await word(1), /Bust!/);
+    s = await shows(g, await now(g, s.last.n + 2));
+    assert.deepEqual(s.hands[0].cards, [5, 11, 7]);
+    // Seven, and "Next round" while the points are still being counted: the new round has nothing left of it
+    s = await shows(g, await table(g, [{ cards: [5, 11, 1, 2, 3, 4] }, { cards: [9, 10], out: 'stay' }], [8, 6, 12]));
+    await press(g, 0, 'more');
+    await press(g, 0, 'next');
+    s = await shows(g, await now(g, s.last.n + 2));
+    assert.deepEqual([s.round, await rootOf(g, 0).locator('.sb-big').count(), await rootOf(g, 0).locator('.is-saying').count()], [2, 0, 0]);
+    assert.ok(!(await rootOf(g, 0).evaluate((sb) => sb.classList.contains('is-loud'))));
+    // The page comes back from sleep in the middle of it: no word stays behind
+    s = await shows(g, await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }], [11, 7, 3]));
+    await press(g, 0, 'more');
+    await loud.waitFor();
+    await g.page.evaluate(() => bench.set({ ...bench.state, last: { ...bench.state.last, n: bench.state.last.n + 3 } }));
+    await pause(80);
+    assert.deepEqual([await rootOf(g, 0).locator('.sb-big').count(), await rootOf(g, 0).evaluate((sb) => sb.classList.contains('is-loud'))], [0, false]);
+    await shows(g, await now(g));
+  },
+
   async 'what is still in the pile, and every card in full, by mouse and by finger'(t) {
     const g = await bench(t, { seats: 2, show: [0], w: 420, h: 700, lag: 0 });
-    const s = await table(g, [{ cards: [5, 11, 12], extras: [14, TWICE], patch: true }, { cards: [9, 10] }], [8, 8, 8]), tip = rootOf(g, 0).locator('.sb-tip'), hover = async (node) => { const b = await box(node); await g.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 }); await pause(260); };
+    const s = await table(g, [{ cards: [5, 11, 12], extras: [14, TWICE], chance: true }, { cards: [9, 10] }], [8, 8, 8]), tip = rootOf(g, 0).locator('.sb-tip'), hover = async (node) => { const b = await box(node); await g.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 }); await pause(260); };
     await shows(g, s);
     assert.ok(await tip.isHidden());
     await hover(id(g, 0, 'pile'));
@@ -354,8 +427,8 @@ const PARTS = {
     const say = async (node) => { await hover(node); assert.ok(await tip.isVisible()); return tip.innerText(); };
     assert.match(await say(rootOf(g, 0).locator('.is-me .sb-slot').nth(1)), /^Number 11\s+The game has eleven of them\. 10 are still in the pile\./);
     assert.match(await say(rootOf(g, 0).locator('.is-me .sb-slot').nth(6)), /15 points more/);
-    assert.match(await say(rootOf(g, 0).locator('.is-me .sb-base')), /This round: 60\s+\(5 \+ 11 \+ 12\) × 2 \+ 4/);
-    assert.match(await say(rootOf(g, 0).locator('.is-me .sb-extras')), /\+4[^]*×2[^]*Patch/);
+    assert.match(await say(rootOf(g, 0).locator('.is-me .sb-round')), /This round: 60\s+\(5 \+ 11 \+ 12\) × 2 \+ 4/);
+    assert.match(await say(rootOf(g, 0).locator('.is-me .sb-extras')), /\+4[^]*×2[^]*Second Chance/);
     assert.match(await say(rootOf(g, 0).locator('[data-testid="seat-1"] .sb-slot').first()), /^Number 9/);
     await g.page.mouse.move(2, 2);
     await tip.waitFor({ state: 'hidden', timeout: 3000 });
@@ -389,9 +462,7 @@ const PARTS = {
     assert.notEqual(await g.frames[0].evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'none', 'where I am can be seen');
     /** Gets to the button with the arrows, from wherever the focus is among them, and presses it. */
     const byKeys = async (g, seat, name) => {
-      const wanted = id(g, seat, name);
-      await wanted.and(rootOf(g, seat).locator('[aria-disabled="false"]')).waitFor({ timeout: 12000 });
-      await pause(GUARD);
+      await ready(g, seat, name);
       const here = await at(seat);
       if (!here || !(await id(g, seat, 'acts').evaluate((acts) => acts.contains(document.activeElement)))) await id(g, seat, 'acts').locator('button:visible').first().focus();
       for (let k = 0; k < 5 && await at(seat) !== name; k++) await keyboard.press('ArrowRight');
@@ -407,29 +478,26 @@ const PARTS = {
     assert.ok(rounds >= 1);
     // The buttons change under the focus: it does not fall out of the game
     const b = await bench(t, { seats: 3, show: [0], lag: 0 });
-    let q = await table(b, [{ cards: [5] }, { cards: [9] }, { cards: [12] }], [KNOT]);
+    let q = await table(b, [{ cards: [5] }, { cards: [9] }, { cards: [12] }], [FREEZE]);
     await shows(b, q);
     const focused = () => b.page.evaluate(() => document.activeElement?.dataset?.testid ?? null);
-    await id(b, 0, 'more').focus(); await pause(GUARD);
+    await (await ready(b, 0, 'more')).focus();
     await b.page.keyboard.press('Enter');
     q = await shows(b, await now(b, q.last.n + 1));
     assert.equal(await focused(), 'give-0', 'the first name has it now');
-    await pause(GUARD);
+    await ready(b, 0, 'give-0');
     await b.page.keyboard.press('ArrowRight'); await b.page.keyboard.press('ArrowRight');
     assert.equal(await focused(), 'give-2');
     await b.page.keyboard.press('Enter');
     q = await shows(b, await now(b, q.last.n + 1));
-    assert.deepEqual([q.hands[2].out, await focused()], ['knot', 'more']);
+    assert.deepEqual([q.hands[2].out, await focused()], ['freeze', 'more']);
   },
 
   async 'a finger on a small phone'(t) {
     const g = await open(t, { seed: 'finger', width: 360, height: 640, touch: true });
     let s = await shows(g, await now(g));
     const tap = async (g, seat, name) => {
-      const button = id(g, seat, name);
-      await button.and(rootOf(g, seat).locator('[aria-disabled="false"]')).waitFor({ timeout: 12000 });
-      await pause(GUARD);
-      const b = await box(button);
+      const b = await box(await ready(g, seat, name));
       assert.ok(b.width >= 100 && b.height >= 44, `${name} is large enough: ${b.width} × ${b.height}`);
       await g.page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
     };
@@ -458,7 +526,7 @@ const PARTS = {
     }
     // The table comes once more when the other page is back. Who is just about to press then is not held up by it
     while (s.turn !== 1 || s.phase !== 'play' || s.ask) s = await shows(g, await move(g, s));
-    await pause(GUARD);
+    await ready(g, 1, 'more');
     await g.frames[1].evaluate(() => { const { transport } = window.__mp, off = transport.on('message', (m) => { if (m.t !== 'match') return; off(); setTimeout(() => document.querySelector('.g-seven [data-testid="more"]').click(), 60); }); });
     await g.frames[0].evaluate(() => location.reload());
     await pause(300);
@@ -466,8 +534,7 @@ const PARTS = {
     s = await shows(g, await now(g, s.last.n + 1), [0, 1], 20000);
     // And exactly while a card is being turned
     while (s.phase !== 'play' || s.ask || s.hands[s.turn].cards.length < 2) s = await shows(g, await move(g, s, 'brave'));
-    await pause(GUARD);
-    await id(g, s.turn, 'more').click();
+    await press(g, s.turn, 'more');
     await g.frames[1].evaluate(() => location.reload());
     await pause(300);
     await seated(g, 1);
@@ -492,7 +559,7 @@ const PARTS = {
     const n = await g.page.evaluate(() => {
       const EVIL = '"><img src=x onerror="window.pwned=1">', many = (v, k = 900) => Array(k).fill(v), step = { k: 'card', seat: 0, card: 5, as: 'new' };
       const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
-      window.lies = [(v) => leaves(v), () => null, () => EVIL, () => [], () => ({}), (v) => ({ ...v, hands: many(EVIL) }), (v) => ({ ...v, hands: v.hands.map(() => ({ cards: many(5), extras: many(18), kept: many(20), got: many(19), patch: EVIL, saved: 1e9, double: 5, out: EVIL })) }),
+      window.lies = [(v) => leaves(v), () => null, () => EVIL, () => [], () => ({}), (v) => ({ ...v, hands: many(EVIL) }), (v) => ({ ...v, hands: v.hands.map(() => ({ cards: many(5), extras: many(18), kept: many(20), got: many(19), chance: EVIL, double: 5, out: EVIL })) }),
         (v) => ({ ...v, score: [1e9, -4, EVIL], goal: 7, round: EVIL }), (v) => ({ ...v, left: many(1e9), turn: 99 }), (v) => ({ ...v, turn: 0, ask: { seat: 0, card: 20, to: many(1) } }), (v) => ({ ...v, turn: null, ask: { seat: 0, card: EVIL, to: [EVIL] } }), (v) => ({ ...v, turn: 1, ask: { seat: 0, card: 19, to: [2, 9, -1, 2, 1] } }),
         (v, k) => ({ ...v, last: { ...v.last, n: k, at: 1e300, steps: many(step, 5000) } }), (v, k) => ({ ...v, last: { n: k, type: EVIL, seat: EVIL, at: EVIL, steps: [leaves(step), { k: EVIL }, { k: '__proto__' }, { ...step, seat: 9 }, { ...step, as: 'constructor' }, { k: 'end', won: EVIL, seven: 7 }, { k: 'shuffle', left: EVIL }, { k: 'give', by: 5, seat: 1, card: 5 }] } }),
         (v, k) => ({ ...v, phase: 'pause', turn: null, won: many(EVIL), last: { ...v.last, n: k, steps: [{ k: 'end', won: [1, 1e300, EVIL], seven: 0 }, { k: 'round', round: 1e300, first: EVIL }, { k: 'back', seat: 0 }, { k: 'leave', seat: 2 }] } })];
@@ -513,17 +580,17 @@ const PARTS = {
   },
 
   async 'everything has its place in every size, for two, three and four'(t) {
-    const LONG = 'Bartholomew the Great 99,Wilhelmina von Hohenstein,Ω≈ç√∫˜µ≤≥÷åß∂ƒ©˙∆˚¬,WWWWWWWWWWWWWWWWWWWWWWWW', full = (cards, more) => ({ cards, extras: [14, 13], patch: true, ...more });
+    const LONG = 'Bartholomew the Great 99,Wilhelmina von Hohenstein,Ω≈ç√∫˜µ≤≥÷åß∂ƒ©˙∆˚¬,WWWWWWWWWWWWWWWWWWWWWWWW', full = (cards, more) => ({ cards, extras: [14, 13], chance: true, ...more });
     const SIZES = [[360, 592], [360, 640], [390, 740], [430, 830], [667, 327], [844, 340], [600, 552], [784, 720], [768, 976], [900, 820], [1024, 700], [1280, 672], [1920, 1032], [2560, 1392], [2560, 1000]];
     const SCENES = {
-      full: [[full([5, 11, 12, 9, 8, 10], { extras: [14, 18, 17] }), full([12, 3, 8, 7, 10, 9], { extras: [13], saved: 2 }), full([10, 7, 11, 2, 6, 12], { extras: [16, 15], out: 'knot', patch: false }), { cards: [9, 12], out: 'bust', double: 12 }], {}],
-      give: [[{ cards: [5, 11], kept: [KNOT] }, { cards: [12] }, { cards: [10] }, { cards: [9] }], { turn: 0, ask: { seat: 0, card: KNOT, to: [0, 1, 2, 3] } }],
-      pause: [[{ cards: [5, 11, 12, 9, 8, 10, 4] }, { cards: [12, 3] }, { cards: [10], out: 'knot' }, { cards: [], out: 'away' }], { phase: 'pause', turn: null }],
-      over: [[{ cards: [5, 11, 12, 9, 8, 10, 4] }, { cards: [12, 3] }, { cards: [10], out: 'knot' }, { cards: [], out: 'away' }], { phase: 'over', turn: null, winner: 1, score: [199, 204, 187, 140] }],
+      full: [[full([5, 11, 12, 9, 8, 10], { extras: [14, 18, 17] }), full([12, 3, 8, 7, 10, 9], { extras: [13] }), full([10, 7, 11, 2, 6, 12], { extras: [16, 15], out: 'freeze', chance: false }), { cards: [9, 12], out: 'bust', double: 12 }], {}],
+      give: [[{ cards: [5, 11], kept: [FREEZE] }, { cards: [12] }, { cards: [10] }, { cards: [9] }], { turn: 0, ask: { seat: 0, card: FREEZE, to: [0, 1, 2, 3] } }],
+      pause: [[{ cards: [5, 11, 12, 9, 8, 10, 4] }, { cards: [12, 3] }, { cards: [10], out: 'freeze' }, { cards: [], out: 'away' }], { phase: 'pause', turn: null }],
+      over: [[{ cards: [5, 11, 12, 9, 8, 10, 4] }, { cards: [12, 3] }, { cards: [10], out: 'freeze' }, { cards: [], out: 'away' }], { phase: 'over', turn: null, winner: 1, score: [199, 204, 187, 140] }],
     };
-    const bad = [];
+    const bad = [], only = flag('size')?.split(',');
     let looked = 0;
-    for (const [w, h] of SIZES) for (const seats of [2, 3, 4]) {
+    for (const [w, h] of SIZES.filter(([w, h]) => !only || only.includes(`${w}x${h}`))) for (const seats of [2, 3, 4]) {
       const g = await bench(t, { seats, show: [0], w, h, lag: 0, names: LONG, width: w, height: h });
       for (const [scene, [hands, more]] of Object.entries(SCENES)) {
         const state = { ...more };
@@ -570,29 +637,50 @@ async function group(t, seats, seed, most) {
   await snap(g, `group-${seats}`);
 }
 
+/** How each large word comes about: the cards of whoever it happens to, and what comes next. */
+const WORDS = {
+  bust: { hand: { cards: [5, 11, 4, 0], extras: [14] }, next: [11] }, seven: { hand: { cards: [5, 11, 4, 0, 8, 10], extras: [14] }, next: [12] }, chance: { hand: { cards: [5, 11, 4], chance: true }, next: [11] },
+  freeze: { hand: { cards: [5, 11, 4] }, next: [FREEZE], gives: true }, three: { hand: { cards: [5, 11] }, next: [FLIP_THREE, 0, 4, 12], gives: true },
+};
+/** Runs in the page: notes every word in every frame, and what lies under its letters. */
+function watchWords() {
+  const sb = document.querySelector('.g-seven'), rect = (n) => n.getBoundingClientRect(), run = (window.watching = (window.watching ?? 0) + 1), seat = (n) => Number(n.closest('.sb-seat').dataset.testid.slice(5));
+  window.words = [];
+  const look = () => {
+    if (window.watching !== run) return;
+    for (const big of sb.querySelectorAll('.sb-big')) {
+      const loud = !!big.closest('.sb-loud'), size = parseFloat(getComputedStyle(big).fontSize) * (loud ? big.offsetWidth && rect(big.firstChild).width / big.firstChild.offsetWidth : 1), coming = loud && (big.closest('.sb-loud').getAnimations().length > 0 || [...big.querySelectorAll('i')].some((n) => n.getAnimations().some((a) => /slam|jump/.test(a.animationName) && a.playState === 'running'))); // it falls into its place, or is on the way to the row
+      // A line is higher than its letters: a little above and below them is free
+      const ink = [...big.querySelectorAll('i, em')].filter((n) => Number(getComputedStyle(n).opacity) > .2 && Number(getComputedStyle(n.closest('.sb-big__word') ?? n).opacity) > .2).map((n) => { const r = rect(n), deep = n.textContent === 'p' ? 0 : .22; return { l: r.left, r: r.right, t: r.top + .2 * r.height, b: r.bottom - deep * r.height }; });
+      const under = [...sb.querySelectorAll('.sb-slot:not(.is-empty), .sb-total, .sb-name, .sb-btn')].filter((n) => n.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }));
+      const covered = (n) => { const r = rect(n), least = .18 * Math.min(r.height, size); return ink.some((k) => Math.min(k.r, r.right) - Math.max(k.l, r.left) > 2 && Math.min(k.b, r.bottom) - Math.max(k.t, r.top) > least); };
+      const on = sb.querySelector('.sb-pile'), p = rect(on);
+      window.words.push({ t: performance.now(), at: loud ? 'loud' : seat(big), text: big.textContent, color: getComputedStyle(big).color, size, wide: rect(big.firstChild).width, over: coming ? [] : under.filter(covered).map((n) => n.dataset.testid ?? `${n.className} of ${n.closest('.sb-seat')?.dataset.testid}`),
+        hits: !loud || on.contains(document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2)) });
+    }
+    requestAnimationFrame(look);
+  };
+  look();
+}
+
 /** Runs in the page: what sticks out, lies on top of each other or is too small. */
 function crowded() {
   const sb = document.querySelector('.g-seven'), frame = sb.getBoundingClientRect(), wrong = [], rect = (n) => n.getBoundingClientRect(), there = (n) => n && n.checkVisibility({ checkVisibilityCSS: true }) && rect(n).width > 0;
-  const all = (sel) => [...sb.querySelectorAll(sel)].filter(there), name = (n) => n.dataset.testid ?? n.className;
-  for (const n of all('.sb-seat:not(.is-me), .sb-head, .sb-name, .sb-total, .sb-base, .sb-sum, .sb-slot, .sb-extra, .sb-pile, .sb-stack, .sb-count, .sb-sign, .sb-btn, .sb-ask, .sb-news')) {
-    const r = rect(n);
-    if (r.left < frame.left - 1 || r.top < frame.top - 1 || r.right > frame.right + 1 || r.bottom > frame.bottom + 1) wrong.push(`${name(n)} sticks out: ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
-  }
-  for (const n of all('.sb-total, .sb-sum, .sb-btn--more, .sb-btn--stay, .sb-ask, .sb-count')) if (n.scrollWidth > n.clientWidth + 1 && n.clientWidth) wrong.push(`${name(n)} is cut: ${n.scrollWidth} in ${n.clientWidth}`);
+  const all = (sel) => [...sb.querySelectorAll(sel)].filter(there), name = (n) => n.dataset.testid ?? n.className, inside = (n, r) => { const a = rect(n); return a.left >= r.left - 1 && a.top >= r.top - 1 && a.right <= r.right + 1 && a.bottom <= r.bottom + 1; };
+  for (const n of all('.sb-seat, .sb-pile, .sb-stack, .sb-count, .sb-sign, .sb-btn, .sb-news')) if (!inside(n, frame)) wrong.push(`${name(n)} sticks out: ${[rect(n).left, rect(n).top, rect(n).right, rect(n).bottom].map(Math.round)}`);
+  for (const n of all('.sb-total, .sb-points, .sb-sum, .sb-how, .sb-btn--more, .sb-btn--stay, .sb-count')) if (n.scrollWidth > n.clientWidth + 1 && n.clientWidth) wrong.push(`${name(n)} is cut: ${n.scrollWidth} in ${n.clientWidth}`);
   const hit = (a, b) => { const x = Math.min(a.right, b.right) - Math.max(a.left, b.left), y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); return x > 1.5 && y > 1.5; };
-  const mine = [...all('.is-me > .sb-head'), ...all('.is-me > .sb-cards'), ...all('.is-me > .sb-fig > .sb-base'), ...all('.sb-pile'), ...all('.sb-sign'), ...all('.sb-acts'), ...all('.sb-others'), ...all('.sb-news')];
-  mine.forEach((a, i) => mine.slice(i + 1).forEach((b) => { if (hit(rect(a), rect(b))) wrong.push(`${name(a)} lies on ${name(b)}`); }));
-  for (const seat of all('.sb-seat:not(.is-me)')) {
-    const parts = [seat.querySelector('.sb-head'), seat.querySelector('.sb-cards'), seat.querySelector('.sb-base')].filter(there), r = rect(seat);
-    parts.forEach((a, i) => { if (rect(a).bottom > r.bottom + 1 || rect(a).right > r.right + 1) wrong.push(`${name(a)} leaves its box`); parts.slice(i + 1).forEach((b) => { if (hit(rect(a), rect(b))) wrong.push(`${name(a)} lies on ${name(b)} (${name(seat)})`); }); });
-    const card = rect(seat.querySelector('.sb-slot')), air = rect(seat.querySelector('.sb-fig'));
-    if (card.width < 17) wrong.push(`the cards of ${name(seat)} are only ${card.width.toFixed(1)} wide`);
-    if (air.height < 44) wrong.push(`the balloon of ${name(seat)} has only ${air.height.toFixed(0)}`);
+  const apart = (parts, where) => parts.forEach((a, i) => parts.slice(i + 1).forEach((b) => { if (hit(rect(a), rect(b))) wrong.push(`${name(a)} lies on ${name(b)}${where}`); }));
+  apart(all('.sb-seat, .sb-pile, .sb-sign, .sb-news, .sb-count, .sb-acts'), '');
+  for (const seat of all('.sb-seat')) {
+    const parts = [...seat.querySelectorAll('.sb-who, .sb-points, .sb-bar, .sb-cards, .sb-how, .sb-sum, .sb-extra')].filter(there), card = rect(seat.querySelector('.sb-slot')).width, least = seat.matches('.is-me') ? 34 : 23;
+    apart(parts, ` (${name(seat)})`);
+    for (const n of parts) if (!inside(n, rect(seat))) wrong.push(`${name(n)} leaves ${name(seat)}`);
+    if (card < least) wrong.push(`the cards of ${name(seat)} are only ${card.toFixed(1)} wide`);
   }
-  const card = rect(sb.querySelector('.is-me .sb-slot'));
-  if (card.width < 34) wrong.push(`my cards are only ${card.width.toFixed(1)} wide`);
+  for (const n of all('*')) if (!n.closest('svg, .sb-slot') && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) && parseFloat(getComputedStyle(n).fontSize) < 11.9) wrong.push(`"${n.textContent.slice(0, 20)}" is only ${getComputedStyle(n).fontSize} high`);
   for (const b of all('.sb-btn')) if (rect(b).height < 43 || rect(b).width < 60) wrong.push(`${name(b)} is only ${rect(b).width.toFixed(0)} × ${rect(b).height.toFixed(0)}`);
-  return wrong;
+  return [...new Set(wrong)];
 }
 /** The same at the end: the panel is there, inside, and covers neither cards nor scores. */
 function crowdedAtTheEnd() {
@@ -601,7 +689,7 @@ function crowdedAtTheEnd() {
   const f = rect(sb), r = rect(panel), wrong = [];
   if (r.left < f.left - 1 || r.top < f.top - 1 || r.right > f.right + 1 || r.bottom > f.bottom + 1) wrong.push(`the result sticks out: ${[r.left, r.top, r.right, r.bottom].map(Math.round)} of ${f.width} × ${f.height}`);
   if (panel.scrollHeight > panel.clientHeight + 1) wrong.push(`the result scrolls: ${panel.scrollHeight} in ${panel.clientHeight}`);
-  for (const n of sb.querySelectorAll('.sb-slot:not(.is-empty), .sb-total, .sb-base')) { const a = rect(n); if (a.width && a.left < r.right - 1.5 && a.right > r.left + 1.5 && a.top < r.bottom - 1.5 && a.bottom > r.top + 1.5) wrong.push(`the result covers ${n.className}`); }
+  for (const n of sb.querySelectorAll('.sb-slot:not(.is-empty), .sb-total, .sb-round, .sb-name')) { const a = rect(n); if (a.width && a.left < r.right - 1.5 && a.right > r.left + 1.5 && a.top < r.bottom - 1.5 && a.bottom > r.top + 1.5) wrong.push(`the result covers ${n.className}`); }
   return [...new Set(wrong)];
 }
 

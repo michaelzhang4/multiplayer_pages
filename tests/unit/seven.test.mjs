@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
-import { BONUS, COPIES, GOALS, KINDS, KNOT, PATCH, PUMP, SEVEN, TWICE, apply, away, canStay, isOver, points, reduce, setup, view } from '../../js/games/seven/logic.js';
+import { BONUS, COPIES, FLIP_THREE, FREEZE, GOALS, KINDS, SECOND_CHANCE, SEVEN, TWICE, apply, away, canStay, isOver, points, reduce, setup, view } from '../../js/games/seven/logic.js';
 
 // ---------------------------------------------------------------- helpers
 
@@ -22,13 +22,13 @@ function stacked(state, cards, more = true) {
 }
 /** A game in which the round before the first one has just ended: the next deal gives exactly these cards. */
 function deal(cards, { seats = 3, first = 0, score = [], goal = 200, gone = [] } = {}) {
-  const s = setup({ seed: 'deal', options: { goal: String(goal) }, startingSeat: 0, seats }), empty = { cards: [], extras: [], patch: false, saved: 0, kept: [], got: [], double: null, out: 'stay' };
+  const s = setup({ seed: 'deal', options: { goal: String(goal) }, startingSeat: 0, seats }), empty = { cards: [], extras: [], chance: false, kept: [], got: [], double: null, out: 'stay' };
   const paused = { ...s, phase: 'pause', turn: null, ask: null, todo: [], first: (first + seats - 1) % seats, hands: Array.from({ length: seats }, () => structuredClone(empty)), pile: ALL.slice(), used: [], left: COPIES.slice(),
     score: Array.from({ length: seats }, (_, i) => score[i] ?? 0), won: Array(seats).fill(0), away: Array.from({ length: seats }, (_, i) => gone.includes(i)) };
   return act(stacked(paused, cards), gone.includes(0) ? 1 : 0, 'next');
 }
 const steps = (state) => state.last.steps.map(({ k, ...s }) => (k === 'card' ? `${s.seat}:${s.as} ${s.card}` : k === 'give' ? `${s.by}>${s.seat} ${s.card}` : k === 'drop' ? `${s.seat} drops ${s.card}` : k === 'stay' ? `${s.seat} stays` : k === 'end' ? `end ${s.won}` : k));
-const holds = (state) => state.hands.flatMap(({ cards, extras, kept, got, patch, double }) => [...cards, ...extras, ...kept, ...got, ...(patch ? [PATCH] : []), ...(double === null ? [] : [double])]);
+const holds = (state) => state.hands.flatMap(({ cards, extras, kept, got, chance, double }) => [...cards, ...extras, ...kept, ...got, ...(chance ? [SECOND_CHANCE] : []), ...(double === null ? [] : [double])]);
 const everything = (state) => [...state.pile, ...state.used, ...holds(state)].sort((a, b) => a - b);
 
 /** What is always true. */
@@ -39,7 +39,7 @@ function sound(state, before = null) {
   const { phase, turn, ask, hands, seats, score, won, goal, winner } = state, playing = hands.flatMap((h, s) => (h.out ? [] : [s]));
   for (const h of hands) {
     assert.equal(new Set(h.cards).size, h.cards.length, 'no number twice');
-    assert.ok(h.cards.length <= SEVEN && h.got.every((c) => c === KNOT || c === PUMP));
+    assert.ok(h.cards.length <= SEVEN && h.got.every((c) => c === FREEZE || c === FLIP_THREE));
     assert.equal(h.out === 'bust', h.double !== null);
     if (h.double !== null) assert.ok(h.cards.includes(h.double));
   }
@@ -90,7 +90,7 @@ test('what a hand is worth: numbers, ×2 for the numbers only, then the plus car
   assert.equal(worth([0, 1, 2, 3, 4, 5, 6]), 21 + BONUS);
   assert.equal(worth([6, 7, 8, 9, 10, 11, 12], [TWICE, P2, P4, P6, P8, P10]), 63 * 2 + 30 + 15, 'the most there is: the bonus is not doubled');
   assert.equal(worth([12, 11], [P10], 'bust'), 0);
-  assert.equal(worth([12, 11], [], 'knot'), 23);
+  assert.equal(worth([12, 11], [], 'freeze'), 23);
   assert.equal(worth([12, 11], [], 'away'), 23);
   assert.equal(worth([]), 0);
 });
@@ -143,10 +143,10 @@ test('plus cards and ×2 never bust and do not count towards seven', () => {
 });
 
 test('staying takes a card to stay with', () => {
-  let s = deal([KNOT, /* to seat 1 */ 7, /* */ P4], { seats: 3 });
-  assert.deepEqual([s.ask, s.turn], [{ seat: 0, card: KNOT, to: [0, 1, 2] }, null]);
+  let s = deal([FREEZE, /* to seat 1 */ 7, /* */ P4], { seats: 3 });
+  assert.deepEqual([s.ask, s.turn], [{ seat: 0, card: FREEZE, to: [0, 1, 2] }, null]);
   s = go(s, 0, 'give', { to: 1 });
-  assert.deepEqual([s.hands.map((h) => [h.cards, h.out]), s.turn], [[[[], null], [[], 'knot'], [[7], null]], 0], 'seat 1 is out before it had a card, and seat 0 has none either');
+  assert.deepEqual([s.hands.map((h) => [h.cards, h.out]), s.turn], [[[[], null], [[], 'freeze'], [[7], null]], 0], 'seat 1 is out before it had a card, and seat 0 has none either');
   assert.equal(canStay(s, 0), false);
   no(s, 0, 'stay');
   s = go(s, 0, 'card'); s = go(s, 2, 'stay');
@@ -155,9 +155,9 @@ test('staying takes a card to stay with', () => {
   assert.deepEqual(s.won, [4, 0, 7]);
 });
 
-test('a Patch alone is a card to stay with', () => {
-  let s = deal([PATCH, 7], { seats: 2 });
-  assert.deepEqual([s.hands[0].patch, s.ask], [true, null], 'whoever gets the first one keeps it, without a question');
+test('a Second Chance alone is a card to stay with', () => {
+  let s = deal([SECOND_CHANCE, 7], { seats: 2 });
+  assert.deepEqual([s.hands[0].chance, s.ask], [true, null], 'whoever gets the first one keeps it, without a question');
   assert.ok(canStay(s, 0));
   s = go(s, 0, 'stay'); s = go(s, 1, 'stay');
   assert.deepEqual(s.won, [0, 7]);
@@ -195,185 +195,185 @@ test('the next round: another one begins, the used cards stay out, and anybody m
   assert.deepEqual([s.used.length, s.score, s.won], [3, [9, 12, 5], null]);
 });
 
-// ---------------------------------------------------------------- Knot
+// ---------------------------------------------------------------- Freeze
 
-test('a Knot: somebody of my choice banks and is out for this round', () => {
-  const s = go(deal([5, 9, 12, /* */ KNOT, 8]), 0, 'card');
-  assert.deepEqual([s.ask, s.turn, s.hands[0].kept], [{ seat: 0, card: KNOT, to: [0, 1, 2] }, 0, [KNOT]]);
+test('a Freeze: somebody of my choice banks and is out for this round', () => {
+  const s = go(deal([5, 9, 12, /* */ FREEZE, 8]), 0, 'card');
+  assert.deepEqual([s.ask, s.turn, s.hands[0].kept], [{ seat: 0, card: FREEZE, to: [0, 1, 2] }, 0, [FREEZE]]);
   no(s, 0, 'card'); no(s, 0, 'stay'); no(s, 1, 'card'); no(s, 1, 'give', { to: 1 }); no(s, 0, 'give', { to: 3 }); no(s, 0, 'give', { to: null }); no(s, 0, 'give');
   let t = go(s, 0, 'give', { to: 2 });
-  assert.deepEqual([t.hands[2].out, t.hands[2].got, t.hands[0].kept, t.turn], ['knot', [KNOT], [], 1]);
+  assert.deepEqual([t.hands[2].out, t.hands[2].got, t.hands[0].kept, t.turn], ['freeze', [FREEZE], [], 1]);
   t = go(t, 1, 'card');
   assert.equal(t.turn, 0, 'seat 2 is passed over');
   t = go(t, 0, 'stay'); t = go(t, 1, 'stay');
   assert.deepEqual(t.won, [5, 17, 12], 'but it keeps its points');
   t = go(s, 0, 'give', { to: 0 });
-  assert.deepEqual([t.hands[0].out, t.turn], ['knot', 1], 'it may be me');
+  assert.deepEqual([t.hands[0].out, t.turn], ['freeze', 1], 'it may be me');
 });
 
-test('a Knot can only go to somebody who is still in, and a Patch does not help against it', () => {
-  let s = deal([5, PATCH, 12, /* */ 5, KNOT]);
+test('a Freeze can only go to somebody who is still in, and a Second Chance does not help against it', () => {
+  let s = deal([5, SECOND_CHANCE, 12, /* */ 5, FREEZE]);
   s = go(s, 0, 'card');
   assert.equal(s.hands[0].out, 'bust');
   s = go(s, 1, 'card');
   assert.deepEqual(s.ask.to, [1, 2]);
   no(s, 1, 'give', { to: 0 });
   s = go(s, 1, 'give', { to: 1 });
-  assert.deepEqual([s.hands[1].out, s.hands[1].patch, s.turn], ['knot', true, 2]);
+  assert.deepEqual([s.hands[1].out, s.hands[1].chance, s.turn], ['freeze', true, 2]);
 });
 
 test('the last one who is still in gets it without a question', () => {
-  let s = deal([5, 9, /* */ KNOT], { seats: 2 });
+  let s = deal([5, 9, /* */ FREEZE], { seats: 2 });
   s = go(s, 0, 'stay');
   s = go(s, 1, 'card');
-  assert.deepEqual([steps(s), s.phase, s.won], [[`1:special ${KNOT}`, `1>1 ${KNOT}`, 'end 5,9'], 'pause', [5, 9]]);
+  assert.deepEqual([steps(s), s.phase, s.won], [[`1:special ${FREEZE}`, `1>1 ${FREEZE}`, 'end 5,9'], 'pause', [5, 9]]);
 });
 
-// ---------------------------------------------------------------- Pump
+// ---------------------------------------------------------------- Flip Three
 
-test('a Pump: three cards for somebody of my choice, then the turn goes on from me', () => {
-  let s = go(deal([5, 9, 12, /* */ PUMP, 1, 2, 3, /* */ 4]), 0, 'card');
-  assert.deepEqual(s.ask, { seat: 0, card: PUMP, to: [0, 1, 2] });
+test('a Flip Three: three cards for somebody of my choice, then the turn goes on from me', () => {
+  let s = go(deal([5, 9, 12, /* */ FLIP_THREE, 1, 2, 3, /* */ 4]), 0, 'card');
+  assert.deepEqual(s.ask, { seat: 0, card: FLIP_THREE, to: [0, 1, 2] });
   s = go(s, 0, 'give', { to: 2 });
-  assert.deepEqual([s.hands[2].cards, s.hands[2].got, s.turn], [[12, 1, 2, 3], [PUMP], 1], 'it is the one after me, not after whoever got it');
+  assert.deepEqual([s.hands[2].cards, s.hands[2].got, s.turn], [[12, 1, 2, 3], [FLIP_THREE], 1], 'it is the one after me, not after whoever got it');
   s = go(s, 1, 'card');
   assert.deepEqual([s.hands[1].cards, s.turn], [[9, 4], 2]);
 });
 
-test('a Pump for myself, and for the last one who is still in', () => {
-  let s = go(deal([5, 9, /* */ PUMP, 1, P8, 3], { seats: 2 }), 0, 'card');
+test('a Flip Three for myself, and for the last one who is still in', () => {
+  let s = go(deal([5, 9, /* */ FLIP_THREE, 1, P8, 3], { seats: 2 }), 0, 'card');
   s = go(s, 0, 'give', { to: 0 });
   assert.deepEqual([s.hands[0].cards, s.hands[0].extras, s.turn], [[5, 1, 3], [P8], 1], 'plus cards count as one of the three');
   s = go(s, 1, 'stay');
-  s = go(stacked(s, [PUMP, 2, 4, 6]), 0, 'card');
+  s = go(stacked(s, [FLIP_THREE, 2, 4, 6]), 0, 'card');
   assert.deepEqual([s.ask, s.hands[0].cards, s.turn], [null, [5, 1, 3, 2, 4, 6], 0], 'nobody else is there, so nobody is asked');
 });
 
-test('a Pump ends with a double, and with seven', () => {
-  let s = go(deal([5, 9, /* */ PUMP, 9, 3, 4], { seats: 2 }), 0, 'card');
+test('a Flip Three ends with a double, and with seven', () => {
+  let s = go(deal([5, 9, /* */ FLIP_THREE, 9, 3, 4], { seats: 2 }), 0, 'card');
   s = go(s, 0, 'give', { to: 1 });
-  assert.deepEqual([steps(s), s.hands[1].out, s.pile.at(-1), s.turn], [[`0>1 ${PUMP}`, '1:double 9'], 'bust', 3, 0], 'the other two cards stay in the pile');
+  assert.deepEqual([steps(s), s.hands[1].out, s.pile.at(-1), s.turn], [[`0>1 ${FLIP_THREE}`, '1:double 9'], 'bust', 3, 0], 'the other two cards stay in the pile');
 
-  s = deal([1, 9, /* */ 2, 10, 3, 11, 4, 12, 5, 8, PUMP, 6, 7, 8], { seats: 2 });
+  s = deal([1, 9, /* */ 2, 10, 3, 11, 4, 12, 5, 8, FLIP_THREE, 6, 7, 8], { seats: 2 });
   for (const seat of [0, 1, 0, 1, 0, 1, 0, 1, 0]) s = go(s, seat, 'card');
   s = go(s, 0, 'give', { to: 0 });
   assert.deepEqual([s.phase, s.hands[0].cards.length, s.pile.at(-1), s.won], ['pause', 7, 8, [28 + 15, 50]]);
 });
 
-test('a Patch saves from a double during a Pump too, also one that has just come', () => {
-  let s = go(deal([5, 9, /* */ PUMP, PATCH, 5, 7, /* */ 3], { seats: 2 }), 0, 'card');
+test('a Second Chance saves from a double during a Flip Three too, also one that has just come', () => {
+  let s = go(deal([5, 9, /* */ FLIP_THREE, SECOND_CHANCE, 5, 7, /* */ 3], { seats: 2 }), 0, 'card');
   s = go(s, 0, 'give', { to: 0 });
-  assert.deepEqual([steps(s).slice(1), s.hands[0].cards, s.hands[0].patch, s.hands[0].saved, s.hands[0].out, s.turn], [[`0:patch ${PATCH}`, '0:saved 5', '0:new 7'], [5, 7], false, 1, null, 1]);
-  assert.ok(s.used.includes(5) && s.used.includes(PATCH), 'both are used up');
+  assert.deepEqual([steps(s).slice(1), s.hands[0].cards, s.hands[0].chance, s.hands[0].out, s.turn], [[`0:chance ${SECOND_CHANCE}`, '0:saved 5', '0:new 7'], [5, 7], false, null, 1]);
+  assert.ok(s.used.includes(5) && s.used.includes(SECOND_CHANCE), 'both are used up');
 });
 
-test('special cards that come during a Pump wait until its three cards are there', () => {
-  let s = go(deal([5, 9, 12, /* */ PUMP, KNOT, PUMP, 7, /* the second Pump */ 1, 2, 3]), 0, 'card');
+test('special cards that come during a Flip Three wait until its three cards are there', () => {
+  let s = go(deal([5, 9, 12, /* */ FLIP_THREE, FREEZE, FLIP_THREE, 7, /* the second Flip Three */ 1, 2, 3]), 0, 'card');
   s = go(s, 0, 'give', { to: 1 });
-  assert.deepEqual([steps(s), s.hands[1].cards, s.hands[1].kept], [[`0>1 ${PUMP}`, `1:kept ${KNOT}`, `1:kept ${PUMP}`, '1:new 7'], [9, 7], [KNOT, PUMP]]);
-  assert.deepEqual(s.ask, { seat: 1, card: KNOT, to: [0, 1, 2] }, 'whoever got the Pump gives them away, the first one first');
+  assert.deepEqual([steps(s), s.hands[1].cards, s.hands[1].kept], [[`0>1 ${FLIP_THREE}`, `1:kept ${FREEZE}`, `1:kept ${FLIP_THREE}`, '1:new 7'], [9, 7], [FREEZE, FLIP_THREE]]);
+  assert.deepEqual(s.ask, { seat: 1, card: FREEZE, to: [0, 1, 2] }, 'whoever got the Flip Three gives them away, the first one first');
   no(s, 0, 'give', { to: 1 });
   s = go(s, 1, 'give', { to: 1 });
-  assert.deepEqual([s.hands[1].out, s.ask], ['knot', { seat: 1, card: PUMP, to: [0, 2] }], 'even if they are out by then, as long as they did not bust');
+  assert.deepEqual([s.hands[1].out, s.ask], ['freeze', { seat: 1, card: FLIP_THREE, to: [0, 2] }], 'even if they are out by then, as long as they did not bust');
   s = go(s, 1, 'give', { to: 2 });
   assert.deepEqual([s.hands[2].cards, s.turn], [[12, 1, 2, 3], 2], 'and then it goes on after seat 0, who had the turn');
 });
 
-test('they are gone if the Pump ends with a double or with seven', () => {
-  let s = go(deal([5, 9, 12, /* */ PUMP, KNOT, 9]), 0, 'card');
+test('they are gone if the Flip Three ends with a double or with seven', () => {
+  let s = go(deal([5, 9, 12, /* */ FLIP_THREE, FREEZE, 9]), 0, 'card');
   s = go(s, 0, 'give', { to: 1 });
-  assert.deepEqual([steps(s).slice(1), s.hands[1].kept, s.ask, s.turn], [[`1:kept ${KNOT}`, '1:double 9', `1 drops ${KNOT}`], [], null, 2]);
-  assert.ok(s.used.includes(KNOT));
+  assert.deepEqual([steps(s).slice(1), s.hands[1].kept, s.ask, s.turn], [[`1:kept ${FREEZE}`, '1:double 9', `1 drops ${FREEZE}`], [], null, 2]);
+  assert.ok(s.used.includes(FREEZE));
 
-  s = deal([1, 9, /* */ 2, 10, 3, 11, 4, 12, 5, 8, PUMP, KNOT, 6, 7], { seats: 2 });
+  s = deal([1, 9, /* */ 2, 10, 3, 11, 4, 12, 5, 8, FLIP_THREE, FREEZE, 6, 7], { seats: 2 });
   for (const seat of [0, 1, 0, 1, 0, 1, 0, 1, 0]) s = go(s, seat, 'card');
   s = go(s, 0, 'give', { to: 0 });
   assert.deepEqual([s.phase, s.ask, s.hands[0].cards.length, s.hands[1].out], ['pause', null, 7, null], 'nobody is tied off any more');
 });
 
-test('a bust with a second Pump takes what is still waiting along', () => {
-  let s = go(deal([5, 9, /* */ PUMP, PUMP, KNOT, 7, /* */ 5], { seats: 2 }), 0, 'card');
+test('a bust with a second Flip Three takes what is still waiting along', () => {
+  let s = go(deal([5, 9, /* */ FLIP_THREE, FLIP_THREE, FREEZE, 7, /* */ 5], { seats: 2 }), 0, 'card');
   s = go(s, 0, 'give', { to: 0 });
-  assert.deepEqual([s.ask.card, s.hands[0].kept], [PUMP, [PUMP, KNOT]]);
+  assert.deepEqual([s.ask.card, s.hands[0].kept], [FLIP_THREE, [FLIP_THREE, FREEZE]]);
   s = go(s, 0, 'give', { to: 0 });
-  assert.deepEqual([steps(s), s.hands[1].out, s.turn], [[`0>0 ${PUMP}`, '0:double 5', `0 drops ${KNOT}`], null, 1]);
+  assert.deepEqual([steps(s), s.hands[1].out, s.turn], [[`0>0 ${FLIP_THREE}`, '0:double 5', `0 drops ${FREEZE}`], null, 1]);
 });
 
 test('if nobody is left to take it, a special card goes away unused', () => {
-  let s = deal([5, 9, /* */ PUMP, KNOT, PUMP, 7], { seats: 2 });
+  let s = deal([5, 9, /* */ FLIP_THREE, FREEZE, FLIP_THREE, 7], { seats: 2 });
   s = go(s, 0, 'stay');
   s = go(s, 1, 'card');
-  assert.deepEqual([steps(s), s.phase, s.won], [[`1:special ${PUMP}`, `1>1 ${PUMP}`, `1:kept ${KNOT}`, `1:kept ${PUMP}`, '1:new 7', `1>1 ${KNOT}`, 'end 5,16'], 'pause', [5, 16]], 'a round ends with the Knot, and nobody pumps any more');
+  assert.deepEqual([steps(s), s.phase, s.won], [[`1:special ${FLIP_THREE}`, `1>1 ${FLIP_THREE}`, `1:kept ${FREEZE}`, `1:kept ${FLIP_THREE}`, '1:new 7', `1>1 ${FREEZE}`, 'end 5,16'], 'pause', [5, 16]], 'a round ends with the Freeze, and nobody pumps any more');
 });
 
-// ---------------------------------------------------------------- Patch
+// ---------------------------------------------------------------- Second Chance
 
-test('a Patch saves from one double: both cards go, the turn is over, and the round goes on', () => {
-  let s = deal([5, 9, /* */ PATCH, 1, 5, 2, 5], { seats: 2 });
+test('a Second Chance saves from one double: both cards go, the turn is over, and the round goes on', () => {
+  let s = deal([5, 9, /* */ SECOND_CHANCE, 1, 5, 2, 5], { seats: 2 });
   s = go(s, 0, 'card'); s = go(s, 1, 'card');
-  assert.equal(s.hands[0].patch, true);
+  assert.equal(s.hands[0].chance, true);
   s = go(s, 0, 'card');
-  assert.deepEqual([s.hands[0], s.turn], [{ cards: [5], extras: [], patch: false, saved: 1, kept: [], got: [], double: null, out: null }, 1]);
+  assert.deepEqual([s.hands[0], s.turn], [{ cards: [5], extras: [], chance: false, kept: [], got: [], double: null, out: null }, 1]);
   s = go(s, 1, 'card'); s = go(s, 0, 'card');
   assert.equal(s.hands[0].out, 'bust', 'only once');
 });
 
-test('a second Patch goes to somebody else who has none', () => {
-  let s = deal([5, 9, 12, 8, /* */ PATCH, 1, 2, 3, PATCH, PATCH], { seats: 4 });
+test('another Second Chance goes to somebody else who has none', () => {
+  let s = deal([5, 9, 12, 8, /* */ SECOND_CHANCE, 1, 2, 3, SECOND_CHANCE, SECOND_CHANCE], { seats: 4 });
   for (const seat of [0, 1, 2, 3]) s = go(s, seat, 'card');
   s = go(s, 0, 'card');
-  assert.deepEqual([s.ask, s.hands[0].patch, s.hands[0].kept], [{ seat: 0, card: PATCH, to: [1, 2, 3] }, true, [PATCH]]);
+  assert.deepEqual([s.ask, s.hands[0].chance, s.hands[0].kept], [{ seat: 0, card: SECOND_CHANCE, to: [1, 2, 3] }, true, [SECOND_CHANCE]]);
   no(s, 0, 'give', { to: 0 });
   s = go(s, 0, 'give', { to: 2 });
-  assert.deepEqual([s.hands.map((h) => h.patch), s.turn], [[true, false, true, false], 1]);
+  assert.deepEqual([s.hands.map((h) => h.chance), s.turn], [[true, false, true, false], 1]);
   s = go(s, 1, 'card'); s = go(s, 2, 'stay'); s = go(s, 3, 'stay');
-  assert.deepEqual(s.hands.map((h) => h.patch), [true, true, true, false]);
+  assert.deepEqual(s.hands.map((h) => h.chance), [true, true, true, false]);
 });
 
-test('with two players a second Patch goes to the other one, or away', () => {
-  let s = deal([PATCH, 9, /* */ PATCH, 1, PATCH], { seats: 2 });
+test('with two players another Second Chance goes to the other one, or away', () => {
+  let s = deal([SECOND_CHANCE, 9, /* */ SECOND_CHANCE, 1, SECOND_CHANCE], { seats: 2 });
   s = go(s, 0, 'card');
-  assert.deepEqual([steps(s), s.ask, s.hands.map((h) => h.patch)], [[`0:special ${PATCH}`, `0>1 ${PATCH}`], null, [true, true]], 'only one can get it');
+  assert.deepEqual([steps(s), s.ask, s.hands.map((h) => h.chance)], [[`0:special ${SECOND_CHANCE}`, `0>1 ${SECOND_CHANCE}`], null, [true, true]], 'only one can get it');
   s = go(s, 1, 'card'); s = go(s, 0, 'card');
-  assert.deepEqual([steps(s), s.hands.map((h) => h.patch), s.turn], [[`0:special ${PATCH}`, `0 drops ${PATCH}`], [true, true], 1], 'and if they have one, nobody');
+  assert.deepEqual([steps(s), s.hands.map((h) => h.chance), s.turn], [[`0:special ${SECOND_CHANCE}`, `0 drops ${SECOND_CHANCE}`], [true, true], 1], 'and if they have one, nobody');
 });
 
-test('a second Patch during a Pump is given at once, then the Pump goes on', () => {
-  let s = go(deal([PATCH, 9, 12, /* */ PUMP, 3, PATCH, 4, /* */ 8]), 0, 'card');
+test('another Second Chance during a Flip Three is given at once, then the Flip Three goes on', () => {
+  let s = go(deal([SECOND_CHANCE, 9, 12, /* */ FLIP_THREE, 3, SECOND_CHANCE, 4, /* */ 8]), 0, 'card');
   s = go(s, 0, 'give', { to: 0 });
-  assert.deepEqual([steps(s), s.ask], [[`0>0 ${PUMP}`, '0:new 3', `0:special ${PATCH}`], { seat: 0, card: PATCH, to: [1, 2] }]);
+  assert.deepEqual([steps(s), s.ask], [[`0>0 ${FLIP_THREE}`, '0:new 3', `0:special ${SECOND_CHANCE}`], { seat: 0, card: SECOND_CHANCE, to: [1, 2] }]);
   s = go(s, 0, 'give', { to: 1 });
-  assert.deepEqual([steps(s), s.hands[0].cards, s.turn], [[`0>1 ${PATCH}`, '0:new 4'], [3, 4], 1]);
+  assert.deepEqual([steps(s), s.hands[0].cards, s.turn], [[`0>1 ${SECOND_CHANCE}`, '0:new 4'], [3, 4], 1]);
 });
 
 // ---------------------------------------------------------------- special cards in the first deal
 
 test('special cards in the first deal are given at once, then the deal goes on', () => {
-  let s = deal([5, PUMP, /* to seat 2 */ 1, 2, 3, /* seat 2 gets its own card as well */ 4]);
-  assert.deepEqual([s.ask, s.turn, s.hands.map((h) => h.cards)], [{ seat: 1, card: PUMP, to: [0, 1, 2] }, null, [[5], [], []]]);
+  let s = deal([5, FLIP_THREE, /* to seat 2 */ 1, 2, 3, /* seat 2 gets its own card as well */ 4]);
+  assert.deepEqual([s.ask, s.turn, s.hands.map((h) => h.cards)], [{ seat: 1, card: FLIP_THREE, to: [0, 1, 2] }, null, [[5], [], []]]);
   no(s, 0, 'card'); no(s, 1, 'card'); no(s, 1, 'stay');
   s = go(s, 1, 'give', { to: 2 });
   assert.deepEqual([s.hands.map((h) => h.cards), s.turn], [[[5], [], [1, 2, 3, 4]], 0]);
 });
 
 test('whoever is out before their first card gets none, whoever busts in the deal is out', () => {
-  let s = deal([KNOT, PUMP, /* */ 6, 6], { seats: 4 });
+  let s = deal([FREEZE, FLIP_THREE, /* */ 6, 6], { seats: 4 });
   s = go(s, 0, 'give', { to: 3 });
-  assert.deepEqual(s.ask, { seat: 1, card: PUMP, to: [0, 1, 2] });
+  assert.deepEqual(s.ask, { seat: 1, card: FLIP_THREE, to: [0, 1, 2] });
   s = go(stacked(s, [6, 6, 8]), 1, 'give', { to: 0 });
-  assert.deepEqual([s.hands.map((h) => h.out), s.hands[2].cards, s.turn], [['bust', null, null, 'knot'], [8], 1], 'the first one is out, so the next one begins');
+  assert.deepEqual([s.hands.map((h) => h.out), s.hands[2].cards, s.turn], [['bust', null, null, 'freeze'], [8], 1], 'the first one is out, so the next one begins');
 });
 
 test('even seven are possible in the first deal', () => {
-  let s = deal([PUMP, /* */ PUMP, PUMP, 1, /* */ 2, 3, 4, /* */ 5, 6, 7], { seats: 2 });
+  let s = deal([FLIP_THREE, /* */ FLIP_THREE, FLIP_THREE, 1, /* */ 2, 3, 4, /* */ 5, 6, 7], { seats: 2 });
   for (let i = 0; i < 3; i++) s = go(s, 0, 'give', { to: 0 });
   assert.deepEqual([s.phase, s.won, s.last.steps.at(-1).seven], ['pause', [28 + 15, 0], 0]);
 });
 
 test('everybody can be out before the first turn', () => {
-  let s = deal([KNOT, KNOT], { seats: 2 });
+  let s = deal([FREEZE, FREEZE], { seats: 2 });
   s = go(s, 0, 'give', { to: 0 });
-  assert.deepEqual([steps(s), s.phase, s.score], [[`0>0 ${KNOT}`, `1:special ${KNOT}`, `1>1 ${KNOT}`, 'end 0,0'], 'pause', [0, 0]]);
+  assert.deepEqual([steps(s), s.phase, s.score], [[`0>0 ${FREEZE}`, `1:special ${FREEZE}`, `1>1 ${FREEZE}`, 'end 0,0'], 'pause', [0, 0]]);
   s = go(s, 1, 'next');
   assert.equal(s.round, 3);
 });
@@ -391,11 +391,11 @@ test('an empty pile is filled again at once with the used cards, not with what l
   assert.deepEqual([s.used, s.left[7], s.left[12]], [[], 6, 11]);
 });
 
-test('it can run out in the middle of a Pump, and a double that was saved is among the used cards', () => {
-  let s = deal([5, PATCH, /* */ PUMP, 9, 9, 3], { seats: 2 });
+test('it can run out in the middle of a Flip Three, and a double that was saved is among the used cards', () => {
+  let s = deal([5, SECOND_CHANCE, /* */ FLIP_THREE, 9, 9, 3], { seats: 2 });
   s = go(s, 0, 'card');
   s = go(stacked(s, [9, 9], false), 0, 'give', { to: 1 });
-  assert.deepEqual([steps(s).slice(0, 4), s.hands[1].cards.length + s.hands[1].extras.length + s.hands[1].kept.length + (s.hands[1].out === 'bust' ? 1 : 0) + (s.hands[1].patch ? 1 : 0) >= 1], [[`0>1 ${PUMP}`, '1:new 9', '1:saved 9', 'shuffle'], true]);
+  assert.deepEqual([steps(s).slice(0, 4), s.hands[1].cards.length + s.hands[1].extras.length + s.hands[1].kept.length + (s.hands[1].out === 'bust' ? 1 : 0) + (s.hands[1].chance ? 1 : 0) >= 1], [[`0>1 ${FLIP_THREE}`, '1:new 9', '1:saved 9', 'shuffle'], true]);
   assert.equal(s.left.reduce((a, b) => a + b) + holds(s).length + s.used.length, 94);
 });
 
@@ -479,7 +479,7 @@ test('whoever is back plays on with the next round', () => {
 });
 
 test('what they would have to give to somebody goes away unused', () => {
-  for (const card of [KNOT, PUMP]) {
+  for (const card of [FREEZE, FLIP_THREE]) {
     const s = go(deal([5, 9, 12, /* */ card]), 0, 'card'), t = away(s, 0, true, { now: T0 });
     sound(t, s);
     assert.deepEqual([steps(t), t.ask, t.turn, t.hands[1].out, t.hands[2].out], [['leave', `0 drops ${card}`], null, 1, null, null]);
@@ -488,31 +488,31 @@ test('what they would have to give to somebody goes away unused', () => {
 });
 
 test('if one goes who could have got it, the others still can', () => {
-  const s = go(deal([5, 9, 12, /* */ KNOT]), 0, 'card'), t = away(s, 1, true, { now: T0 });
+  const s = go(deal([5, 9, 12, /* */ FREEZE]), 0, 'card'), t = away(s, 1, true, { now: T0 });
   sound(t, s);
-  assert.deepEqual([t.ask, t.turn], [{ seat: 0, card: KNOT, to: [0, 2] }, 0]);
+  assert.deepEqual([t.ask, t.turn], [{ seat: 0, card: FREEZE, to: [0, 2] }, 0]);
   const u = away(t, 2, true, { now: T0 });
   sound(u, t);
-  assert.deepEqual([steps(u), u.phase], [['leave', `0>0 ${KNOT}`, 'end 5,9,12'], 'pause'], 'with nobody else there it is for me');
+  assert.deepEqual([steps(u), u.phase], [['leave', `0>0 ${FREEZE}`, 'end 5,9,12'], 'pause'], 'with nobody else there it is for me');
 });
 
-test('in the middle of a Pump that waits for an answer, and after being tied off with a card still to give', () => {
-  let s = go(deal([PATCH, 9, 12, /* */ PUMP, 3, PATCH, 4]), 0, 'card');
+test('in the middle of a Flip Three that waits for an answer, and after a Freeze with a card still to give', () => {
+  let s = go(deal([SECOND_CHANCE, 9, 12, /* */ FLIP_THREE, 3, SECOND_CHANCE, 4]), 0, 'card');
   s = go(s, 0, 'give', { to: 0 });
   let t = away(s, 0, true, { now: T0 });
   sound(t, s);
-  assert.deepEqual([steps(t), t.hands[0].cards, t.turn], [['leave', `0 drops ${PATCH}`], [3], 1], 'the third card is not drawn any more');
+  assert.deepEqual([steps(t), t.hands[0].cards, t.turn], [['leave', `0 drops ${SECOND_CHANCE}`], [3], 1], 'the third card is not drawn any more');
 
-  s = go(deal([5, 9, 12, /* */ PUMP, KNOT, PUMP, 7]), 0, 'card');
+  s = go(deal([5, 9, 12, /* */ FLIP_THREE, FREEZE, FLIP_THREE, 7]), 0, 'card');
   s = go(s, 0, 'give', { to: 1 }); s = go(s, 1, 'give', { to: 1 });
-  assert.deepEqual([s.ask.seat, s.hands[1].out], [1, 'knot']);
+  assert.deepEqual([s.ask.seat, s.hands[1].out], [1, 'freeze']);
   t = away(s, 1, true, { now: T0 });
   sound(t, s);
-  assert.deepEqual([steps(t), t.ask, t.turn, t.hands[1].out], [['leave', `1 drops ${PUMP}`], null, 2, 'knot']);
+  assert.deepEqual([steps(t), t.ask, t.turn, t.hands[1].out], [['leave', `1 drops ${FLIP_THREE}`], null, 2, 'freeze']);
 });
 
 test('during the first deal', () => {
-  const s = deal([5, KNOT, /* */ 7, 8], { seats: 4 }), t = away(s, 1, true, { now: T0 });
+  const s = deal([5, FREEZE, /* */ 7, 8], { seats: 4 }), t = away(s, 1, true, { now: T0 });
   sound(t, s);
   assert.deepEqual([t.hands.map((h) => h.cards), t.turn], [[[5], [], [7], [8]], 0]);
   const u = away(s, 3, true, { now: T0 });
@@ -520,7 +520,7 @@ test('during the first deal', () => {
 });
 
 test('all of them can be gone: nothing loops, and whoever comes back goes on', () => {
-  for (const seats of [2, 3, 4]) for (const cards of [[5, 9, 12, 7], [KNOT, 9, 12, 7]]) {
+  for (const seats of [2, 3, 4]) for (const cards of [[5, 9, 12, 7], [FREEZE, 9, 12, 7]]) {
     let s = deal(cards.slice(0, seats), { seats });
     for (let seat = 0; seat < seats; seat++) { const t = away(s, seat, true, { now: T0 }); sound(t, s); s = t; }
     assert.deepEqual([s.phase, s.away.every(Boolean)], ['pause', true]);
@@ -559,7 +559,7 @@ test('seats, goal and first player are kept within their limits', () => {
 });
 
 test('junk and moves that are not theirs change nothing', () => {
-  const asked = go(deal([5, 9, 12, /* */ KNOT]), 0, 'card'), plain = deal([5, 9, 12]), paused = [0, 1, 2].reduce((s, seat) => go(s, seat, 'stay'), plain);
+  const asked = go(deal([5, 9, 12, /* */ FREEZE]), 0, 'card'), plain = deal([5, 9, 12]), paused = [0, 1, 2].reduce((s, seat) => go(s, seat, 'stay'), plain);
   const EVIL = [null, undefined, 0, 'card', [], {}, { type: null }, { type: '__proto__', n: 0 }, { type: 'constructor', n: 0 }, { type: 'draw', n: 0 }, Symbol('x'), () => {}];
   for (const s of [asked, plain, paused]) {
     for (const seat of [0, 1, 2]) {
@@ -583,7 +583,7 @@ test('a number of seats that cannot be does not keep the page busy, for a table 
 });
 
 test('nobody is sent the order of the cards that are still to come', () => {
-  const s = go(deal([5, 9, 12, /* */ KNOT]), 0, 'card');
+  const s = go(deal([5, 9, 12, /* */ FREEZE]), 0, 'card');
   for (const seat of [0, 1, 2]) {
     const v = view(s, seat), text = JSON.stringify(v);
     for (const key of ['pile', 'used', 'seed', 'todo', 'shuffles']) assert.ok(!(key in v), key);

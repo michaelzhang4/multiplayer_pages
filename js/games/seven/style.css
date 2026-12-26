@@ -1,264 +1,212 @@
-/* Seven or Bust: balloons over a night fair. Sizes come from the game's own box (cqw/cqh). */
+/* Seven or Bust: a pile, the card that has just been turned up, and one row of cards for everybody, on one calm ground.
+   Sizes come from the game's own box (cqw/cqh). */
 
-/* ---------------------------------------------------------------- the drawings, here and in the guide */
-.g-seven { --ink: #1a1433; --paper: #fdf3e0; --gold: #ffc65c; }
-.g-seven .skin { fill: var(--by, #ff7a66); stroke: var(--ink); stroke-width: 4.5; stroke-linejoin: round; }
-.g-seven .shade { fill: var(--ink); opacity: .16; }
-.g-seven .shine { fill: none; stroke: #fff; stroke-width: 7; stroke-linecap: round; opacity: .62; }
-.g-seven .gleam { fill: #fff; opacity: .5; }
-.g-seven .face { fill: var(--ink); }
-.g-seven .line { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
-.g-seven .white, .g-seven .teeth { fill: #fff; stroke: var(--ink); stroke-width: 3; }
-.g-seven .cheek { fill: #ff4d6d; opacity: .45; }
-.g-seven .sweat { fill: #bfe6ff; stroke: var(--ink); stroke-width: 2.5; }
-.g-seven .tongue { fill: #ff6f82; }
-.g-seven .spark { fill: #ffe27a; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
-.g-seven .bow { fill: #86c8ff; stroke: var(--ink); stroke-width: 3.5; stroke-linejoin: round; stroke-linecap: round; }
-.g-seven .bow .tail { fill: none; stroke: #86c8ff; stroke-width: 4; }
-.g-seven .string { fill: none; stroke: #cfd6f4; stroke-width: 3; stroke-linecap: round; }
-.g-seven .plaster { fill: #ffcfae; stroke: var(--ink); stroke-width: 2.5; }
-.g-seven .plaster .pad { fill: #ffb088; }
-.g-seven .sb-bang .far { fill: #ff6f61; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
-.g-seven .sb-bang .near { fill: #fff3c4; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+.g-seven { --gold: #ffc65c; } /* --bust, --seven, --freeze, --three and --chance: see art.js */
+.g-seven .type { font-family: var(--font-display); font-weight: 800; letter-spacing: -.03em; }
 
-.g-seven .type { font-family: var(--font-display); font-weight: 800; }
-.g-seven .sticker { fill: var(--gold); stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
-.g-seven .sticker.is-twice { fill: #ff9fd0; }
-.g-seven .thing { stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
-.g-seven .is-knot { fill: #86c8ff; }
-.g-seven .is-pump { fill: #ff9d62; }
-.g-seven .is-patch { fill: #ffcfae; }
-.g-seven .thing .cord { fill: none; stroke: #f4ead6; stroke-width: 5.5; }
-.g-seven .thing .rod { fill: none; stroke: #f4ead6; stroke-width: 7; }
-.g-seven .thing .mark { fill: none; stroke-width: 3; }
-.g-seven .thing .pad { fill: #ffb088; }
-.g-seven .thing .dot { fill: none; stroke-width: 4.5; }
-
-/* ---------------------------------------------------------------- the scene
-   One grid in three shapes: high (a phone), wide (a computer), low (a phone on its side). The others are above or on the left, in the order of their turns. */
-.g-seven.sb { position: absolute; inset: 0; container: sb / size; overflow: hidden; overflow: clip; color: var(--text); font-family: var(--font-body); background: linear-gradient(#12152b, #1c2048 55%, #251f4d); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.g-seven.sb { position: absolute; inset: 0; container: sb / size; overflow: hidden; overflow: clip; color: var(--text); font-family: var(--font-body); text-align: left; background: #191f2d; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .sb [hidden] { display: none !important; }
 .sb p { margin: 0; }
-.sb i { font-style: normal; }
+.sb i, .sb em { font-style: normal; }
 .sb svg { display: block; width: 100%; height: 100%; overflow: visible; }
+
+/* ---------------------------------------------------------------- high, like a phone: the others, the pile, my row, my buttons, one below the other */
 .sb-layout {
-  --u: min(1cqw, .6cqh); --text-s: max(12.5px, calc(3.7 * var(--u))); --strip: 24cqh;
-  --top: calc(2 * var(--u)); --side: max(8px, calc(2.6 * var(--u))); --foot: max(calc(2.6 * var(--u)), env(safe-area-inset-bottom));
-  position: absolute; inset: 0; display: grid; gap: calc(1.6 * var(--u)) calc(2 * var(--u)); padding: var(--top) var(--side) var(--foot);
-  --row: calc(108 * var(--u)); --desk: calc(125 * var(--u)); --small: calc(52 * var(--u));
-  grid: 'others others' var(--strip) 'news news' auto 'fig head' auto 'fig pile' minmax(0, 1fr) 'cards cards' auto 'sign sign' auto 'acts acts' auto / minmax(0, 1.25fr) minmax(0, 1fr);
+  --side: max(8px, 2.2cqw); --gap: max(5px, 1cqh); --pad: max(6px, 1.6cqw); --slit: max(2.5px, .8cqw); --text-s: max(12.5px, min(3.6cqw, 2.2cqh));
+  --row: calc(100cqw - 2 * var(--side) - 2 * var(--pad)); --theirs: min(calc((var(--row) - 6 * var(--slit)) / 7), 9.6cqh); --mine: min(calc((var(--row) - 6 * var(--slit)) / 7), 11cqh);
+  position: absolute; inset: 0; display: grid; gap: var(--gap); padding: var(--gap) var(--side) max(calc(1.4 * var(--gap)), env(safe-area-inset-bottom));
+  grid: 'others' auto 'mid' minmax(0, 1fr) 'me' auto 'acts' auto / minmax(0, 1fr);
 }
-.sb[data-n="3"] .sb-layout { --strip: 32cqh; --small: calc(30.5 * var(--u)); }
-.sb[data-n="4"] .sb-layout { --strip: 32.500cqh; --small: calc(33 * var(--u)); }
+.sb-others { grid-area: others; display: grid; gap: var(--gap); min-width: 0; }
 
-/* my side of the fair, under an awning */
-.sb-ground { position: relative; z-index: 0; grid-area: 3 / 1 / -1 / -1; margin: calc(-1 * var(--u)) calc(-1 * var(--side)) calc(-1 * var(--foot)); background: #2a2f5c; border-top: 3px solid #0e1125; transition: background-color .45s; }
-.sb-ground::before { content: ''; position: absolute; inset: 0 0 auto; height: 13px; background: radial-gradient(circle at 50% -2px, #3c4379 11px, #0e1125 11.500px 14px, transparent 14.500px) 0 0 / 26px 14px; }
-.sb[data-lit="me"] .sb-ground { background: #3a4280; }
+/* ---------------------------------------------------------------- somebody: name and points of the game, their cards, and beside them what this round is worth */
+.sb-seat {
+  --w: var(--theirs); --band: max(30px, 6.2cqh); --wide: var(--row); --most: calc(1.12 * var(--band)); --chip: calc(.74 * var(--band)); --room: calc(.47 * var(--wide));
+  position: relative; display: grid; grid: 'head head' auto 'cards cards' auto 'extras round' var(--band) / minmax(0, 1fr) auto; align-items: center; gap: calc(.5 * var(--pad)) 8px; min-width: 0;
+  padding: var(--pad); border-radius: max(10px, 1.8cqh); background: #232a3b; transition: background-color .35s, box-shadow .35s;
+}
+.sb-seat.is-me { --w: var(--mine); --band: max(38px, 8.4cqh); grid-area: me; grid-template: 'extras round' var(--band) 'cards cards' auto 'head head' auto / minmax(0, 1fr) auto; }
+.sb-seat.is-lit { background: #2f3950; box-shadow: 0 0 0 2px var(--by); }
 
-.sb-others { grid-area: others; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(2 * var(--u)); min-height: 0; }
-.sb-news { grid-area: news; z-index: 1; min-height: 1.35em; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; font-size: calc(1.08 * var(--text-s)); line-height: 1.35; font-weight: 600; color: #d8dcf3; }
-
-/* ---------------------------------------------------------------- somebody */
-.sb-seat { display: grid; min-width: 0; min-height: 0; position: relative; padding: calc(1.4 * var(--u)) calc(1.8 * var(--u)); gap: calc(1 * var(--u)); border: 3px solid #0e1125; border-radius: calc(4 * var(--u)); background: #21264b; transition: background-color .45s, box-shadow .45s;
-  grid: 'head' auto 'fig' minmax(0, 1fr) 'cards' auto / minmax(0, 1fr); }
-.sb-seat.is-lit { background: #3a4280; box-shadow: 0 0 0 2px var(--by); }
-.sb-seat > * { position: relative; }
-.sb-seat[data-out="away"] { background: #1a1e3c; }
-.sb-seat.is-me { display: contents; }
-.is-me > .sb-head { grid-area: head; margin-top: 12px; } .is-me > .sb-fig { grid-area: fig; } .is-me > .sb-cards { grid-area: cards; }
-
-.sb-head { grid-area: head; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 6px; font-size: var(--text-s); line-height: 1.2; }
-.sb-name { overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--by); }
+.sb-head { grid-area: head; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 8px; font-size: var(--text-s); line-height: 1.2; }
+.sb-who { display: flex; align-items: center; gap: .3em; min-width: 0; }
+.sb-flag { flex: none; width: 1.25em; height: 1.25em; margin: -.2em 0; }
+.sb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--by); }
 .sb-total { font: 800 1.3em/1 var(--font-display); }
-.is-me .sb-points small { display: inline; }
-.sb-points small { display: none; font-size: .8em; color: #c3c8e6; }
-.sb-bar { grid-column: 1 / -1; height: max(4px, calc(1.1 * var(--u))); margin-top: 3px; border-radius: 9px; overflow: hidden; background: #0e1125; }
+.sb-points small { font-size: inherit; color: var(--muted); }
+.sb-bar { grid-column: 1 / -1; height: 4px; border-radius: 9px; overflow: hidden; background: rgb(0 0 0 / .32); }
 .sb-bar i { display: block; height: 100%; border-radius: inherit; background: var(--by); transition: width .6s var(--ease); }
 
-.sb-fig { grid-area: fig; z-index: 1; position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; min-width: 0; min-height: 0; }
-.sb-fig::before { content: ''; position: absolute; z-index: -2; inset: 0 0 1.2em; background: linear-gradient(rgb(255 226 140 / .36), rgb(255 226 140 / .1)); clip-path: polygon(41% 0, 59% 0, 88% 100%, 12% 100%); opacity: 0; transition: opacity .45s; }
-.is-lit > .sb-fig::before { opacity: 1; }
-.sb-air { width: 100%; height: 100%; min-height: 0; transform-origin: 50% 100%; scale: var(--size, .5); transition: scale .5s cubic-bezier(.3, 1.8, .5, 1), translate .5s var(--ease); }
-[data-out="stay"] .sb-air, [data-out="knot"] .sb-air { translate: 0 -5%; }
-.sb-base { position: relative; z-index: -1; min-width: 3.4em; margin-top: .42em; padding: .1em .5em .14em; border: 3px solid var(--ink); border-radius: .55em; background: #3d4576; text-align: center; font-size: calc(1.12 * var(--text-s)); line-height: 1.2; }
-.sb-base::before { content: ''; position: absolute; left: 50%; bottom: 100%; width: 1.1em; height: .5em; margin-left: -.55em; border: 3px solid var(--ink); border-bottom: 0; border-radius: 3px 3px 0 0; background: #aab4d6; }
-.sb-sum { font: 800 1.1em/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
-[data-out="bust"] .sb-sum { color: #ff9a8d; }
-.sb-extras { position: absolute; z-index: 2; right: 0; top: 0; bottom: 1.9em; width: calc(7 * var(--u)); display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
-.sb-extra { flex: 0 1 calc(7 * var(--u)); min-height: 0; display: block; }
-
-.sb-cards { grid-area: cards; z-index: 1; justify-self: center; width: min(100%, var(--small)); display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: calc(.7 * var(--u)); }
-.sb[data-n="4"] .sb-others { gap: calc(1.2 * var(--u)); margin: 0 calc(-1.2 * var(--u)); }
-.sb[data-n="4"] .sb-seat:not(.is-me) { padding: calc(1.2 * var(--u)) calc(1 * var(--u)); gap: calc(.8 * var(--u)); }
-.sb:not([data-n="2"]) .sb-seat:not(.is-me) .sb-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(.6 * var(--u)); }
-.sb-slot { position: relative; aspect-ratio: 100 / 130; min-width: 0; display: grid; place-items: center; }
-.sb-slot.is-empty { border: 2px dashed rgb(255 255 255 / .2); border-radius: 15%; }
-.sb-slot b { display: none; font: 800 calc(3.6 * var(--u))/1 var(--font-display); color: rgb(255 255 255 / .38); }
-.is-me > .sb-cards { width: min(100%, var(--row)); }
+.sb-cards { grid-area: cards; display: grid; grid-template-columns: repeat(7, var(--w)); gap: var(--slit); justify-content: center; }
+.sb-slot { position: relative; aspect-ratio: 100 / 130; min-width: 0; display: grid; place-items: center; border-radius: 13% / 10%; transition: filter .3s; }
+.sb-slot.is-empty, .sb-slot.is-coming { background: rgb(0 0 0 / .2); }
+.sb-slot b { display: none; font: 800 calc(.36 * var(--w))/1 var(--font-display); color: rgb(255 255 255 / .34); }
 .is-me .sb-slot b { display: block; }
-.sb-slot.is-coming > svg:only-child, .sb-slot.is-coming > .sb-twin, .sb-extra.is-coming { visibility: hidden; }
-.sb-twin { position: absolute; inset: 0; rotate: 9deg; translate: 22% -13%; }
-.sb-slot.is-double { z-index: 2; }
-[data-out="bust"] .sb-slot:not(.is-double) svg { filter: grayscale(.7) brightness(.6); }
+.sb-slot.is-coming > svg, .sb-extra.is-coming { visibility: hidden; }
+[data-out="bust"] .sb-slot:not(.is-double):not(.is-empty) { filter: grayscale(.75) brightness(.5); }
+.sb-slot.is-double:not(.is-coming) { z-index: 1; scale: 1.08; box-shadow: 0 0 0 max(3px, calc(.055 * var(--w))) #fff; }
+
+/* +4, ×2 and the special cards: --room is there for all of them together */
+.sb-extras { grid-area: extras; display: flex; gap: 4px; min-width: 0; }
+.sb-extra { --s: min(var(--chip), calc(var(--room, 999px) / max(1, var(--chips, 1)) - 4px)); flex: none; display: grid; place-items: center; min-width: var(--s); height: var(--s); padding: 0 .12em; border: max(1.5px, calc(.055 * var(--s))) solid; border-radius: 17%; background: #1b2130; color: var(--gold); font: 800 calc(.6 * var(--s))/1 var(--font-display); }
+.sb-extra.is-sign { width: var(--s); padding: 2px; }
+.sb-extra[data-card="19"] { color: var(--freeze); } .sb-extra[data-card="20"] { color: var(--three); } .sb-extra[data-card="21"] { color: var(--chance); }
+.sb-round { grid-area: round; display: flex; align-items: baseline; gap: .5em; white-space: nowrap; font-size: var(--text-s); }
+.sb-sum { font: 800 calc(.86 * var(--band))/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.sb-how { color: var(--muted); font-size: inherit; }
+[data-out="bust"] .sb-sum { color: var(--bust); }
+[data-out="freeze"] .sb-how { color: var(--freeze); }
 
 /* ---------------------------------------------------------------- the pile and the card that is being turned */
-.sb-pile { grid-area: pile; z-index: 3; position: relative; justify-self: center; align-self: center; height: 100%; max-height: calc(50 * var(--u)); display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; gap: 4px; min-height: 0; padding: 0; border: 0; background: none; color: inherit; cursor: help; font: 600 calc(1 * var(--text-s))/1.2 var(--font-body); }
-.sb-stack, .sb-top { height: 100%; aspect-ratio: 100 / 130; }
-.sb-stack { position: relative; min-height: 0; filter: drop-shadow(0 calc(var(--deep, 1) * 1.500px) 0 #0e1125); }
-.sb-top { position: absolute; top: 0; left: 50%; transform-origin: 50% 15%; height: calc(100% - 1.2em - 4px); translate: -50% 0; perspective: 600px; pointer-events: none; }
-.sb-top > i { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.sb-mid { grid-area: mid; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-content: center; gap: max(12px, 3.4cqw); min-height: 0; padding: var(--gap) 0; }
+.sb-pile { position: relative; height: 100%; max-height: 40cqh; aspect-ratio: 100 / 130; justify-self: center; padding: 0; border: 0; background: none; color: inherit; cursor: help; }
+.sb-stack { position: absolute; inset: 0; border-radius: 13% / 10%; box-shadow: 0 calc(var(--deep, 1) * 1.500px) 0 #3c4573; }
+.sb-top { position: absolute; inset: 0; perspective: 700px; pointer-events: none; }
+.sb-top > i { position: absolute; inset: 0; border-radius: 13% / 10%; box-shadow: 0 6px 18px rgb(0 0 0 / .4); }
 .sb-top[data-look="none"] { visibility: hidden; }
-.sb-count { transition: opacity .16s; }
-.sb-top:not([data-look="none"]) + .sb-count { opacity: 0; } /* the raised card would lie on half of it */
-.sb-top[data-look="back"], .sb-top[data-look="front"] { scale: 1.12; transition: scale .22s var(--ease); }
+.sb-top[data-look="back"], .sb-top[data-look="front"] { scale: 1.04; transition: scale .16s var(--ease); }
 .sb-top[data-look="back"] .sb-top__front, .sb-top[data-look="front"] .sb-top__back { visibility: hidden; }
-.sb-top[data-look="back"] { animation: sb-tremble .16s linear infinite; }
-.sb-top[data-look="front"] .sb-top__front { animation: sb-flip .24s ease-out; }
+.sb-top[data-look="front"] .sb-top__front { animation: sb-flip .22s ease-out; }
 @keyframes sb-flip { from { transform: rotateY(90deg) } to { transform: none } }
-@keyframes sb-tremble { 25% { rotate: calc(var(--risk, 0) * 2.200deg) } 75% { rotate: calc(var(--risk, 0) * -2.200deg) } }
-.is-held .sb-air { animation: sb-hold .18s linear infinite; }
-@keyframes sb-hold { 25% { transform: translateX(-1.2%) } 75% { transform: translateX(1.2%) } }
-
-/* ---------------------------------------------------------------- whose turn it is: the sign with the bulbs, always in the same place */
-.sb-sign { grid-area: sign; z-index: 1; position: relative; justify-self: center; max-width: 100%; padding: .12em 1em .16em; border-radius: .5em; background: #171a35; font: 800 max(19px, calc(5.6 * var(--u)))/1.25 var(--font-display); color: var(--by); opacity: .82; }
-.sb-sign::before { content: ''; position: absolute; inset: 0; border: max(4px, calc(1.1 * var(--u))) dotted #59608f; border-radius: inherit; }
-.sb-sign__words { display: flex; justify-content: center; white-space: pre; }
-.sb-sign__words span { overflow: hidden; text-overflow: ellipsis; }
-.sb[data-turn="me"] .sb-sign { color: #fff3cf; opacity: 1; background: #3b2a12; box-shadow: 0 0 24px rgb(255 198 92 / .5); }
-.sb[data-turn="me"] .sb-sign::before { border-color: #ffd166; }
-.sb[data-turn="dark"] .sb-sign__words { visibility: hidden; }
+.sb-text { min-width: 0; display: grid; gap: .3em; }
+.sb-sign { display: flex; min-width: 0; white-space: pre; font: 800 max(21px, min(6.4cqw, 4.4cqh))/1.15 var(--font-display); color: var(--by); }
+.sb-sign span { overflow: hidden; text-overflow: ellipsis; }
+.sb[data-turn="me"] .sb-sign { color: #fff; }
+.sb.is-asked .sb-sign { display: block; white-space: normal; text-wrap: balance; cursor: help; } .sb.is-asked .sb-news { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+.sb[data-turn="dark"] .sb-sign { visibility: hidden; }
+.sb-news { min-height: 2.6em; font-size: calc(1.08 * var(--text-s)); line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.sb-count { justify-self: start; color: var(--muted); font-size: var(--text-s); line-height: 1.3; cursor: help; }
 
 /* ---------------------------------------------------------------- the one decision */
-.sb-acts { grid-area: acts; z-index: 1; justify-self: center; width: min(100%, var(--desk)); display: grid; grid-template: minmax(0, 1fr) / 1.2fr 1fr; gap: calc(2.4 * var(--u)); height: max(72px, calc(20.5 * var(--u))); padding-bottom: 5px; }
-.sb-btn { min-width: 0; padding: 0 .5em; border: 3px solid var(--ink); border-radius: calc(4.4 * var(--u)); background: var(--gold); box-shadow: 0 5px 0 #0e1125; color: var(--ink); font: 800 max(19px, calc(5.6 * var(--u)))/1.1 var(--font-display); cursor: pointer; transition: scale .14s, filter .2s; }
-.sb-btn--stay { background: #86c8ff; }
-.sb-btn[aria-disabled="true"] { filter: saturate(.4) brightness(.52); cursor: default; }
+.sb-acts { grid-area: acts; justify-self: center; width: min(100%, 640px); display: grid; grid-template: minmax(0, 1fr) / 1.2fr 1fr; gap: 10px; height: max(64px, min(19cqw, 11.4cqh)); }
+.sb-btn { min-width: 0; padding: 0 .5em; border: 0; border-radius: 14px; background: var(--gold); color: #1b1a2a; font: 800 max(19px, min(5.6cqw, 3.4cqh))/1.1 var(--font-display); cursor: pointer; transition: scale .14s, opacity .2s, filter .2s; }
+.sb-btn--stay { background: #a9c6ff; }
+.sb-btn[aria-disabled="true"] { filter: saturate(.35); opacity: .3; cursor: default; }
 .sb-btn:active:not([aria-disabled="true"]) { scale: .97; }
 .sb-btn:focus-visible, .sb-pile:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-.sb-btn--more:only-of-type, .sb-acts[data-mode="pause"] .sb-btn { grid-column: 1 / -1; }
-.sb-acts[data-mode="give"] { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 2px; }
-.sb-ask { text-align: center; font-weight: 700; font-size: calc(1.05 * var(--text-s)); line-height: 1.25; }
-.sb-names { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(1.8 * var(--u)); min-height: 0; }
-.sb-btn--name { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0 .2em; background: #454d84; color: #fff; font-size: max(14.5px, calc(4.1 * var(--u))); line-height: 1.1; }
-.sb-btn--name svg { width: auto; height: 1.35em; flex: none; aspect-ratio: 120 / 128; }
-.sb-btn--name span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-seat.is-target, .sb-fig.is-target { cursor: pointer; }
-.sb-seat.is-target:not(.is-me) { box-shadow: 0 0 0 3px #fff; }
-@media (hover: hover) {
-  .sb-btn:hover:not([aria-disabled="true"]) { scale: 1.025; }
-  .sb-seat.is-target:not(.is-me):hover, .sb-fig.is-target:hover { scale: 1.02; }
-}
-.sb-dock { grid-area: sign-start / 1 / -1 / -1; z-index: 2; display: grid; justify-items: center; align-self: end; }
+.sb-pile:focus-visible { border-radius: 13% / 10%; }
+.sb-acts[data-mode="pause"] .sb-btn { grid-column: 1 / -1; }
+.sb-acts[data-mode="give"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.sb-names { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; min-height: 0; }
+.sb-btn--name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--by); font-size: max(16px, min(4.6cqw, 2.8cqh)); }
+.sb-seat.is-target { cursor: pointer; box-shadow: 0 0 0 3px #fff; }
+@media (hover: hover) { .sb-btn:hover:not([aria-disabled="true"]) { scale: 1.02; } .sb-seat.is-target:hover { background: #3a4663; } }
+
+.sb-dock { grid-area: mid; z-index: 2; display: grid; justify-items: center; align-self: center; }
 .sb:not([data-phase="over"]) .sb-dock { display: none; }
-.sb[data-phase="over"] .sb-sign { visibility: hidden; }
-/* the result takes the shape of its place, not of the window: that may be wide while the game is not */
-@container sb (max-aspect-ratio: 6/5) or (max-width: 1000px) or (max-height: 470px) {
-  .g-seven .sb-dock .result { grid-template: auto / minmax(0, 1fr); justify-items: center; gap: 2px; width: min(100%, 460px); padding: 10px 12px 12px; text-align: center; }
-  .g-seven .sb-dock .result-lamps { display: none; }
-  .g-seven .sb-dock .result h2 { font-size: 1.25rem; }
-  .g-seven .sb-dock .result-sub { grid-column: 1; font-size: .875rem; }
-  .g-seven .sb-dock .result-actions { grid-area: auto; margin-top: 8px; }
+.sb[data-phase="over"] .sb-mid { visibility: hidden; }
+
+/* ---------------------------------------------------------------- the large words, in the row of whoever it happens to. --em: how wide the word is */
+.sb-word { grid-area: 3 / 1 / 4 / -1; z-index: 3; display: grid; place-content: center; place-items: center; height: 0; align-self: center; pointer-events: none; }
+.is-me > .sb-word { grid-area: 1 / 1 / 2 / -1; }
+.is-saying > .sb-round, .is-saying > .sb-extras { opacity: 0; }
+.sb-round, .sb-extras { transition: opacity .12s; }
+.sb-big { display: block; white-space: nowrap; font: 800 min(var(--most), calc(var(--wide) / var(--em)))/1 var(--font-display); letter-spacing: -.01em; color: var(--tone); text-shadow: 0 .045em 0 rgb(0 0 0 / .45); }
+.sb-big__word, .sb-big__word span, .sb-big i, .sb-big em { display: inline-block; }
+.sb-big.is-bust { --em: 2.65; --tone: var(--bust); } .sb-big.is-seven { --em: 4.7; --tone: var(--seven); }
+.sb-big.is-freeze { --em: 3.75; --tone: var(--freeze); } .sb-big.is-three { --em: 5.1; --tone: var(--three); } .sb-big.is-chance { --em: 7.9; --tone: var(--chance); }
+.sb-word .sb-big__word { animation: sb-out .16s ease-in 1.1s forwards; } .sb-word .is-freeze .sb-big__word { animation-delay: 1.02s; } .sb-word .is-seven .sb-big__word { animation-delay: .84s; }
+@keyframes sb-out { to { opacity: 0 } }
+
+/* Bust and seven begin really large over the middle, and then land in the row. A click goes through them */
+.sb-loud { --most: 46cqh; --wide: 94cqw; position: absolute; left: 0; right: 0; height: 0; display: grid; place-content: center; place-items: center; }
+.sb-loud .sb-big { text-shadow: 0 .035em 0 rgb(0 0 0 / .5), 0 0 .3em rgb(0 0 0 / .5); } .sb-loud .is-seven { --em: 2.9; --most: 42cqh; translate: 0 -.06em; }
+.sb-mid { transition: opacity .12s; } .sb.is-loud .sb-mid { opacity: .3; }
+/* Bust: the letters come down hard and shake, and in the row they fall in the end */
+.sb-loud .is-bust i { animation: sb-slam .26s cubic-bezier(.3, 1.6, .5, 1) both, sb-shake .09s linear .3s 3; animation-delay: calc(var(--i) * .028s), .3s; }
+.sb-word .is-bust i { animation: sb-fall .3s ease-in .6s forwards; animation-delay: calc(.56s + var(--i) * .035s); }
+@keyframes sb-slam { from { transform: translateY(-.7em) scale(1.5); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes sb-shake { 25% { translate: -.05em .02em } 75% { translate: .05em -.02em } }
+@keyframes sb-fall { to { transform: translateY(.3em) rotate(calc((var(--i) - 2) * 16deg)); opacity: 0 } }
+/* Seven: they jump up one after the other, and in the row come the points */
+.sb-loud .is-seven i { animation: sb-jump .36s cubic-bezier(.3, 0, .4, 1) both; animation-delay: calc(var(--i) * .06s); }
+@keyframes sb-jump { 0% { transform: translateY(.4em) scale(.5); opacity: 0 } 45% { transform: translateY(-.26em) scale(1.12); opacity: 1 } 75% { transform: translateY(.04em) } 100% { transform: none; opacity: 1 } }
+.is-seven em { margin-left: .3em; animation: sb-pop .28s cubic-bezier(.3, 1.8, .5, 1) .04s both, sb-out .16s ease-in .84s forwards; }
+@keyframes sb-pop { from { transform: scale(0) } to { transform: none } }
+/* Freeze: they shiver, and from one moment to the next they are stiff */
+.is-freeze { animation: sb-ice .5s steps(1) both; }
+.is-freeze i { animation: sb-shiver .08s linear 6; animation-delay: calc(var(--i) * -.03s); }
+@keyframes sb-shiver { 25% { transform: translate(-.045em, .03em) rotate(-3deg) } 75% { transform: translate(.045em, -.03em) rotate(3deg) } }
+@keyframes sb-ice { 0% { color: #fff; scale: 1.08 } 96% { color: #fff; scale: 1.08 } 100% { color: var(--tone); scale: 1 } }
+/* Flip three: the word is turned over three times, like the cards */
+.is-three .sb-big__word > span { animation: sb-turn .26s ease-out 3 both; transform-origin: 50% 55%; }
+@keyframes sb-turn { from { transform: perspective(4em) rotateX(92deg) } to { transform: none } }
+/* Second chance: it is about to fall, and is caught in time */
+.is-chance .sb-big__word > span { animation: sb-caught .86s ease-out both; transform-origin: 0 80%; } .is-chance .sb-big__word > span + span { transform-origin: 100% 80%; }
+@keyframes sb-caught { 0% { transform: translateY(-.2em); opacity: 0 } 14% { transform: none; opacity: 1 } 42% { transform: translateY(.13em) rotate(4deg) } 66% { transform: translateY(-.16em) rotate(-2deg) } 84% { transform: translateY(.03em) } 100% { transform: none; opacity: 1 } }
+
+/* ---------------------------------------------------------------- high, with two or three others: what the round is worth stands beside their cards */
+@container sb (max-aspect-ratio: 1/1) {
+  .sb[data-n="3"] .sb-layout { --theirs: min(calc((var(--row) - 6 * var(--slit)) / 7 * .8), 7.4cqh); }
+  .sb[data-n="4"] .sb-layout { --theirs: min(calc((var(--row) - 6 * var(--slit)) / 7 * .8), 5.4cqh); --mine: min(calc((var(--row) - 6 * var(--slit)) / 7), 8.6cqh); }
+  .sb[data-n="4"] .sb-acts { height: max(60px, min(17cqw, 9.6cqh)); }
+  .sb[data-n="4"] .sb-seat.is-me { --band: max(36px, 6.8cqh); } .sb[data-n="4"] .sb-mid { padding: 2px 0; } .sb[data-n="4"] .sb-text { gap: .1em; }
+  .sb-seat.is-small { --chip: calc(1.6 * var(--text-s)); --room: 999px; --wide: calc(.56 * var(--row)); --most: calc(2.8 * var(--text-s)); grid: 'head head' auto 'cards round' auto / auto minmax(0, 1fr); }
+  .is-small > .sb-round { flex-direction: column; align-items: center; gap: 1px; }
+  .is-small .sb-sum { font-size: calc(.72 * var(--w)); }
+  .is-small .sb-who { max-width: calc(var(--row) - 6.6 * var(--text-s) - var(--chips, 0) * (1.35 * var(--chip) + 4px)); }
+  .is-small > .sb-extras { grid-area: 1 / 1 / 2 / -1; justify-self: end; align-self: start; margin-right: calc(6.2 * var(--text-s)); }
+  .is-small > .sb-word { grid-area: 1 / 1 / 2 / -1; }
+  .is-small.is-saying > .sb-round { opacity: 1; }
+}
+/* not that high: the two or three others stand side by side */
+@container sb (min-aspect-ratio: 1/1) {
+  .sb[data-n="3"] .sb-layout { --each: calc((100cqw - 2 * var(--side) - var(--gap)) / 2 - 2 * var(--pad)); }
+  .sb[data-n="4"] .sb-layout { --side: max(8px, 1.3cqw); --pad: max(5px, .9cqw); --slit: max(2.5px, .4cqw); --each: calc((100cqw - 2 * var(--side) - 2 * var(--gap)) / 3 - 2 * var(--pad)); }
+  .sb-others { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .sb-seat.is-small { --chip: max(20px, calc(.74 * var(--band))); --wide: var(--each); --w: min(calc((var(--each) - 6 * var(--slit)) / 7), 11cqh); }
+}
+
+/* ---------------------------------------------------------------- wide: my cards are in the middle, my name on the left, and on the right what the round is worth. One other player the same way */
+@container sb (min-aspect-ratio: 6/5) {
+  .sb-layout { --side: max(8px, 1.4cqw); --gap: max(5px, 1.6cqh); --pad: max(6px, 1.5cqh); --slit: max(3px, .55cqw); --text-s: max(12.5px, min(1.6cqw, 2.7cqh)); --theirs: min(6.6cqw, 13cqh); --mine: min(7.4cqw, 15.4cqh);
+    --free: calc(100cqw - 2 * var(--side) - 2 * var(--pad) - 4cqw - 7 * var(--mine) - 6 * var(--slit)); }
+  .sb-seat:not(.is-small) { --wide: calc((100cqw - 2 * var(--side) - 2 * var(--pad) - 4cqw - 7 * var(--w) - 6 * var(--slit)) * .64); --most: calc(1.05 * var(--w)); --chip: max(20px, calc(.37 * var(--w))); --room: calc(1.5 * var(--wide)); grid: 'head cards round' minmax(0, 1fr) 'head cards extras' auto / minmax(0, 9fr) auto minmax(0, 16fr); gap: 4px 2cqw; }
+  .sb-seat:not(.is-small) > .sb-head { grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: calc(1.12 * var(--text-s)); }
+  .sb-seat:not(.is-small) > .sb-round { align-self: center; justify-self: center; }
+  .sb-seat:not(.is-small) .sb-sum { font-size: calc(.76 * var(--w)); }
+  .sb-seat:not(.is-small) > .sb-extras { justify-self: center; }
+  .sb-seat:not(.is-small) > .sb-word { grid-area: 1 / 3 / -1 / 4; }
+  .sb-seat:not(.is-small) .sb-big { white-space: normal; text-align: center; line-height: .95; }
+  .sb-seat:not(.is-small) .is-three { --em: 3.1; --most: calc(.72 * var(--w)); } .sb-seat:not(.is-small) .is-chance { --em: 4; --most: calc(.68 * var(--w)); }
+  .sb-seat:not(.is-small) .is-seven { --em: 3; --most: calc(.84 * var(--w)); } .sb-seat:not(.is-small) .is-seven em { display: block; margin: 0; font-size: .6em; }
+  .sb-mid { grid-template-columns: minmax(0, .72fr) auto minmax(0, 1fr); gap: 2.4cqw; }
+  .sb-news { min-height: 1.3em; }
+  .sb-pile { grid-column: 2; }
+  .sb-sign { font-size: max(21px, min(3.2cqw, 5.4cqh)); }
+  .sb-acts { justify-self: start; width: calc(7 * var(--mine) + 6 * var(--slit)); margin-left: calc(var(--pad) + .36 * var(--free) + 2cqw); height: max(52px, 10.4cqh); }
+  .sb-btn { font-size: max(18px, min(2.2cqw, 3.8cqh)); } .sb-btn--name { font-size: max(15px, min(1.8cqw, 3.2cqh)); }
+}
+
+/* wide and low, like a phone on its side, with two or three others: their cards are smaller, so that the pile has its place */
+@container sb (min-aspect-ratio: 6/5) and (max-height: 440px) {
+  .sb-seat.is-small { --band: 22px; gap: 2px 8px; padding-block: 4px; }
+  .sb[data-n="3"] .sb-seat.is-small { --w: 9.4cqh; --room: 999px; grid: 'head head' auto 'cards round' auto / auto minmax(0, 1fr); }
+  .sb[data-n="3"] .is-small > .sb-round { flex-direction: column; align-items: center; gap: 0; } .sb[data-n="3"] .is-small .sb-sum { font-size: calc(.72 * var(--w)); }
+  .sb[data-n="3"] .is-small .sb-who { max-width: calc(var(--each) - 6.6 * var(--text-s) - var(--chips, 0) * (1.35 * var(--chip) + 4px)); }
+  .sb[data-n="3"] .is-small > .sb-extras { grid-area: 1 / 1 / 2 / -1; justify-self: end; align-self: start; margin-right: calc(6.2 * var(--text-s)); } .sb[data-n="3"] .is-small > .sb-word { grid-area: 1 / 1 / 2 / -1; }
+  .sb-text { gap: .1em; } .sb-news { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* ---------------------------------------------------------------- what flies */
 .sb-fx { position: absolute; inset: 0; z-index: 6; overflow: hidden; pointer-events: none; }
 .sb-ghost { position: absolute; display: block; }
-.sb-bit { border-radius: 2px; background: #ff7a66; }
-.sb-bit.is-1 { background: #41cdbb; } .sb-bit.is-2 { background: #ffc65c; } .sb-bit.is-3 { background: #8fc1ff; }
 
 /* ---------------------------------------------------------------- the full texts */
-.sb-tip { position: absolute; z-index: 9; display: grid; gap: 8px; width: max-content; max-width: min(340px, calc(100% - 16px)); padding: 10px 12px; border: 2px solid #59608f; border-radius: 12px; background: #171a35; box-shadow: var(--shadow); font-size: 14.500px; line-height: 1.35; color: #e8eaf8; pointer-events: none; }
+.sb-tip { position: absolute; z-index: 9; display: grid; gap: 8px; width: max-content; max-width: min(340px, calc(100% - 16px)); padding: 10px 12px; border: 2px solid #56619a; border-radius: 12px; background: #12161f; box-shadow: var(--shadow); font-size: 14.500px; line-height: 1.35; pointer-events: none; }
 .sb-tip p b { display: block; color: #fff; }
 .sb-left__title { text-align: center; }
 .sb-left { display: grid; grid-template-columns: repeat(13, 21px); gap: 0 3px; align-items: end; text-align: center; }
 .sb-left__col { display: grid; justify-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .sb-left__dots { display: flex; flex-direction: column-reverse; gap: 2px; }
-.sb-left__dots i { width: 7px; height: 7px; border-radius: 50%; background: #ffd166; box-shadow: inset 0 0 0 1.500px #ffd166; }
+.sb-left__dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); box-shadow: inset 0 0 0 1.500px var(--gold); }
 .sb-left__dots i.is-gone { background: none; opacity: .4; }
-.sb-left__card { width: 21px; height: 27px; border-radius: 5px; }
+.sb-left__card { width: 21px; height: 27px; border-radius: 4px; }
 .is-mine > .sb-left__card { outline: 2.500px solid #fff; outline-offset: 1px; }
-.sb-left__rest { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; justify-items: center; text-align: center; border-top: 2px solid #343a70; padding-top: 7px; }
-.sb-left__rest i { display: block; width: 26px; height: 26px; }
+.sb-left__rest { --chip: 27px; display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; justify-items: center; text-align: center; border-top: 2px solid #323a54; padding-top: 7px; }
+.sb-left__rest .sb-extra { padding: 0; } .sb-left__rest .is-sign { padding: 2px; }
 .sb-left__rest .is-gone { opacity: .35; }
-
-/* ---------------------------------------------------------------- one other player: more room for them */
-.sb[data-n="2"] .sb-seat:not(.is-me) { grid: 'fig head' auto 'fig cards' minmax(0, 1fr) / 38% minmax(0, 1fr); align-items: center; gap: calc(1.6 * var(--u)) calc(3 * var(--u)); }
-.sb[data-n="2"] .sb-seat:not(.is-me) .sb-fig { align-self: stretch; }
-@container sb (max-width: 599.9px) and (max-aspect-ratio: 6/5) { /* two rows, as large as the strip is high */
-  .sb[data-n="2"] .sb-seat:not(.is-me) .sb-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, calc((24cqh - 13 * var(--u)) * 1.4)); }
-}
-
-/* ---------------------------------------------------------------- a tablet: the others have room for their balloon beside the cards */
-@container sb (min-width: 600px) and (max-aspect-ratio: 6/5) {
-  .sb:not([data-n="4"]) .sb-layout { --small: 100%; }
-  .sb:not([data-n="4"]) .sb-seat:not(.is-me) { grid: 'fig head' auto 'fig cards' minmax(0, 1fr) / 42% minmax(0, 1fr); align-items: center; }
-  .sb .sb-seat:not(.is-me) .sb-fig { align-self: stretch; }
-  .sb[data-n="2"] .sb-seat:not(.is-me) .sb-cards { width: min(100%, calc(66 * var(--u))); }
-}
-@container sb (min-width: 740px) and (max-aspect-ratio: 6/5) {
-  .sb[data-n="4"] .sb-layout { --small: calc(31 * var(--u)); }
-  .sb[data-n="4"] .sb-seat:not(.is-me) { grid: 'fig head' auto 'fig cards' minmax(0, 1fr) / 40% minmax(0, 1fr); align-items: center; }
-  .sb[data-n="4"] .sb-seat:not(.is-me) .sb-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-/* ---------------------------------------------------------------- wide */
-@container sb (min-aspect-ratio: 6/5) {
-  .sb-layout { --row: 100%; --desk: 100%; --small: 100%; --u: min(1cqw, 1.74cqh); --text-s: max(13px, calc(1.35 * var(--u))); --strip: 33cqh; gap: calc(.8 * var(--u)) calc(2 * var(--u)); --top: calc(1.2 * var(--u)); --side: calc(2 * var(--u)); --foot: max(calc(1.4 * var(--u)), env(safe-area-inset-bottom));
-    grid: 'others others others' var(--strip) 'news news news' auto 'fig cards pile' minmax(0, 1fr) 'fig sign pile' auto 'head acts pile' auto / minmax(0, 20fr) minmax(0, 60fr) minmax(0, 20fr); }
-  .sb[data-n] .sb-layout { --strip: 36cqh; }
-  .is-me > .sb-cards { align-self: center; margin-top: 12px; }
-  .is-me > .sb-fig { margin-top: 10px; }
-  .sb-others { justify-content: center; grid-auto-columns: minmax(0, calc(31.5 * var(--u))); gap: calc(1.4 * var(--u)); }
-  .sb[data-n="2"] .sb-others { grid-auto-columns: minmax(0, calc(56 * var(--u))); }
-  .sb .sb-seat:not(.is-me) { grid: 'fig head' auto 'fig cards' minmax(0, 1fr) / 42% minmax(0, 1fr); align-items: center; padding: calc(.9 * var(--u)) calc(1.2 * var(--u)); border-radius: calc(1.6 * var(--u)); }
-  .sb .sb-seat:not(.is-me) .sb-fig { align-self: stretch; }
-  .sb[data-n="2"] .sb-seat:not(.is-me) { grid-template-columns: 30% minmax(0, 1fr); }
-  .sb[data-n] .sb-seat:not(.is-me) .sb-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(.4 * var(--u)); }
-  .sb[data-n="2"] .sb-seat:not(.is-me) .sb-cards { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .sb-points small { display: inline; }
-  .sb-extras { width: calc(3 * var(--u)); } .sb-extra { flex-basis: calc(3 * var(--u)); }
-  .is-me > .sb-fig .sb-extras { width: calc(4.4 * var(--u)); } .is-me > .sb-fig .sb-extra { flex-basis: calc(4.4 * var(--u)); }
-  .is-me > .sb-fig .sb-base { font-size: calc(1.7 * var(--text-s)); }
-  .is-me > .sb-head { align-self: center; margin-top: 0; font-size: calc(1.2 * var(--text-s)); }
-  .sb-cards { gap: calc(.7 * var(--u)); }
-  .is-me .sb-slot b { font-size: calc(1.7 * var(--u)); }
-  .sb-sign { margin-bottom: calc(.6 * var(--u)); font-size: max(24px, calc(2.5 * var(--u))); }
-  .sb-sign::before { border-width: max(4px, calc(.42 * var(--u))); }
-  .sb-acts { height: max(58px, calc(6.8 * var(--u))); gap: calc(1.2 * var(--u)); }
-  .sb-btn { border-radius: calc(1.5 * var(--u)); font-size: max(18px, calc(2 * var(--u))); }
-  .sb-btn--name { flex-direction: row; gap: .4em; font-size: max(15px, calc(1.6 * var(--u))); }
-  .sb-btn--name svg { height: 1.7em; }
-  .sb-names { gap: calc(1 * var(--u)); }
-  .sb-pile { max-height: calc(21 * var(--u)); align-self: center; height: 100%; }
-  .sb-dock { grid-column: acts-start / acts-end; } /* my name and my points beside it stay in sight */
-  .sb-left { grid-template-columns: repeat(13, 25px); } .sb-left__card { width: 25px; height: 32px; } .sb-left__dots i { width: 8px; height: 8px; }
-  .sb-tip { max-width: 400px; }
-}
-
-/* ---------------------------------------------------------------- low: a phone on its side. The others are on the left, one below the other */
-@container sb (min-aspect-ratio: 6/5) and (max-height: 470px) {
-  .sb-layout { --u: min(1cqw, 2.05cqh); --text-s: max(12.5px, calc(1.9 * var(--u))); gap: calc(.8 * var(--u)) calc(1.6 * var(--u)); --top: calc(1 * var(--u));
-    grid: 'others cards cards pile' auto 'others fig news pile' auto 'others fig sign pile' minmax(0, 1fr) 'others head acts acts' auto / minmax(0, 32fr) minmax(0, 17fr) minmax(0, 36fr) minmax(0, 15fr); }
-  .sb-ground { grid-area: 1 / 2 / -1 / -1; margin: calc(-1 * var(--top)) calc(-1 * var(--side)) calc(-1 * var(--foot)) calc(-.8 * var(--u)); border-top: 0; border-left: 3px solid #0e1125; }
-  .sb-ground::before { display: none; }
-  .sb .sb-others { grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); gap: calc(.8 * var(--u)); }
-  .sb[data-n] .sb-others { margin: 0; }
-  .sb[data-n] .sb-seat:not(.is-me) { grid: 'fig head' auto 'fig cards' minmax(0, 1fr) / 30% minmax(0, 1fr); gap: 1px 8px; padding: calc(.5 * var(--u)) calc(1 * var(--u)); }
-  .sb[data-n="4"] .sb-seat:not(.is-me) .sb-bar { height: 4px; margin-top: 1px; }
-  .sb[data-n] .sb-seat:not(.is-me) .sb-cards { gap: 2px; }
-  .sb[data-n="3"] .sb-seat:not(.is-me) .sb-cards { width: min(100%, calc(25 * var(--u))); }
-  .sb[data-n="4"] .sb-seat:not(.is-me) .sb-cards { width: min(100%, calc(14.2 * var(--u))); }
-  .sb[data-n="2"] .sb-seat:not(.is-me) { grid: 'head' auto 'fig' minmax(0, 1fr) 'cards' auto / minmax(0, 1fr); gap: 6px; }
-  .sb-seat:not(.is-me) .sb-points small { display: none; }
-  .is-me > .sb-cards, .is-me > .sb-fig { margin-top: 0; }
-  .sb-acts { height: max(56px, calc(10.4 * var(--u))); } .sb-btn { font-size: max(17px, calc(3 * var(--u))); } .sb-btn--name { font-size: max(14px, calc(2.2 * var(--u))); }
-  .sb-sign { font-size: max(18px, calc(3.2 * var(--u))); align-self: center; margin: 0; }
-  .is-me > .sb-fig .sb-base { font-size: calc(1.15 * var(--text-s)); }
-  .sb-dock { grid-column: sign-start / -1; }
-  .sb-pile { max-height: none; height: auto; align-self: start; width: 100%; grid-template-rows: auto auto; }
-  .sb-stack, .sb-top { width: 88%; height: auto; }
-}
+@container sb (min-width: 700px) { .sb-left { grid-template-columns: repeat(13, 25px); } .sb-left__card { width: 25px; height: 32px; } .sb-left__dots i { width: 8px; height: 8px; } .sb-tip { max-width: 400px; } }
 
 @media (prefers-reduced-motion: reduce) {
   .sb *, .sb *::before, .sb *::after { transition: none !important; animation: none !important; }

@@ -576,8 +576,7 @@ const scenarios = {
     while (s.phase !== 'over') {
       const seat = s.phase === 'pause' ? clicks % 2 : s.ask?.seat ?? s.turn, me = g.both[seat];
       const wish = s.phase === 'pause' ? 'next' : s.ask ? `give-${s.ask.to.find((x) => x !== seat) ?? seat}` : canStay(s, seat) && points(s.hands[seat]) >= 25 ? 'stay' : 'more';
-      await me.until((id) => { const button = document.querySelector(`.g-seven [data-testid="${id}"]`); return button?.checkVisibility() && button.getAttribute('aria-disabled') === 'false'; }, wish); // not only enabled: it may still be hidden from the turn before
-      await sleep(330); // a click right after a card was meant for the moment before it, and does not count
+      await me.until((id) => { const button = document.querySelector(`.g-seven [data-testid="${id}"]`); return button?.checkVisibility() && button.getAttribute('aria-disabled') === 'false'; }, wish); // from the moment in which the button says so, a click counts
       await me.click(wish);
       s = await table(s.last.n + 1);
       clicks++;

@@ -21,7 +21,7 @@
   const q = new URLSearchParams(location.search), num = (key, or) => Number(q.get(key) ?? or), count = num('seats', 3), lag = num('lag', 40);
   const { setup, reduce, view, isOver, away } = game.logic;
   const COLORS = ['#ff7a66', '#41cdbb', '#8fb4ff', '#f2c14e'], NAMES = (q.get('names') ?? 'Ada,Ben,Cleo,Dan').split(',');
-  const players = Array.from({ length: count }, (_, seat) => ({ seat, name: NAMES[seat], color: COLORS[seat], flag: 'star', connected: true }));
+  const players = Array.from({ length: count }, (_, seat) => ({ seat, name: NAMES[seat], color: COLORS[seat], flag: ['pennant', 'cat', 'moon', 'crown'][seat], connected: true }));
   players.forEach(({ seat, color }) => document.documentElement.style.setProperty(`--p${seat}`, color));
   const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: game.styles });
   document.head.append(link);
