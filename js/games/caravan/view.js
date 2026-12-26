@@ -35,7 +35,7 @@ export function mount(root, api) {
    * `drop` is there as soon as there are too many spices: the kinds of those that stay behind.
    */
   let draft = null;
-  let purse = [];      // spices I want to pay with first, chosen on my animal
+  let purse = [];      // spices I want to pay with, chosen on my animal: the first is for the first trader, and so on
   let ended = null;    // the open scores
 
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!dead) fn(); }, ms); timers.add(t); return t; };
@@ -120,11 +120,11 @@ export function mount(root, api) {
   function deal() {
     const { width: w, height: h } = handBox.getBoundingClientRect(), n = Math.max(HAND[shape] ?? 12, hand.size), style = getComputedStyle(handBox), gapX = parseFloat(style.columnGap) || 0, gapY = parseFloat(style.rowGap) || 0;
     if (!w || !h) return;
+    const ways = [1, 2, 3, 4, 5, 6].map((rows) => { const cols = Math.ceil(n / rows); return { cols, cw: (w - gapX * (cols - 1)) / cols, ch: (h - gapY * (rows - 1)) / rows }; });
     let best = { size: 0 };
-    for (let rows = 1; rows <= 6; rows++) {
-      const cols = Math.ceil(n / rows), cw = (w - gapX * (cols - 1)) / cols, ch = (h - gapY * (rows - 1)) / rows, size = Math.min(cw / 57, ch / 82);
-      if (size > best.size) best = { size, cols, cw: Math.min(cw, ch * 0.9), ch: Math.min(ch, cw * 1.55) };
-    }
+    for (const { cols, cw, ch } of ways) { const size = Math.min(cw / 57, ch / 82); if (size > best.size) best = { size, cols, cw: Math.min(cw, ch * 0.9), ch: Math.min(ch, cw * 1.55) }; }
+    // With very many cards they may be slim, as long as a finger can hit them. Then only two spices lie side by side (see style.css), and stay large enough to be told apart.
+    if (best.size < 0.95) for (const { cols, cw, ch } of ways) { const size = cw >= 34 && ch > cw * 2 ? Math.min(cw / 39, ch / 110) : 0; if (size > best.size) best = { size, cols, cw, ch: Math.min(ch, cw * 2.8) }; }
     handBox.style.setProperty('--cols', String(best.cols));
     handBox.style.setProperty('--cw', `${Math.floor(best.cw * 10) / 10}px`);
     handBox.style.setProperty('--ch', `${Math.floor(best.ch * 10) / 10}px`);
@@ -148,7 +148,9 @@ export function mount(root, api) {
     const slot = state.row.findIndex((c) => c.id === id);
     if (slot < 0) return null;
     const { on } = state.row[slot];
-    return aboutCard(id, [line(slot ? `Costs ${several(slot, 'spice')}, one on each trader before it.` : 'Costs nothing.'), pieces(on) > 0 && line(`With it you get ${goodsWords(on)}.`)]);
+    const { spices } = mine(), choice = myTurn() && slot > 0 && pieces(spices) >= slot && spices.filter(Boolean).length > 1;
+    return aboutCard(id, [line(slot ? `Costs ${several(slot, 'spice')}, one on each trader before it.` : 'Costs nothing.'), choice && line(finger ? 'Tap a spice to change it.' : 'Click your spices to choose them.'),
+      pieces(on) > 0 && line(`With it you get ${goodsWords(on)}.`)]);
   }
   function aboutOrder(id) {
     const slot = state.orders.indexOf(id);
@@ -236,10 +238,10 @@ export function mount(root, api) {
     state.row.forEach((c, slot) => {
       let t = stalls.get(c.id);
       if (!t) {
-        const awning = el('span', { class: 'cv-awning' }), on = el('span', { class: 'cv-on' });
-        const node = el('button', { class: 'cv-stall', type: 'button', onclick: (ev) => onTrader(ev, c.id), onpointerenter: (ev) => { if (ev.pointerType === 'mouse') preview(c.id); }, onpointerleave: () => preview(null), onfocus: () => preview(c.id), onblur: () => preview(null) }, awning, faceOf(c.id), on);
+        const awning = el('span', { class: 'cv-awning' }), on = el('span', { class: 'cv-on' }), token = el('span', { class: 'cv-token', hidden: true });
+        const node = el('button', { class: 'cv-stall', type: 'button', onclick: (ev) => onTrader(ev, c.id), onpointerenter: (ev) => { if (ev.pointerType === 'mouse') preview(c.id); }, onpointerleave: () => preview(null), onfocus: () => preview(c.id), onblur: () => preview(null) }, awning, faceOf(c.id), on, token);
         tips.set(node, () => aboutTrader(c.id), 'traders');
-        t = { id: c.id, node, awning, on, lies: '' };
+        t = { id: c.id, node, awning, on, token, pays: null, lies: '' };
         stalls.set(c.id, t);
       }
       if (t.slot !== slot) { t.slot = slot; render(t.awning, slot ? Array.from({ length: slot }, () => el('i')) : 'Free'); }
@@ -363,6 +365,19 @@ export function mount(root, api) {
     const dropping = !!draft?.drop?.length, out = tally(dropping ? draft.drop : draft?.type === 'buy' ? draft.pay : draft ? [] : purse);
     const seen = [0, 0, 0, 0], of = tally(beasts[me].load.map((p) => p.kind));
     for (const p of beasts[me].load) { const chosen = of[p.kind] - seen[p.kind]++ <= out[p.kind]; p.node.classList.toggle('is-out', chosen && dropping); p.node.classList.toggle('is-paid', chosen && !dropping); }
+    paintTokens();
+  }
+  /** What I pay lies on the traders it is for: everything once I have chosen one, and before that what I have chosen on my animal. */
+  function paintTokens() {
+    const pay = !draft ? purse : draft.type === 'buy' ? draft.pay : [];
+    state.row.forEach(({ id }, slot) => {
+      const t = stalls.get(id), k = pay[slot] ?? null;
+      if (t.pays === k) return;
+      t.pays = k;
+      t.token.hidden = k === null;
+      t.token.innerHTML = k === null ? '' : spiceSVG(k);
+      if (k !== null && !quick()) t.token.animate([{ scale: 0.5 }, { scale: 1.18, offset: 0.6 }, { scale: 1 }], { duration: 240, easing: 'ease-out' });
+    });
   }
   /** While the mouse rests on a trader, the spices it would cost me stand out. */
   function preview(id) {
@@ -478,6 +493,22 @@ export function mount(root, api) {
     paintLoad(); paintAsk(); paintButtons();
   }
 
+  /** Is this press meant for my spice on a trader, and not for the trader? A finger may be a little lower. */
+  function onToken(ev, { token }) {
+    const r = rect(token), y = ev.clientY - r.top - r.height / 2;
+    return r.width > 0 && ev.detail > 0 && (finger ? y < 28 : Math.hypot(ev.clientX - r.left - r.width / 2, y) < r.width / 2);
+  }
+  /** Another spice for that trader: the next kind that I carry. If all of it lies on other traders already, the two change places. */
+  function another(slot) {
+    const { spices } = mine(), list = draft ? draft.pay : purse, left = minus(spices, tally(list)), now = list[slot], next = [1, 2, 3].map((i) => (now + i) % 4).find((k) => spices[k] > 0);
+    if (next === undefined) return shake(stalls.get(state.row[slot].id).node); // I have nothing else
+    if (!left[next]) list[list.map((_, i) => (slot + i) % list.length).find((i) => list[i] === next)] = now;
+    list[slot] = next;
+    if (draft) { delete draft.drop; if (finger) tips.open(stalls.get(draft.id).node); }
+    paintLoad(); paintAsk(); paintButtons();
+    api.sound('spice');
+  }
+
   function onRack(ev) {
     const kind = ev.target.closest?.('.cv-piece')?.dataset.kind;
     if (draft && !draft.sent) { if (kind !== undefined) pick(Number(kind)); return; }
@@ -490,6 +521,7 @@ export function mount(root, api) {
 
   function onTrader(ev, id) {
     const t = stalls.get(id), slot = state.row.findIndex((c) => c.id === id);
+    if (!draft?.sent && onToken(ev, t)) return another(slot);
     if (draft?.type === 'buy' && draft.id === id && !draft.sent) return draft.drop?.length ? undefined : finish();
     if (!myTurn() || pieces(mine().spices) < slot) return refuse(t.node);
     if (!counts(ev)) return;

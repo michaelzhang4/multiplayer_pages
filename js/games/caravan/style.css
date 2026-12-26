@@ -15,6 +15,7 @@
 .g-caravan button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; z-index: 5; }
 .g-caravan .cv-sheet { position: absolute; width: 0; height: 0; overflow: hidden; }
 .g-caravan .cv-sky { position: absolute; inset: 0; z-index: -2; }
+.g-caravan:not([data-seats="2"]) .cv-sky circle:is([cy="12"], [cy="6"], [cy="9"]) { display: none; } /* so close to a name a star looks like a dot of the text */
 /* The sand on which my animal stands. */
 .g-caravan .cv-sand { position: absolute; z-index: -1; left: 0; right: 0; top: 59%; height: calc(var(--u) * 40); }
 .g-caravan .cv-sand::after { content: ''; position: absolute; left: 0; right: 0; top: calc(100% - 1px); height: 100vh; background: linear-gradient(#331c42, #1d1132 calc(var(--u) * 150)); }
@@ -65,6 +66,7 @@
   .g-caravan .cv-face { --s: min(42cqw, 14cqh); }
   .g-caravan .cv-face .cv-line { display: contents; }
   .g-caravan .cv-face .cv-heap { display: flex; flex-wrap: wrap; justify-content: center; width: calc(var(--s) * 2); }
+  .g-caravan .cv-hand .cv-face { --s: min(42cqw, 15cqh); }
 }
 .g-caravan .cv-plus { flex: none; width: 24cqw; height: 15cqh; color: var(--cream); }
 .g-caravan .cv-steps { display: grid; width: 44cqw; color: var(--cream); }
@@ -125,7 +127,7 @@
 .g-caravan[data-shape="tall"][data-seats="3"] .cv-other { grid-template-columns: calc(var(--u) * 106) calc(var(--u) * 40); justify-content: space-between; }
 .g-caravan[data-shape="tall"][data-seats="2"] .cv-other { grid-template-columns: calc(var(--u) * 106) calc(var(--u) * 40) minmax(0, 1fr); column-gap: calc(var(--u) * 6); }
 .g-caravan:is([data-seats="2"], [data-shape="wide"][data-seats="3"]) .cv-minis { display: grid; gap: calc(var(--u) * 3); min-width: 0; min-height: 0; }
-.g-caravan[data-shape="tall"][data-seats="2"] .cv-minis { grid-area: 1 / 3 / 3 / 4; grid-template: repeat(2, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr)); grid-auto-flow: row; align-self: center; height: calc(var(--u) * 72); }
+.g-caravan[data-shape="tall"][data-seats="2"] .cv-minis { grid-area: 1 / 3 / 3 / 4; grid-template: repeat(2, minmax(0, 1fr)) / repeat(max(6, var(--half)), minmax(0, 1fr)); grid-auto-flow: row; align-self: center; height: calc(var(--u) * 72); }
 .g-caravan .cv-minis .cv-card { border-width: max(1px, calc(var(--u) * 1.200)); border-radius: calc(var(--u) * 4); }
 .g-caravan .cv-minis .cv-card.is-used { filter: brightness(.45) saturate(.6); }
 
@@ -165,6 +167,10 @@
 /* What others have paid lies before the trader on a small cloth, and goes to whoever takes the card. */
 .g-caravan .cv-on { position: absolute; left: 50%; bottom: 0; translate: -50% 0; max-width: 100%; height: calc(var(--u) * 19); display: flex; justify-content: center; padding: calc(var(--u) * 1) calc(var(--u) * 3); border-radius: calc(var(--u) * 9); }
 .g-caravan .cv-on:not(:empty) { background: #0f0c26; box-shadow: 0 0 0 max(1px, calc(var(--u) * 1.200)) color-mix(in srgb, var(--cream) 70%, #0f0c26); }
+/* What I am about to pay hangs from the awning of the trader it is for, in my colour. A press on it takes another spice. */
+.g-caravan .cv-token { position: absolute; z-index: 2; left: 50%; top: calc(var(--u) * -1); width: calc(var(--u) * 26); height: calc(var(--u) * 26); translate: -50% 0; display: grid; place-items: center; border-radius: 50%; background: #0f0c26; box-shadow: 0 0 0 max(2px, calc(var(--u) * 2)) var(--c), 0 0 0 max(3.500px, calc(var(--u) * 3.500)) var(--ink); }
+.g-caravan .cv-token .cv-spice { width: 78%; height: 78%; }
+.g-caravan[data-shape="wide"] .cv-token { width: calc(var(--u) * 36); height: calc(var(--u) * 36); }
 /* Up to four lie there one by one (n1 to n4), more of them kind by kind with a number (k1 to k4). */
 .g-caravan .cv-on { --on: 17; }
 .g-caravan .cv-on:is([data-look="n3"], [data-look="k2"]) { --on: 15.500; }

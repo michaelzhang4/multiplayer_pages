@@ -1,7 +1,11 @@
 // Plays Spice Caravan through the real UI on every seat.   node tests/e2e/caravan.mjs [part ...] [--shots=dir] [--headed]
+//   --brief ends the games of three and four as soon as whoever left is back
 //   mouse      two in real rooms side by side, a whole game with the mouse: every screen is compared with the state after every move, both hear it,
 //              both pages are reloaded in the middle, and after the end they play again
 //   finger     the same on two phones of 360 x 640 with taps, the short game
+//   three      three in real rooms with the mouse: somebody closes their page when it is their turn, the others go on without them, and they come back
+//   four       four in real rooms with the mouse: the one whose page runs the game closes it, and comes back
+//   phones     four phones of 360 x 640 with taps, a short game
 //   bench      whole games for three and four without a room (pages/caravan.html), somebody leaves and comes back
 //   moves      everything one can choose: how often, which spices, what stays behind, taking back, and clicks that must do nothing
 //   keys       only the keyboard
@@ -9,12 +13,13 @@
 //   sizes      every table on every screen: nothing overlaps, sticks out, scrolls or is too small, and no card with text covers what it is about
 //   hostile    anything the host could send
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
 import { playGame, presses, think } from '../../dev/caravan-bots.mjs';
 import { createRng } from '../../js/core/rng.js';
-import { CARDS, ORDERS, SPICES, goods, pieces, tally } from '../../js/games/caravan/cards.js';
+import { CARDS, FIRST, ORDERS, SPICES, goods, pieces, tally } from '../../js/games/caravan/cards.js';
 import { ROOM, canDeliver, canUse, coinAt, totals } from '../../js/games/caravan/logic.js';
 
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
@@ -40,16 +45,24 @@ function watch(page) {
 
 /** Real rooms, side by side in the harness. */
 async function rooms({ seats = 2, phone = false, seed = '5', lag = 0, opts = null } = {}) {
-  const context = await browser.newContext({ viewport: { width: phone ? seats * 380 : 1920, height: phone ? 700 : 860 }, hasTouch: phone }), page = await context.newPage();
+  const context = await browser.newContext({ viewport: { width: phone ? seats * 380 : 1920, height: phone ? 700 : seats > 3 ? 1440 : 860 }, hasTouch: phone }), page = await context.newPage();
   watch(page);
-  await page.goto(`${base}dev/harness.html?game=caravan&seed=${seed}&lag=${lag}${seats > 2 ? `&seats=${seats}` : ''}${opts ? `&opts=${encodeURIComponent(JSON.stringify(opts))}` : ''}${phone ? '&phone=1' : ''}`);
+  const url = `${base}dev/harness.html?game=caravan&seed=${seed}&lag=${lag}${seats > 2 ? `&seats=${seats}` : ''}${opts ? `&opts=${encodeURIComponent(JSON.stringify(opts))}` : ''}${phone ? '&phone=1' : ''}`;
+  for (let i = 0; ; i++) { // on a busy computer the first page can be the last one that is ready, and then the harness starts nothing
+    await page.goto(url);
+    try { await page.frameLocator('#guest').locator('.g-caravan .cv-stall').first().waitFor({ timeout: 15000 }); break; } catch (e) { if (i > 1) throw e; console.log('    the harness did not start the game, once more'); }
+  }
   const all = [];
   for (const id of ['host', 'guest', 'third', 'fourth'].slice(0, seats)) {
     const frame = await (await page.waitForSelector(`#${id}`)).contentFrame();
     all.push({ frame, root: frame.locator('.g-caravan'), state: () => frame.evaluate(() => window.__mp?.state ?? null).catch(() => null) });
   }
   for (const s of all) await s.root.locator('.cv-stall').first().waitFor({ timeout: 25000 });
-  return { page, seats: all, tap: phone, close: () => context.close() };
+  const g = { page, seats: [...all], names: ['Ana', 'Ben', 'Cem', 'Dia'], tap: phone, close: () => context.close() }, button = (seat, k) => page.locator('#pages button').nth(seat * 2 + k).click();
+  /** Somebody closes their page, and opens it again later. */
+  g.leave = async (seat) => { g.seats[seat] = null; await button(seat, 1); };
+  g.enter = async (seat) => { await button(seat, 0); await all[seat].root.locator('.cv-stall').first().waitFor({ timeout: 25000 }); g.seats[seat] = all[seat]; };
+  return g;
 }
 
 /** Without a room: the real rules between any number of views on one page. `show`: whose screens are there. */
@@ -59,7 +72,7 @@ async function bench({ seats = 2, show = null, width = 1280, height = 672, box =
   await page.goto(`${base}tests/e2e/pages/caravan.html?seats=${seats}&show=${who.join()}${box ? `&box=${box.join('x')}` : ''}${query}`);
   await page.waitForFunction(() => window.bench);
   const all = Object.fromEntries(who.map((seat, i) => [seat, { frame: page, root: page.locator('.game-root').nth(i).locator('.g-caravan'), state: () => page.evaluate((seat) => bench.game.logic.view(bench.state, seat), seat) }]));
-  return { page, seats: Array.from({ length: seats }, (_, i) => all[i] ?? null), tap: touch, bench: true, close: () => context.close() };
+  return { page, seats: Array.from({ length: seats }, (_, i) => all[i] ?? null), names: ['Ana', 'Ben', 'Cem', 'Maximiliana'], tap: touch, bench: true, close: () => context.close() };
 }
 const load = async (g, state, initial = true) => { await g.page.evaluate(([s, i]) => bench.load(s, i), [state, initial]); await pause(340); }; // my controls wake up
 
@@ -76,9 +89,8 @@ const snap = async (g, name) => { if (shots) await g.page.screenshot({ path: `${
 
 // ---------------------------------------------------------------- is everything on the screen that is in the state?
 
-const NAMES = ['Ana', 'Ben', 'Cem', 'Maximiliana'];
 /** The complete vocabulary of the table. Anything else would be advice, a caption or a note. */
-const WORDS = [/^\d+$/, /^Free$/, /^(Deliver|Take|Play|Rest|Take back|Back|Trade|Raise)$/, /^Leave \d+$/, /^×\d+$/, /^[−+]$/, /^Your (last )?turn$/, /^(Ana|Ben|Cem|Maximiliana|Guest)('s (last )?turn)?$/, /^Nobody is here$/];
+const WORDS = [/^\d+$/, /^Free$/, /^(Deliver|Take|Play|Rest|Take back|Back|Trade|Raise)$/, /^Leave \d+$/, /^×\d+$/, /^[−+]$/, /^Your (last )?turn$/, /^(Ana|Ben|Cem|Dia|Maximiliana|Guest)('s (last )?turn)?$/, /^Nobody is here$/];
 
 async function checkScreen(g, seat, v) {
   const label = `seat ${seat} after ${v.last.n} (${v.last.type})`, me = v.players[seat], open = !v.over && v.turn === seat && !v.away[seat], here = !v.over && !v.away[v.turn];
@@ -105,14 +117,14 @@ async function checkScreen(g, seat, v) {
   const flat = (list) => list.flatMap((n, k) => Array(n).fill(k)), digits = (c) => `${flat(c.give).join('')}${flat(c.get).join('')}` || String(c.steps);
   const did = (e) => (!e ? null : e.type === 'rest' ? 'rest' : e.type === 'deliver' ? `deliver ${ORDERS[e.order].points}` : `${e.type} ${digits(CARDS[e.card])}`);
   assert.equal(seen.turn, !here ? 'none' : open ? 'me' : 'other', label);
-  if (!v.over) assert.equal(seen.sign, !here ? 'Nobody is here' : `${open ? 'Your' : `${NAMES[v.turn]}'s`} ${v.finale === null ? '' : 'last '}turn`, label);
+  if (!v.over) assert.equal(seen.sign, !here ? 'Nobody is here' : `${open ? 'Your' : `${g.names[v.turn]}'s`} ${v.finale === null ? '' : 'last '}turn`, label);
   assert.equal(seen.ask, 'none', `${label}: nothing is half chosen`);
   v.players.forEach((p, i) => {
     const t = totals(p), s = seen.players[i];
     assert.deepEqual([s.load, s.drawn, s.stars, s.places], [p.spices, p.spices, p.done.length, Math.max(v.goal, p.done.length)], `${label}: the animal of ${i}`);
     assert.equal(seen.points[i], t.orders + t.coins, `${label}: points of ${i}`);
     if (i === seat) return;
-    assert.deepEqual([s.on, s.away, s.name, s.cards], [here && v.turn === i, v.away[i], NAMES[i], p.cards.map((c) => c.used)], `${label}: ${i}`);
+    assert.deepEqual([s.on, s.away, s.name, s.cards], [here && v.turn === i, v.away[i], g.names[i], p.cards.map((c) => c.used)], `${label}: ${i}`);
     assert.equal(seen.did[i], did(p.did), `${label}: what ${i} did last`);
   });
   assert.deepEqual(seen.orders, v.orders.map((id, slot) => {
@@ -161,10 +173,10 @@ const heard = (s) => s.frame.evaluate(() => window.heard.splice(0));
 async function play(g, { stop = (v) => v.over, minds = ['steady', 'coins', 'sprinter', 'builder'], seed = 'hands', each } = {}) {
   const rng = createRng(seed);
   let all = await views(g), count = 0;
-  const first = present(g)[0];
-  for (; !stop(all[first], count); count++) {
+  const any = () => all.find(Boolean); // somebody whose page is open
+  for (; !stop(any(), count); count++) {
     assert.ok(count < 400, 'the game never ends');
-    const seat = all[first].turn;
+    const seat = any().turn;
     all = await move(g, all, think(all[seat], seat, minds[seat], rng));
     await settled(g);
     for (const i of present(g)) await checkScreen(g, i, all[i]);
@@ -182,8 +194,8 @@ async function checkEnd(g, all) {
       rows: [...r.querySelectorAll('.cv-row:not(.cv-row--head)')].map((n) => ({ name: n.querySelector('.cv-name').textContent, parts: [...n.children].slice(1).map((c) => Number(c.textContent)), first: n.classList.contains('is-first'), clear: [...n.children].every((c) => getComputedStyle(c).opacity === '1') })),
       title: r.querySelector('[data-testid="result-title"]').textContent, sub: r.querySelector('.result-sub').textContent, dock: !!r.querySelector('.cv-dock .result'),
     }));
-    assert.deepEqual(seen.rows, ranking.map((s) => ({ name: s === i ? 'You' : NAMES[s], parts: [t[s].orders, t[s].coins, t[s].spices, t[s].sum], first: s === winner, clear: true })));
-    assert.equal(seen.title, winner === i ? 'You win' : `${NAMES[winner]} wins`);
+    assert.deepEqual(seen.rows, ranking.map((s) => ({ name: s === i ? 'You' : g.names[s], parts: [t[s].orders, t[s].coins, t[s].spices, t[s].sum], first: s === winner, clear: true })));
+    assert.equal(seen.title, winner === i ? 'You win' : `${g.names[winner]} wins`);
     const [a, b] = ranking.map((s) => t[s].sum);
     assert.equal(seen.sub, a === b ? `${a} points each. The later turn wins` : `${a} points, ${a - b} ahead`);
     assert.ok(seen.dock, 'the panel is in the book and covers nothing');
@@ -235,6 +247,66 @@ async function whole(name, options, minds) {
   await g.close();
 }
 
+/** Three or four in real rooms. After `leave` moves somebody closes their page: it is their turn, or it is the page that runs the game.
+ *  The others wait, go on without them, and later they are back at the same table. */
+async function crowd(name, { gone, leave = 13, back = 24, ...options }) {
+  const g = await rooms(options), all = await views(g), stay = g.seats.map((_, i) => i).filter((i) => i !== gone), who = g.names[gone];
+  for (const i of present(g)) await checkScreen(g, i, all[i]);
+  await settled(g);
+  await snap(g, `${name}-start`);
+  let left = false;
+  const end = await play(g, {
+    stop: (v) => v.over || (flag('brief') && left && g.seats[gone]),
+    async each(all, count) {
+      if (!left && count >= leave && all[stay[0]].turn === gone) {
+        left = true;
+        const n = all[stay[0]].last.n, before = all[gone].players[gone], from = Date.now();
+        await g.leave(gone);
+        const go = g.seats[stay[1]].frame.locator('[data-testid="go-on"]');
+        await until('the others are told that somebody is gone', () => g.seats[stay[0]].frame.locator('[data-testid="partner-away"]').isVisible());
+        await snap(g, `${name}-gone`);
+        await go.waitFor({ timeout: 25000 });
+        assert.ok(Date.now() - from > 10000, 'not at once');
+        await settled(g);
+        for (const i of present(g)) assert.deepEqual(await g.seats[i].root.evaluate(layout, { tight: true }), [], `the table under the message, seat ${i}`);
+        await snap(g, `${name}-go-on`);
+        await (g.tap ? go.tap() : go.click());
+        const now = await until('it goes on without them', async () => { const now = await views(g, n + 1); return now[stay[0]].away[gone] && now; });
+        assert.notEqual(now[stay[0]].turn, gone);
+        assert.deepEqual(now[stay[0]].players[gone], before, 'nothing of theirs is lost');
+        await settled(g);
+        for (const i of present(g)) await checkScreen(g, i, now[i]);
+        await snap(g, `${name}-without`);
+        say(`${name}: ${who} is gone after ${n} moves, and the others go on`);
+        return now;
+      }
+      if (left && !g.seats[gone] && count >= back) {
+        const { n } = all[stay[0]].last, before = all[stay[0]].players[gone];
+        await g.enter(gone);
+        const now = await until('they are back', async () => { const now = await views(g, n + 1); return !now[stay[0]].away[gone] && now; }, 25000);
+        assert.deepEqual(now[gone].players[gone], before, 'the same animal, cards and orders');
+        await settled(g);
+        for (const i of present(g)) await checkScreen(g, i, now[i]);
+        say(`${name}: ${who} is back`);
+        return now;
+      }
+      return null;
+    },
+  });
+  assert.ok(left && g.seats[gone], 'somebody left and came back');
+  if (flag('brief')) return g.close();
+  await checkEnd(g, end);
+  await snap(g, `${name}-end`);
+  say(`${name}: a whole game of ${end[0].last.n} moves, ${end[0].over.scores.map((s) => s.sum).join(', ')} points`);
+  await press(g, 1, 'play-again');
+  const again = await until('a new game', async () => { const all = await Promise.all(g.seats.map((s) => s.state())); return all.every((v) => v && !v.over && v.last.n === 0) && all; }, 20000);
+  await settled(g);
+  for (const i of present(g)) await checkScreen(g, i, again[i]);
+  await play(g, { stop: (v, n) => n >= 4 });
+  say(`${name}: played again`);
+  await g.close();
+}
+
 /** Three and four without a room. Somebody goes in the middle of the game, also on their own turn, and comes back. */
 async function many() {
   for (const seats of [3, 4]) {
@@ -270,6 +342,14 @@ async function table(g, { spices, cards, ...rest }, me = 0) {
 }
 const sent = (g) => g.page.evaluate(() => bench.log.splice(0).map(({ seat, action: { n, ...a }, ok }) => ({ seat, ...a, ...(!ok && { refused: true }) })));
 const mine = (g) => g.seats[0].root.evaluate((r) => { const c = [0, 0, 0, 0]; for (const p of r.querySelectorAll('.cv-mine .cv-piece')) c[p.dataset.kind]++; return c; });
+/** What hangs from the awnings: what I would pay, trader by trader. '02' is mustard on the first and bay on the second. */
+const lies = (g) => g.seats[0].root.evaluate((r) => [...r.querySelectorAll('.cv-stall')].map((n) => n.querySelector('.cv-token')).map((n) => (n.checkVisibility() ? ['mustard', 'chilli', 'bay', 'clove'].findIndex((k) => n.querySelector(`.is-${k}`)) : '-')).join('').replace(/-+$/, ''));
+/** A press on the spice on a trader. A finger is allowed to be 20 px lower. */
+async function change(g, slot) {
+  const { x, y, width, height } = await at(g, 0, `trader-${slot}`).locator('.cv-token').boundingBox(), to = [x + width / 2, y + height / 2 + (g.tap ? 20 : 0)];
+  if (g.tap) await g.page.touchscreen.tap(...to); else await g.page.mouse.click(...to);
+  await pause(60);
+}
 const asks = (g) => g.seats[0].root.evaluate((r) => ({ ask: r.dataset.ask, times: r.querySelector('[data-testid="times"]').textContent, go: r.querySelector('[data-testid="go"]').textContent, chosen: [...r.querySelectorAll('.cv-pick')].filter((n) => !n.hidden).map((n) => `${n.dataset.testid}:${n.querySelector('b').textContent || 0}`), marked: [0, 1, 2, 3].map((k) => r.querySelectorAll(`.cv-mine .cv-piece[data-kind="${k}"]:is(.is-paid, .is-out)`).length) }));
 
 async function moves() {
@@ -342,19 +422,85 @@ async function moves() {
       await press(g, 0, 'trader-2');
       assert.deepEqual([(await asks(g)).ask, (await asks(g)).chosen, await sent(g)], ['pay', ['pick-0:2', 'pick-1:0', 'pick-2:0'], []], 'a finger is asked once more');
       assert.ok(await at(g, 0, 'tip').isVisible(), 'and gets the full text');
-      await press(g, 0, 'pick-1'); await snap(g, 'pay-finger'); await press(g, 0, 'trader-2');
-      assert.deepEqual((await sent(g)).map((a) => ({ ...a, pay: [...a.pay].sort() })), [{ seat: 0, type: 'buy', slot: 2, pay: [0, 1] }]);
+      assert.equal(await lies(g), '00', 'the cheapest is proposed, and lies on the traders it is for');
+      await press(g, 0, 'pick-1'); await snap(g, 'pay-finger');
+      assert.equal(await lies(g), '01', 'what I choose instead goes as far back as possible');
+      await press(g, 0, 'trader-2');
+      assert.deepEqual(await sent(g), [{ seat: 0, type: 'buy', slot: 2, pay: [0, 1] }]);
+
+      // Which spice lies on which trader: every press puts the next kind there that I carry.
+      await t({ spices: '1123', cards: '+11 ^2' });
+      await press(g, 0, 'trader-3');
+      assert.equal(await lies(g), '001');
+      const seen = [];
+      for (const slot of [0, 0, 0, 0, 0, 2, 1]) { await change(g, slot); seen.push(await lies(g)); }
+      assert.deepEqual(seen, ['100', '200', '020', '120', '210', '201', '210'], 'and if all of that kind lies elsewhere, the two change places');
+      assert.deepEqual([(await asks(g)).chosen, (await asks(g)).marked, await sent(g)], [['pick-0:1', 'pick-1:1', 'pick-2:1'], [1, 1, 1, 0], []]);
+      assert.ok(await at(g, 0, 'tip').isVisible(), 'the text stays');
+      assert.match(await at(g, 0, 'tip').textContent(), /Costs 3 spices, one on each trader before it\.Tap a spice to change it\./);
+      await press(g, 0, 'go');
+      assert.deepEqual(await sent(g), [{ seat: 0, type: 'buy', slot: 3, pay: [2, 1, 0] }], 'exactly as I said');
+      assert.deepEqual(await g.page.evaluate(() => bench.state.row.slice(0, 4).map((c) => c.on.join(''))), ['0010', '0100', '1000', '0000'], 'and there it lies');
+      // Everywhere else a trader is still a trader: I can change my mind.
+      await t({ spices: '1123', cards: '+11 ^2' });
+      await press(g, 0, 'trader-3'); await press(g, 0, 'trader-1');
+      assert.deepEqual([await lies(g), (await asks(g)).chosen], ['0', ['pick-0:1', 'pick-1:0', 'pick-2:0']], 'now it is the second trader');
+      await press(g, 0, 'trader-0');
+      assert.deepEqual([await lies(g), (await asks(g)).ask, (await asks(g)).go], ['', 'none', 'Take'], 'the first one is free');
+      await poke(g, 0, 'back');
+      assert.deepEqual([await lies(g), await sent(g)], ['', []]);
+      // With one kind of spice there is nothing to choose, and nothing is said about it.
+      await t({ spices: '111', cards: '+11 ^2' });
+      await press(g, 0, 'trader-2');
+      assert.doesNotMatch(await at(g, 0, 'tip').textContent(), /change it/);
+      await change(g, 0);
+      assert.deepEqual([await lies(g), await sent(g)], ['00', []]);
+      await poke(g, 0, 'back');
+      // On every phone and tablet: the text covers neither what I pay nor the keys I change it with.
+      for (const [width, height] of SIZES.filter(([w]) => w <= 1180)) {
+        await g.page.setViewportSize({ width, height });
+        await t({ spices: '1112233', cards: '+11 ^2' });
+        await press(g, 0, 'trader-5');
+        const under = await g.seats[0].root.evaluate((r) => {
+          for (const a of r.getAnimations({ subtree: true })) a.finish();
+          const tip = r.querySelector('.cv-tip').getBoundingClientRect(), wrong = tip.width > 0 ? [] : ['no text'];
+          for (const n of [...r.querySelectorAll('.cv-token, .cv-pick, .cv-buttons .cv-key')].filter((n) => n.checkVisibility({ visibilityProperty: true }))) { const b = n.getBoundingClientRect(); if (Math.min(tip.right, b.right) - Math.max(tip.left, b.left) > 0 && Math.min(tip.bottom, b.bottom) - Math.max(tip.top, b.top) > 1) wrong.push(`${n.closest('[data-testid]').dataset.testid}: ${(Math.min(tip.bottom, b.bottom) - Math.max(tip.top, b.top)).toFixed(1)}`); }
+          return wrong;
+        });
+        assert.deepEqual([under, await lies(g)], [[], '00011'], `${width} x ${height}`);
+        await change(g, 4);
+        assert.deepEqual([await lies(g), await sent(g)], ['00012', []], `${width} x ${height}`);
+        await poke(g, 0, 'back');
+      }
+      await g.page.setViewportSize({ width: 360, height: 592 });
     } else {
       await g.page.hover('[data-testid="trader-2"]');
-      assert.deepEqual((await asks(g)).marked, [2, 0, 0, 0], 'the mouse shows what it would cost');
+      assert.deepEqual([(await asks(g)).marked, await lies(g)], [[2, 0, 0, 0], ''], 'the mouse shows what it would cost');
+      await until('the text', () => at(g, 0, 'tip').isVisible());
+      assert.match(await at(g, 0, 'tip').textContent(), /Costs 2 spices, one on each trader before it\.Click your spices to choose them\./);
       await g.page.mouse.move(2, 400);
       assert.deepEqual((await asks(g)).marked, [0, 0, 0, 0]);
       for (const k of [1, 2]) await g.seats[0].root.locator(`.cv-mine .cv-piece[data-kind="${k}"]`).first().click();
-      assert.deepEqual((await asks(g)).marked, [0, 1, 1, 0], 'chosen on my animal beforehand');
+      assert.deepEqual([(await asks(g)).marked, await lies(g)], [[0, 1, 1, 0], '12'], 'chosen on my animal beforehand: the first lies on the first trader, and so on');
       await g.seats[0].root.locator('.cv-mine .cv-piece[data-kind="2"]').first().click();
-      assert.deepEqual((await asks(g)).marked, [0, 1, 0, 0], 'and one of them taken back');
+      assert.deepEqual([(await asks(g)).marked, await lies(g)], [[0, 1, 0, 0], '1'], 'and one of them taken back');
+      await snap(g, 'pay-mouse');
       await press(g, 0, 'trader-2');
-      assert.deepEqual((await sent(g)).map((a) => ({ ...a, pay: [...a.pay].sort() })), [{ seat: 0, type: 'buy', slot: 2, pay: [0, 1] }], 'one click');
+      assert.deepEqual(await sent(g), [{ seat: 0, type: 'buy', slot: 2, pay: [1, 0] }], 'one click, and the rest is the cheapest');
+
+      // A click on a spice that lies on a trader takes the next kind, and buys nothing. A click beside it buys.
+      await t({ spices: '1123', cards: '+11 ^2' });
+      for (const k of [0, 1]) await g.seats[0].root.locator(`.cv-mine .cv-piece[data-kind="${k}"]`).first().click();
+      const seen = [await lies(g)];
+      for (const slot of [0, 0, 1]) { await change(g, slot); seen.push(await lies(g)); }
+      assert.deepEqual([seen, await sent(g)], [['01', '10', '20', '21'], []]);
+      await press(g, 0, 'trader-1');
+      assert.deepEqual(await sent(g), [{ seat: 0, type: 'buy', slot: 1, pay: [2] }], 'only what this one costs');
+      await t({ spices: '1123', cards: '+11 ^2' });
+      await g.seats[0].root.locator('.cv-mine .cv-piece[data-kind="1"]').first().click();
+      await g.page.keyboard.press('Escape');
+      assert.equal(await lies(g), '', 'never mind');
+      await sent(g);
     }
     // A card with so much on it that not all can come along.
     const s = await table(g, { spices: '11112234', cards: '+11 ^2' });
@@ -364,6 +510,16 @@ async function moves() {
     assert.deepEqual([(await asks(g)).ask, (await asks(g)).go], ['drop', 'Leave 2']);
     await press(g, 0, 'go');
     assert.deepEqual(await sent(g), [{ seat: 0, type: 'buy', slot: 0, pay: [], drop: [2, 0, 0, 0] }]);
+    // One that costs something: as long as nothing is sent I can still change what I pay with, and am asked again what stays behind.
+    const full = await table(g, { spices: '1111222334', cards: '+11 ^2' });
+    await load(g, { ...full, row: full.row.map((c, i) => (i === 1 ? { ...c, on: [2, 0, 0, 0] } : c)), last: { n: 70, type: 'deal', seat: 0 } });
+    await sent(g);
+    await press(g, 0, 'trader-1'); if (touch) await press(g, 0, 'trader-1');
+    assert.deepEqual([(await asks(g)).ask, (await asks(g)).go, await lies(g)], ['drop', 'Leave 1', '0']);
+    await change(g, 0);
+    assert.deepEqual([(await asks(g)).ask, (await asks(g)).go, await lies(g), await mine(g)], ['pay', 'Take', '1', [4, 3, 2, 1]], 'a step back');
+    await press(g, 0, 'go'); await press(g, 0, 'go');
+    assert.deepEqual(await sent(g), [{ seat: 0, type: 'buy', slot: 1, pay: [1], drop: [1, 0, 0, 0] }]);
 
     // Taking back: what showed nothing new, and only until somebody else has moved.
     await t({ spices: '11', cards: '+11 ^2' });
@@ -422,6 +578,15 @@ async function moves() {
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await pause(120);
   assert.deepEqual([await sent(g), await at(g, 0, 'tip').textContent()], [[], 'Take 2 mustard.']);
+  // The same for a spice that lies on a trader: it stays what it is.
+  await table(g, { spices: '1123', cards: '+11 ^2' });
+  await press(g, 0, 'trader-2');
+  const t = await at(g, 0, 'trader-0').locator('.cv-token').boundingBox(), there = { x: t.x + t.width / 2, y: t.y + t.height / 2 };
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [there] });
+  await pause(560);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await pause(120);
+  assert.deepEqual([await lies(g), (await asks(g)).ask, await sent(g)], ['00', 'pay', []], 'nothing is changed by reading');
   await g.close();
   say('a long press reads the card and plays nothing');
 }
@@ -480,13 +645,14 @@ async function calm() {
 /** The room a game has on common screens, below the bar at the top. The third number: the edge at the bottom that an iPhone keeps for itself. */
 const SIZES = [[402, 764, 34], [750, 354, 21], [360, 592], [360, 640], [375, 619], [390, 796], [412, 867], [430, 884], [600, 590], [717, 806], [768, 976], [840, 712], [1024, 720], [1180, 772], [1280, 672], [1366, 720], [1536, 816], [1920, 1032], [2560, 1392], [2560, 1000], [844, 342], [740, 312], [667, 327], [640, 312], [932, 382]];
 
-/** Runs in the page: everything that is wrong with where things are. `edge`: what has to stay free at the bottom. */
-function layout(r, edge = 0) {
+/** Runs in the page: everything that is wrong with where things are. `edge`: what has to stay free at the bottom. `tight`: for a moment a message of the room
+ *  takes 90 px of a phone. Then everything is a little smaller. */
+function layout(r, { edge = 0, tight = false } = {}) {
   for (const a of r.getAnimations({ subtree: true })) a.finish();
-  const out = [], all = r.getBoundingClientRect(), $ = (q, n = r) => [...n.querySelectorAll(q)], small = Math.min(all.width, all.height) < 600;
+  const out = [], all = r.getBoundingClientRect(), $ = (q, n = r) => [...n.querySelectorAll(q)], small = Math.min(all.width, all.height) < 600, by = tight ? .88 : 1;
   const seen = (n) => n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && n.getBoundingClientRect().width > 0, live = $('.cv-end:not([hidden])').length ? '.cv-end' : '.cv-table', box = (n) => n.getBoundingClientRect();
   const say = (n) => `${n.closest('[data-testid]')?.dataset.testid ?? ''} ${(n.getAttribute('class') ?? n.tagName).split(' ').slice(0, 2).join('.')}`.trim(), hit = (a, b, by = 1) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > by && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > by;
-  for (const n of $(`${live} :is(button, .cv-card, .cv-beast, .cv-rack > i, .cv-piece, .cv-coin, .cv-on, .cv-sign, .cv-sum, .cv-name, .cv-verb, .cv-points, .cv-times, .cv-row, .result)`)) {
+  for (const n of $(`${live} :is(button, .cv-card, .cv-beast, .cv-rack > i, .cv-piece, .cv-coin, .cv-on, .cv-token, .cv-sign, .cv-sum, .cv-name, .cv-verb, .cv-points, .cv-times, .cv-row, .result)`)) {
     if (!seen(n)) continue;
     const b = box(n);
     if (b.left < all.left - 1 || b.right > all.right + 1 || b.top < all.top - 1 || b.bottom > all.bottom - edge + 1) out.push(`${say(n)} sticks out`);
@@ -498,11 +664,18 @@ function layout(r, edge = 0) {
     for (const n of $('.cv-other')) { const who = box(n.querySelector('.cv-name')), rack = box(n.querySelector('.cv-rack')); if (hit(who, rack, 3)) out.push(`the load of ${n.dataset.testid} covers the name`); }
     for (const c of $('.cv-coin').filter(seen)) for (const p of $('.cv-tag .cv-points')) if (hit(box(c), (() => { const s = document.createRange(); s.selectNodeContents(p); return s.getBoundingClientRect(); })(), 2)) out.push('a coin covers a number');
     for (const v of $('.cv-verb').filter(seen)) for (const c of $('.cv-coin, .cv-awning, .cv-hand > .cv-card').filter(seen)) if (hit(box(v), box(c), 2)) out.push(`"${v.textContent}" lies under ${say(c)}`);
-    const flat = r.dataset.shape === 'flat', least = $('.cv-hand > .cv-card').length > 12 ? (flat ? 8.5 : 9.5) : flat ? 11.5 : 13.5; // more than twelve cards are rare
-    for (const n of $('.cv-tag .cv-spice, .cv-stall .cv-face .cv-spice, .cv-hand .cv-spice')) if (box(n).width < (n.closest('.cv-hand') ? least : 13.5)) { out.push(`${say(n.closest('button'))}: a spice is only ${box(n).width.toFixed(1)} wide`); break; }
-    for (const n of $('.cv-other .cv-piece')) if (box(n).width < 9.5) { out.push(`the load of others: only ${box(n).width.toFixed(1)} wide`); break; }
-    for (const n of $('.cv-hand > .cv-card, .cv-stall, .cv-tag, .cv-key').filter(seen)) { const b = box(n); if (small && (b.width < 34 || b.height < (n.classList.contains('cv-pick') && r.dataset.shape === 'flat' ? 32 : 40))) out.push(`${say(n)} is hard to hit: ${b.width.toFixed(0)} x ${b.height.toFixed(0)}`); }
-    for (const n of $('.cv-buttons .cv-key')) if (box(n).height < 43.5) out.push(`${say(n)} is only ${box(n).height.toFixed(0)} high`);
+    const flat = r.dataset.shape === 'flat', cards = $('.cv-hand > .cv-card').length, least = flat ? (cards > 14 || (cards > 12 && all.width < 700) ? 9.5 : 11.5) : cards > 14 ? 11.5 : cards > 12 ? 13 : 13.5; // up to fourteen cards are nothing special, but on the smallest phones lying on their side a finger must hit them, too
+    for (const n of $('.cv-tag .cv-spice, .cv-stall .cv-face .cv-spice, .cv-hand .cv-spice')) if (box(n).width < (n.closest('.cv-hand') ? least : 13.5) * by) { out.push(`${say(n.closest('button'))}: a spice is only ${box(n).width.toFixed(1)} wide`); break; }
+    for (const n of $('.cv-minis .cv-card').filter((n) => n.parentElement.checkVisibility())) if (box(n).height < 30 * by) { out.push(`a card of ${n.closest('.cv-other').dataset.testid} is only ${box(n).height.toFixed(0)} high`); break; }
+    for (const n of $('.cv-other .cv-piece')) if (box(n).width < 9.5 * by) { out.push(`the load of others: only ${box(n).width.toFixed(1)} wide`); break; }
+    for (const n of $('.cv-hand > .cv-card, .cv-stall, .cv-tag, .cv-key').filter(seen)) { const b = box(n); if (small && (b.width < 34 || b.height < (n.classList.contains('cv-pick') && r.dataset.shape === 'flat' ? 32 : 40) * by)) out.push(`${say(n)} is hard to hit: ${b.width.toFixed(0)} x ${b.height.toFixed(0)}`); }
+    for (const n of $('.cv-buttons .cv-key')) if (box(n).height < 43.5 * by) out.push(`${say(n)} is only ${box(n).height.toFixed(0)} high`);
+    // What I would pay hangs from the awnings, and hides nothing that I choose by.
+    for (const t of $('.cv-token').filter(seen)) {
+      const where = t.closest('.cv-stall').dataset.testid;
+      for (const n of $('.cv-verb, .cv-tag, .cv-on, .cv-token, .cv-stall :is(.cv-face .cv-spice, .cv-plus, .cv-step)').filter(seen)) if (n !== t && !t.contains(n) && hit(box(t), box(n), 2)) out.push(`the payment on ${where} covers ${say(n)}${n.matches('.cv-verb') ? ` "${n.textContent}"` : ''} by ${(Math.min(box(t).bottom, box(n).bottom) - Math.max(box(t).top, box(n).top)).toFixed(1)}`);
+      if (box(t.querySelector('.cv-spice')).width < 13.5 * by) out.push(`the payment on ${where} is only ${box(t.querySelector('.cv-spice')).width.toFixed(1)} wide`);
+    }
     // Spices stay on their card, and in their places.
     for (const c of $('.cv-tag, .cv-stall .cv-card, .cv-hand > .cv-card')) for (const s of $('.cv-face .cv-spice, .cv-fill .cv-spice, .cv-step, .cv-arrow, .cv-plus', c)) { const a = box(s), b = box(c); if (a.left < b.left - 1 || a.right > b.right + 1 || a.top < b.top - 1 || a.bottom > b.bottom + 1) { out.push(`${say(c)}: ${say(s)} hangs over the edge`); break; } }
     for (const c of $('.cv-face, .cv-tagface').filter(seen)) { const parts = $('.cv-spice, .cv-arrow, .cv-plus, .cv-points', c); parts.forEach((n, i) => { for (const m of parts.slice(i + 1)) if (hit(box(n), box(m), 3.5)) out.push(`${say(c)}: ${say(n)} covers ${say(m)}`); }); }
@@ -516,7 +689,7 @@ function layout(r, edge = 0) {
     if ($('.cv-book')[0].scrollHeight > $('.cv-book')[0].clientHeight + 1) out.push('the scores are cut off');
   }
   for (const n of $(`${live} :is(.cv-verb, .cv-sign, .cv-sign b, .cv-key, .cv-awning, .cv-points, .cv-sum, .cv-times, .cv-total)`)) if (seen(n) && n.scrollWidth > n.clientWidth + 1.5) out.push(`"${n.textContent}" is cut off`);
-  for (const n of $(`${live} *`)) if (seen(n) && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) && !n.closest('svg, .cv-minis, .cv-did') && parseFloat(getComputedStyle(n).fontSize) < (small ? 9.5 : 10.5)) out.push(`"${n.textContent}" is only ${getComputedStyle(n).fontSize}`);
+  for (const n of $(`${live} *`)) if (seen(n) && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) && !n.closest('svg, .cv-minis, .cv-did') && parseFloat(getComputedStyle(n).fontSize) < (small ? 9.5 : 10.5) * by) out.push(`"${n.textContent}" is only ${getComputedStyle(n).fontSize}`);
   const sign = r.querySelector('.cv-sign b'), size = parseFloat(getComputedStyle(sign).fontSize);
   if (r.dataset.turn === 'me' && live === '.cv-table' && r.dataset.ask === 'none' && size < (small ? (sign.textContent === 'Your turn' ? 18.9 : 14.4) : sign.textContent === 'Your turn' ? 25.9 : 21)) out.push(`"${sign.textContent}" is only ${size}px`);
   for (const n of [r, r.parentElement, document.scrollingElement]) { n.scrollTop = 40; n.scrollLeft = 40; if (n.scrollTop || n.scrollLeft) out.push('it can be scrolled'); n.scrollTop = n.scrollLeft = 0; }
@@ -559,24 +732,27 @@ function scenes(seats) {
   const long = ['+1111', '^3', '11111>44', '1111>34', '222>1133', '22>1113', '3>122', '4>1122'];
   out.widest = { ...s, turn: 0, orders: ['44444', '123444', '223344', '33444', '112233'], coins: [2, 2], row: ['11111>333', '44>22233', '33>11222', '44>12333', '33>1124', '3>11112'].map((id, i) => ({ id, on: i ? [1, 1, 0, 0] : [2, 1, 1, 1] })),
     players: s.players.map((p) => ({ ...p, spices: [4, 3, 2, 1], cards: long.map((id, i) => ({ id, used: i % 3 === 2 })), done: Object.keys(ORDERS).slice(0, s.goal - 1).map((id) => ({ id, coin: 3 })) })) };
+  // As many as people really hold at the end, and the widest of them.
+  const many = [...FIRST, ...long.slice(2), '11111>333', '44>22233', '33>11222', '44>12333', '3>11112', '1111>33'];
+  out.many = { ...s, turn: 0, row: s.row.map((c, i) => ({ ...c, on: i ? [0, 0, 0, 0] : [1, 0, 0, 0] })), players: s.players.map((p) => ({ ...p, spices: [3, 2, 2, 3], cards: many.map((id, i) => ({ id, used: i % 4 === 3 })) })) };
   out.finale ??= { ...s, finale: 1 };
   out.end = last;
   return out;
 }
 
 async function sizes() {
-  const only = flag('only')?.split('=')[1].split(','), many = flag('seats')?.split('=')[1]; // for a closer look: --only=360x592,1280x672 --seats=2
-  for (const seats of [2].filter((n) => !many || many.includes(n))) { // three and four are measured again when a room holds that many
+  const only = flag('only')?.split('=')[1].split(','), screens = SIZES.filter((s) => !only || only.includes(s.slice(0, 2).join('x'))), many = flag('seats')?.split('=')[1]; // for a closer look: --only=360x592,1280x672 --seats=2
+  for (const seats of [2, 3, 4].filter((n) => !many || many.includes(n))) {
     const g = await bench({ seats, show: [0], calm: true, query: '&names=Ana,Maximiliana Rose,Cem,Ben' }), { root } = g.seats[0], all = scenes(seats), bad = [];
     const client = await g.page.context().newCDPSession(g.page);
-    for (const [width, height, edge = 0] of SIZES.filter((s) => !only || only.includes(s.slice(0, 2).join('x')))) {
+    for (const [width, height, edge = 0] of screens) {
       await g.page.setViewportSize({ width, height });
       await client.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: edge } });
       await g.page.mouse.move(-20, -20);
       for (const [name, state] of Object.entries(all)) {
         await g.page.evaluate((s) => bench.load(s), state);
         await g.page.waitForTimeout(name === 'end' ? 120 : 40);
-        for (const p of await root.evaluate(layout, edge)) bad.push(`${seats} seats, ${width} x ${height}, ${name}: ${p}`);
+        for (const p of await root.evaluate(layout, { edge })) bad.push(`${seats} seats, ${width} x ${height}, ${name}: ${p}`);
         if (name === 'middle' || name === 'crowded') {
           await g.page.keyboard.press('Shift');
           for (const p of await root.evaluate(texts)) bad.push(`${seats} seats, ${width} x ${height}, ${name}: ${p}`);
@@ -590,12 +766,21 @@ async function sizes() {
       for (const id of ['card-0', 'card-1', 'card-2']) { // what stays behind, raising, how often
         await at(g, 0, id).click();
         await g.page.mouse.move(-20, -20);
-        for (const p of await root.evaluate(layout, edge)) bad.push(`${seats} seats, ${width} x ${height}, choice of ${id}: ${p}`);
+        for (const p of await root.evaluate(layout, { edge })) bad.push(`${seats} seats, ${width} x ${height}, choice of ${id}: ${p}`);
         await g.page.keyboard.press('Escape');
       }
+      // What I would pay with: five spices, on five traders.
+      await g.page.evaluate((s) => bench.load(s), { ...some('+111 ^2 11>22'), row: s.row.map((c, i) => ({ ...c, on: [[2, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0], [0, 1, 1, 0], [1, 1, 1, 1], [0, 0, 0, 0]][i] })) });
+      await g.page.waitForTimeout(40);
+      for (const k of [0, 1, 2, 2, 3]) await root.locator(`.cv-mine .cv-piece[data-kind="${k}"]:not(.is-paid)`).first().click();
+      await g.page.mouse.move(-20, -20);
+      if (await lies(g) !== '01223') bad.push(`${seats} seats, ${width} x ${height}, paying: ${await lies(g)} lies on the traders`);
+      for (const p of await root.evaluate(layout, { edge })) bad.push(`${seats} seats, ${width} x ${height}, paying: ${p}`);
+      if (shots && [[360, 592], [1280, 672], [740, 312], [768, 976]].some(([w, h]) => w === width && h === height)) await g.page.screenshot({ path: `${shots}/${seats}-${width}x${height}-paying.png` });
+      await g.page.keyboard.press('Escape');
     }
     assert.deepEqual(bad, [], `${bad.length} things are wrong:\n${bad.slice(0, 1000).join('\n')}`);
-    say(`${seats} seats: ${Object.keys(all).length} tables and 3 choices on ${SIZES.length} screens`);
+    say(`${seats} seats: ${Object.keys(all).length} tables and 4 choices on ${screens.length} screens`);
     await g.close();
   }
 }
@@ -629,9 +814,15 @@ async function hostile() {
   say(`${tables.length} broken tables: nothing runs, nothing breaks, and nothing is left when the game is put away`);
 }
 
+const MANY = readFileSync(new URL('../../dev/harness.html', import.meta.url), 'utf8').includes('seats'); // can a room hold more than two here?
 const PARTS = {
   mouse: () => whole('mouse', { seed: '5', lag: 120 }, ['steady', 'coins']),
   finger: () => whole('finger', { phone: true, seed: '8', opts: { game: 'short' } }, ['builder', 'sprinter']),
+  ...(MANY && {
+    three: () => crowd('three', { seats: 3, seed: '5', lag: 80, gone: 2 }),
+    four: () => crowd('four', { seats: 4, seed: '6', gone: 0, opts: { game: 'short' } }),
+    phones: () => crowd('phones', { seats: 4, phone: true, seed: '9', gone: 1, opts: { game: 'short' } }),
+  }),
   bench: many, moves, keys, calm, sizes, hostile,
 };
 for (const name of wanted) assert.ok(PARTS[name], `no such part: ${name}`);
