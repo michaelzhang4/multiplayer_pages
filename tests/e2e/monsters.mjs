@@ -1319,8 +1319,12 @@ async function layout([gem = 36, button = 34] = []) {
   const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; };
   for (const sign of all('.mm-frost .mm-chip')) { const r = sign.getBoundingClientRect(); for (const n of all('.mm-move__name, .mm-move__words')) if (lines(n).some((q) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 4)) wrong.push(`the frost lies on ${name(n)}`); }
   for (const n of all('button')) { const r = n.getBoundingClientRect(); if (Math.min(r.width, r.height) < button) wrong.push(`${name(n)} is only ${Math.round(r.width)}×${Math.round(r.height)}`); }
-  // A click reaches what one sees there, and nothing empty that lies over it. Only the past turns may do that.
-  for (const n of all('.mm-battle button, .mm-offer button, .is-mine .mm-evolve')) { const r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); if (!n.contains(hit) && !hit?.closest('.mm-history')) wrong.push(`${name(n)} lies under ${hit?.className}`); }
+  // A click reaches what one sees there, and nothing empty that lies over it. Only the past turns may do that. A drawing may not even cover an edge: a click there would evolve the monster in it.
+  for (const n of all('.mm-battle button, .mm-offer button, .is-mine .mm-evolve')) {
+    const r = n.getBoundingClientRect(), at = (x, y) => document.elementFromPoint(r.x + r.width * x, r.y + r.height * y), hit = at(0.5, 0.5);
+    if (!n.contains(hit) && !hit?.closest('.mm-history')) wrong.push(`${name(n)} lies under ${hit?.className}`);
+    for (const [x, y] of [[0.5, 0.15], [0.5, 0.85], [0.12, 0.5], [0.88, 0.5]]) { const edge = at(x, y); if (!n.contains(edge) && edge?.closest('.mm-art')) wrong.push(`an edge of ${name(n)} lies under a drawing`); }
+  }
   for (const n of all('.mm-coin')) { const r = n.getBoundingClientRect(); if (r.width < 22) wrong.push(`a coin of ${r.width}px`); }
   for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-lane, .mm-race__rest, .mm-prize, .mm-venue__race, .mm-venue__gift, .mm-venue__special > span, .mm-card__home, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
   const race = { battle: '.mm-race', pick: '.mm-venue__race' }[root.dataset.phase];
