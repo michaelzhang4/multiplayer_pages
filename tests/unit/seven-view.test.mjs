@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
 import { BONUS, COPIES, FLIP_THREE, FREEZE, GOALS, KINDS, SECOND_CHANCE, SEVEN, TWICE, apply, away, isOver, points, reduce, setup, view } from '../../js/games/seven/logic.js';
 import { vetted } from '../../js/games/seven/vet.js';
-import { SEVENTH, SHOUT, about, cardName, formula, news, question } from '../../js/games/seven/words.js';
+import { SEVENTH, SHOUT, about, breakable, cardName, formula, news, question } from '../../js/games/seven/words.js';
 import { TONE, backSVG, cardSVG, extraText, signSVG } from '../../js/games/seven/art.js';
 import { PALETTE } from '../../js/config.js';
 
@@ -60,7 +60,7 @@ function sane(v, seats) {
   const table = structuredClone(v);
   for (const step of v.last.steps) { // and following it must work, and can be put into words
     apply(table, step);
-    assert.doesNotMatch(news(step, { name: (s) => NAMES[s], me: 0, sum: 0, round: table.round }), /undefined|NaN|null|\[object/);
+    assert.doesNotMatch(news(step, { name: (s) => NAMES[s], me: 0, sum: 0 }), /undefined|NaN|null|\[object/);
   }
 }
 
@@ -98,17 +98,25 @@ test('everything that happens can be said, to whoever it happens and to the othe
   const said = new Set();
   for (const seats of [2, 4]) for (let seed = 0; seed < 40; seed++) wander(seats, seed, (state) => {
     for (const step of state.last.steps) for (const me of step.k === 'win' ? [] : [0, 1]) { // who has won is said by the panel at the end
-      const words = news(step, { name: (s) => NAMES[s], me, sum: 23, round: state.round });
+      const words = news(step, { name: (s) => NAMES[s], me, sum: 23 });
+      said.add(step.k + (step.as ?? '') + (step.card >= FREEZE ? step.card : '') + (step.seat === me));
+      if (step.k === 'round' || (step.k === 'end' && step.seven === null)) { assert.equal(words, '', 'the sign says it already, and once is enough'); continue; }
       assert.ok(words && words.length < 60, words);
       assert.doesNotMatch(words, /undefined|NaN|null|\[object|  /);
       assert.doesNotMatch(words, /\byou (has|is|takes|stays|turns)\b/i, words);
       assert.doesNotMatch(words, /(Anna|Ben|Cleo|Dan) (have|are|take|stay|turn)\b/, words);
-      said.add(step.k + (step.as ?? '') + (step.card >= FREEZE ? step.card : '') + (step.seat === me));
     }
   });
   for (const as of ['new', 'extra', 'chance', 'saved', 'double']) for (const mine of [true, false]) assert.ok([...said].some((s) => s.startsWith(`card${as}`) && s.endsWith(String(mine))), `${as} ${mine}`);
   for (const k of ['give19', 'give20', 'give21', 'drop', 'stay', 'leave', 'back', 'shuffle', 'end', 'round']) assert.ok([...said].some((s) => s.startsWith(k)), k);
   assert.equal(news({ k: 'nonsense' }, { name: String, me: 0 }), '');
+});
+
+test('a long name may be broken in the middle, and nothing else is changed', () => {
+  for (const [name, broken] of [['Ana', 'Ana'], ['Player 2', 'Player 2'], ['Franzisk', 'Franzisk'], ['Bartholomews', 'Bartho-lomews'], ['Maximilian the 2nd', 'Maxim-ilian the 2nd'], ['Константинополь', 'Констант-инополь'], ['一二三四五六七八九十', '一二三四五六七八九十'], ['👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦', '👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦'], ['', '']]) {
+    assert.equal(breakable(name).replaceAll('\u00ad', '-'), broken);
+    assert.equal(breakable(name).replaceAll('\u00ad', ''), name);
+  }
 });
 
 test('how the points come about, in signs, is what the rules count', () => {

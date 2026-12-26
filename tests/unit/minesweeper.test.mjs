@@ -329,9 +329,53 @@ test('it is lost when nobody who is there can open a tile, and only if they have
 });
 
 test('the definition fits the shell', () => {
-  assert.deepEqual(GAMES.find((g) => g.id === 'minesweeper').players, [2, 4]);
+  const [fewest, most] = GAMES.find((g) => g.id === 'minesweeper').players;
+  assert.ok(fewest <= 2 && most === 4, `for ${fewest} to ${most}`);
+  for (let seats = fewest; seats <= most; seats++) assert.equal(setup({ seed: 's', options: {}, startingSeat: 0, seats }).alive.length, seats);
   assert.equal(minesweeper.logic.away, away);
   assert.deepEqual(Object.keys(setup({ seed: 's', options: {}, startingSeat: 1 })).sort(), Object.keys(setup({ seed: 's', options: {}, startingSeat: 1, seats: 4 })).sort());
+});
+
+// ---------------------------------------------------------------- one person alone
+
+const alone = (size, seed) => freeze(setup({ seed, options: { size }, startingSeat: 0, seats: 1 }));
+
+test('alone it is the original: the first click is safe and opens an area, and the first mine ends it', () => {
+  for (const [size, seed] of [['small', 'a'], ['small', 'b'], ['medium', 'a']]) {
+    const s = alone(size, seed);
+    for (let i = 0; i < s.cells.length; i++) {
+      const next = reveal(s, 0, i);
+      assert.deepEqual([next.phase === 'lost', next.alive, next.field[i]], [false, [true], 0]);
+      assert.ok(next.last.opened.length >= 4);
+    }
+    const open = reveal(s, 0, 40), mines = open.field.flatMap((n, i) => (n === MINE ? [i] : []));
+    assert.equal(mines.length, s.mines);
+    for (const i of mines) {
+      const end = reveal(open, 0, i);
+      assert.deepEqual([end.phase, end.alive, end.last.boom, end.safeLeft], ['lost', [false], [i], open.safeLeft]);
+      assert.ok(end.endedAt > end.startedAt);
+      for (const type of ['reveal', 'flag', 'chord']) assert.equal(act(end, 0, { type, i: end.cells.indexOf(HIDDEN), on: true }), end, 'nothing moves any more');
+    }
+    let won = open;
+    while (!isOver(won)) won = reveal(won, 0, won.cells.findIndex((c, i) => c === HIDDEN && won.field[i] !== MINE));
+    assert.deepEqual([won.phase, won.alive, won.safeLeft, won.cells.some(isBoom)], ['won', [true], 0, false]);
+  }
+});
+
+test('alone, a number with all its flags opens the rest, and a wrong flag costs the game', () => {
+  let s = reveal(table(1, '*.*', '...', '...'), 0, 4);
+  s = flag(s, 0, 0);
+  assert.equal(chord(s, 0, 4), s, 'one flag is missing');
+  assert.equal(reveal(s, 0, 0), s, 'a flagged tile stays shut');
+  assert.equal(chord(flag(s, 0, 2), 0, 4).phase, 'won');
+  const end = chord(flag(s, 0, 1), 0, 4);
+  assert.deepEqual([end.phase, end.alive, end.last.boom, end.cells[1]], ['lost', [false], [2], FLAG]);
+});
+
+test('whoever plays alone finds the board as they left it', () => {
+  const s = reveal(alone('small', 'gone'), 0, 40);
+  assert.equal(go(s, 0), s);
+  assert.deepEqual([endsWithout(s, [0]), minesweeper.goOn(s, [0])], [false, null], 'there is nobody who could go on without them');
 });
 
 // ---------------------------------------------------------------- what a click was meant for
@@ -447,10 +491,27 @@ test('a click counts from when the finger came down, however long the page took 
   assert.deepEqual([-1e9, 5e3, 1e9, NaN].map((ms) => at(s, open, 'chord', 6, ms)?.type), Array(4).fill('chord'), 'a browser with another clock: it counts from now');
 });
 
+test('alone every click counts at once, however fast they come', () => {
+  const again = (page) => page.see(freeze(structuredClone(page.state))); // a friend who has come in later may run the room: then it comes back from there
+  const p = screen(0, alone('small', 'aim'));
+  assert.deepEqual(p.open(40), { type: 'reveal', i: 40, o: -1 });
+  while (!isOver(p.state)) {
+    again(p);
+    const i = covered(p.state), clicks = [() => p.flag(i), () => p.flag(i), () => p.open(i)].map((click) => { const action = click(); again(p); return action; });
+    assert.deepEqual(clicks, [{ type: 'flag', i, on: true }, { type: 'flag', i, on: false }, { type: 'reveal', i, o: 40 }]);
+  }
+  assert.equal(p.state.phase, 'won');
+
+  const q = screen(0, flag(flag(table(1, '*.*..', '.....', '.....', '....*'), 0, 0), 0, 2)), cells = [1, 5, 7, 10, 11, 12];
+  assert.ok(q.open(6));
+  again(q);
+  assert.deepEqual(q.chord(6), { type: 'chord', i: 6, o: 0, cells }, 'a double click on a tile');
+});
+
 // ---------------------------------------------------------------- tables from elsewhere
 
-test('the page shows an honest table as it is, with two, three and four', () => {
-  for (const seats of [2, 3, 4]) for (const size of ['small', 'medium']) {
+test('the page shows an honest table as it is, with one to four', () => {
+  for (const seats of [1, 2, 3, 4]) for (const size of ['small', 'medium']) {
     let s = freeze(setup({ seed: `vet ${seats}`, options: { size }, startingSeat: 0, seats }));
     const same = () => { const v = vetted(JSON.parse(JSON.stringify(s)), seats), { n, type, seat, i = null } = s.last; assert.deepEqual(v, { ...Object.fromEntries(Object.keys(v).map((k) => [k, s[k]])), last: { n, type, seat, i } }); };
     same();
@@ -511,7 +572,7 @@ test('random games on every size keep every invariant and replay to the same sta
   const ends = { won: 0, lost: 0 };
   for (const size of ['small', 'medium', 'large', 'marathon', 'custom']) {
     for (let k = 0; k < (size === 'small' ? 40 : 6); k++) {
-      const seed = `${size}${k}`, seats = 2 + (k % 3), { state, log } = play(size, seed, seats);
+      const seed = `${size}${k}`, seats = 1 + (k % 4), { state, log } = play(size, seed, seats);
       ends[state.phase] = (ends[state.phase] ?? 0) + 1;
       const rng = createRng(`fuzz${seed}`);
       let again = setup({ seed, options: { size, w: 5 + rng.int(36), h: 5 + rng.int(26), mines: rng.int(400) }, startingSeat: 0, seats });

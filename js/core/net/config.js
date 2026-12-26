@@ -30,7 +30,7 @@ export const NOSTR_RELAYS = [
  * Relays that also carry the (encrypted) game when a network blocks both direct connections and the MQTT ports.
  * Must accept ephemeral events from anyone. Used sparingly: they are rate limited and run by volunteers.
  */
-export const BACKUP_RELAYS = ['wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social'];
+export const BACKUP_RELAYS = ['wss://relay.ditto.pub', 'wss://relay.primal.net', 'wss://relay.snort.social'];
 
 /** STUN tells a browser its public address so a direct connection can be attempted. Free and stateless. */
 export const ICE_SERVERS = [

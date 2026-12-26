@@ -24,6 +24,7 @@ export function vetted(v, seats = 2) {
   const seat = (s, other = null) => int(s, 0, seats - 1, other), each = (values, fn) => Array.from({ length: seats }, (_, k) => fn(list(values)[k]));
   return {
     phase: ['ready', 'play', 'over'].includes(v?.phase) ? v.phase : 'ready',
+    began: time(v?.began, null),
     ready: v?.ready === true,
     missing: list(v?.missing).slice(0, seats).map((s) => seat(s, 0)),
     table,

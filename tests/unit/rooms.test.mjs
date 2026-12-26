@@ -1007,6 +1007,27 @@ test('he is only refreshing, and at that moment somebody without a name comes in
   agree(u);
 });
 
+test('somebody without a name was taken for him, and he is back a moment later: he has his seat again, and they watch. It does not matter whether his old page could say goodbye', async () => {
+  const nameless = { profile: { name: '', color: null, flag: null } };
+  for (const phone of [false, true]) for (const back of ['refreshed', 'refreshed without a goodbye', ...(phone ? [] : ['his line works again'])]) for (const away of [9000, 14_000]) {
+    const w = await room(1);
+    w.all.push(w.come('Ben', { phone })); await w.run(4000);
+    await w.play();
+    const [ana, ben] = w.all, line = back === 'his line works again';
+    await claims(w, ben, 1);
+    if (line) w.online(ben, false); else w.close(ben, back === 'refreshed');
+    await w.run(300);
+    const cem = w.open('Cem', nameless); await w.run(away - 300);
+    assert.equal(cem.session.seat, 1, 'taken for him');
+    if (line) w.online(ben, true);
+    const now = line ? ben : w.come('Ben', { phone }); await w.run(4000);
+    agree(w);
+    assert.deepEqual([seats(ana, now, cem), phases(now, cem), cem.session.place, cells(now)], [[0, 1, null], ['connected', 'connected'], 2, '.1......'], `${phone ? 'phone' : 'computer'}, ${back}, after ${away} ms`);
+    await claims(w, now, 2);
+    assert.equal(cells(ana), '.11.....', 'and he plays on');
+  }
+});
+
 test('"open in the browser" on a phone: the old page falls silent when the new one comes in, and that is the same person. A friend who comes earlier or later is not', async () => {
   for (const [when, seat] of [[-60_000, null], [-6000, null], [-3000, 1], [0, 1], [4000, 1], [60_000, null]]) { // so long after the phone fell silent
     const w = await room(1), nameless = { profile: { name: '', color: null, flag: null } };
@@ -1103,7 +1124,7 @@ test('which copy counts', () => {
   const c = (at, shared) => ({ at, shared });
   assert.ok(beats(c(100, 0), c(110, 0)) && !beats(c(110, 0), c(100, 0)), 'the later one');
   assert.ok(!beats(c(100, 50), c(100, 50)), 'they are the same');
-  const lines = [c(0, 0), c(100, 0), c(130, 100), c(120, 110), c(140, 110)].flatMap((x) => [-1, 0, 1].map((kind) => ({ ...x, at: x.at + (x.at && kind), kind })));
+  const lines = [c(0, 0), c(100, 0), c(130, 100), c(120, 110), c(140, 110)].flatMap((x) => [-1, 0, 1, 2].map((kind) => ({ ...x, at: x.at + (x.at && kind), kind })));
   for (const x of lines) for (const y of lines) assert.ok(!(beats(x, y) && beats(y, x)), 'one of them at most');
   for (const x of lines) for (const y of lines) for (const z of lines) if (beats(x, y) && beats(y, z)) assert.ok(beats(x, z), `no circles: ${JSON.stringify([x, y, z])}`);
   assert.ok(!beats(c(105, 105), c(130, 100)), 'one alone against two');
@@ -1140,6 +1161,77 @@ test('two have played on together, and a third one alone in another match, with 
   }
 });
 
+test('a match of two that waits for them goes on when both are back, also if a friend and somebody who is new here are in the lobby by then', async () => {
+  const w = await room(3), [ana, ben, cem] = w.all;
+  await w.play(); ana.session.dispatch({ type: 'finish' }); await w.run(); ana.session.toLobby(); await w.run(); // they have played here before
+  w.close(cem); await w.run(3000); await w.play(); await claims(w, ana, 3); await claims(w, ben, 4);
+  const { id } = ana.session.match;
+  w.close(ana); w.close(ben); await w.run(600_000);
+  w.come('Cem'); await w.run(1000); w.come('Dia'); await w.run(60_000);
+  const back = w.come('Ben'); await w.run(1000); w.come('Ana'); await w.run(8000);
+  agree(w);
+  assert.deepEqual([back.session.match?.id, cells(back)], [id, '...01...']);
+});
+
+test('two put their phones away in a match. Two others who come in see how the last evening ended, and close that: it is no move, so the match goes on when the phones are back', async () => {
+  for (const names of [['Ana', 'Ben', 'Cem', 'Dia'], ['Dia', 'Cem', 'Ben', 'Ana']]) {
+    const w = await room(0), all = [];
+    for (const name of names) { all.push(w.come(name)); await w.run(2000); }
+    await w.play(); all[0].session.dispatch({ type: 'finish' }); await w.run(1000);
+    for (const p of all) w.close(p);
+    await w.run(20 * 3_600_000);
+    const two = [w.come(names[0], { phone: true })]; await w.run(2000); two.push(w.come(names[1], { phone: true })); await w.run(3000);
+    two[0].session.toLobby(); await w.run(); await w.play(); await claims(w, two[0], 3); await claims(w, two[1], 4);
+    const { id } = two[0].session.match;
+    for (const p of two) w.freeze(p);
+    await w.run(30_000);
+    const late = [w.come(names[2])]; await w.run(1000); late.push(w.come(names[3])); await w.run(15_000);
+    assert.equal(late[1].session.match?.over, true, 'they see yesterday');
+    late[1].session.toLobby(); await w.run(1000); late[0].session.pick('duo'); await w.run(20_000);
+    assert.deepEqual(late.map((p) => p.session.match), [null, null]);
+    for (const p of two) { await w.wake(p); await w.run(500); }
+    await w.run(8000);
+    agree(w);
+    assert.deepEqual([...two, ...late].map((p) => [p.session.match?.id === id, p.session.seat !== null]), [[true, true], [true, true], [true, false], [true, false]], names.join());
+    assert.equal(cells(two[0]), `...${seats(...two).join('')}...`);
+  }
+});
+
+test('she presses Start in the lobby, and at that moment somebody is back who is in the middle of a match with another one. The line breaks again before his copy is there: she does not begin a new one with him', async () => {
+  for (const ms of [50, 2000, 3500]) {
+    const w = await room(3), [ana, , cem] = w.all;
+    w.cut(ana, w.all[1]); w.cut(ana, cem); await w.run(20_000);
+    const host = w.all.slice(1).find((p) => p.session.isHost);
+    host.session.pick('claim'); host.session.start(); await w.run(); await claims(w, cem, 2); await claims(w, w.all[1], 1);
+    const { id } = cem.session.match, asks = () => w.wire.some((m) => m.from === 'Ana' && JSON.parse(m.text).t === 'pull');
+    w.close(cem, false); w.close(w.all[1]);
+    const ben = w.come('Ben'); await w.run(1000);
+    w.cut(ana, ben, false); await w.until(asks, 5000, 5);
+    assert.deepEqual([asks(), ana.session.isHost, ana.session.match], [true, true, null]);
+    w.cut(ana, ben); await w.run(ms);
+    ana.session.pick('duo'); ana.session.start(); await w.run(5000);
+    assert.equal(ana.session.match, null, `Start after ${ms} ms`);
+    w.cut(ana, ben, false); await w.run(20_000);
+    agree(w);
+    assert.deepEqual([ana, ben].map((p) => p.session.match?.id), [id, id], `Start after ${ms} ms`);
+    assert.equal(cells(ben).replaceAll('.', '').length, 2);
+  }
+});
+
+test('two go on with their match, out of reach of the others. There somebody takes the seat of one of them, who is not here: that is no move, so it does not cost the two what they have done', async () => {
+  const w = await room(3), [ana, ben, cem] = w.all;
+  await w.play(); await claims(w, ben, 1);
+  const dia = w.come('Dia'); await w.run(3000);
+  const apart = (on) => { for (const a of [ana, ben]) for (const b of [cem, dia]) w.cut(a, b, on); };
+  apart(true); await w.run(12_000);
+  await claims(w, ana, 2); await claims(w, ben, 3);
+  dia.session.sit(ben.session.seat); await w.run(1000);
+  assert.deepEqual(seats(ben, dia), [1, 1], 'on her side she plays for him');
+  apart(false); await w.run(15_000);
+  agree(w);
+  assert.deepEqual([cells(ana), cells(cem), seats(ben, dia)], ['.101....', '.101....', [1, null]]);
+});
+
 test('copies: junk, other versions, old ones and too many', () => {
   const known = { palette: ['red'], flags: ['a'] }, gameIds = ['claim'], now = 1_700_000_000_000, day = 24 * 3600 * 1000;
   const clean = (raw) => cleanCopy(raw, { protocol: 7, gameIds, known, now });
@@ -1150,7 +1242,7 @@ test('copies: junk, other versions, old ones and too many', () => {
   assert.deepEqual([...clean({ at: 5, protocol: 7, people, match }).match.done], [['p', 4]]);
   assert.equal(clean({ at: 5, protocol: 6, people, match }).match, null);
   for (const [who, over, at] of [[[{ pid: 'a' }], false, 0], [[{ pid: 'a' }], true, 5], [undefined, false, 0]]) assert.deepEqual([clean({ at: 5, protocol: 7, people: who, match: { ...match, over } }).at], [at], 'a match that goes on has somebody on every seat');
-  for (const bad of [{ seats: [0] }, { seats: [0, 0] }, { seats: [0, 4] }, { game: 'evil' }, { state: 5 }, { id: '' }, { ver: -1 }]) assert.equal(clean({ at: 5, protocol: 7, people, match: { ...match, ...bad } }).match, null, JSON.stringify(bad));
+  for (const bad of [{ seats: [] }, { seats: [4] }, { seats: [0, 0] }, { seats: [0, 7] }, { game: 'evil' }, { state: 5 }, { id: '' }, { ver: -1 }]) assert.equal(clean({ at: 5, protocol: 7, people, match: { ...match, ...bad } }).match, null, JSON.stringify(bad));
   assert.ok(clean({ at: 9e15, protocol: 7 }).at <= now + day, 'a clock that is years ahead');
   const s = memoryStorage(), shelf = createShelf(s, 'r');
   shelf.write({ at: 10, protocol: 7, x: 1 }); shelf.write({ at: 9, protocol: 7, x: 2 });
@@ -1173,6 +1265,17 @@ test('copies: junk, other versions, old ones and too many', () => {
   shelf.clear();
   shelf.write({ at: 20, protocol: 3, who: 'ana' });
   assert.deepEqual([shelf.at(3), shelf.at(4), shelf.at(3, 'ana'), shelf.at(3, 'ben')], [20, 0, 20, 0], 'how new, for which version, and whose');
+  shelf.clear();
+  for (const [copy, stays] of [[{ at: 5, kind: 2 }, 5], [{ at: 9, shared: 9, kind: -1 }, 5], [{ at: 6, kind: 0 }, 6], [{ at: 7, kind: 1 }, 7], [{ at: 6, shared: 4, kind: 1 }, 6], [{ at: 8, shared: 3, kind: 1 }, 6]]) {
+    const { at, shared = 0, kind } = copy;
+    shelf.write({ at, protocol: 3, who: 'ana', shared, kind });
+    assert.equal(shelf.at(3), stays, `${JSON.stringify(copy)}: first of all that they have played, then what two have shared, then the time`);
+  }
+  for (const list of [[[10, 2, 2], [8, 9, 0], 10], [[8, 9, 0], [10, 2, 2], 10], [[10, 2, 2], [12, 9, 0], 12], [[10, 2, 2], [8, 9, 1], 8], [[8, 9, 1], [10, 2, 2], 8]]) {
+    shelf.clear();
+    for (const [at, shared, kind] of list.slice(0, 2)) shelf.write({ at, protocol: 3, who: 'ana', shared, kind });
+    assert.equal(shelf.at(3), list[2], `${JSON.stringify(list)}: a match of one gives way to a match of several, and to what others have done since`);
+  }
   createShelf(noStorage, 'r').write({ at: 1 });
   assert.deepEqual([createShelf(noStorage, 'r').read(), createShelf(noStorage, 'r').at(3)], [null, 0]);
 });
@@ -1231,6 +1334,18 @@ test('Start, pressed while the connection is gone for a moment, counts as soon a
   w.online(ben, true); await w.run(3000);
   agree(w);
   assert.deepEqual(w.all.map((p) => p.session.match?.game), ['secret', 'secret', 'secret']);
+});
+
+test('the phone of whoever runs the room sleeps for a moment. What somebody chooses meanwhile, or that they press Start, counts when it is awake again', async () => {
+  for (const asleep of [2000, 8000, 9500, 30_000]) for (const starts of [false, true]) {
+    const w = await room(3), [host, ben] = roles(w);
+    w.freeze(host); await w.run(asleep);
+    ben.session.pick('secret');
+    if (starts) ben.session.start();
+    await w.run(300); await w.wake(host); await w.run(4000);
+    agree(w);
+    assert.deepEqual(w.all.map((p) => (starts ? p.session.match?.game : p.session.lobby.game)), ['secret', 'secret', 'secret'], `${starts ? 'Start' : 'a game'} after ${asleep} ms`);
+  }
 });
 
 test('Start, and whoever runs the room vanishes while the game is loading: the next one goes on with it', async () => {

@@ -1,7 +1,7 @@
 // One room from connecting to leaving: transport, session, and which screen is on (lobby, game, bench or a message).
 import { PALETTE } from '../../config.js';
 import { GAMES } from '../../games/registry.js';
-import { el, render } from '../dom.js';
+import { arrange, el, render } from '../dom.js';
 import { getWish } from '../profile.js';
 import { createSession } from '../session.js';
 import { createTalk } from '../talk.js';
@@ -9,14 +9,15 @@ import { modal, toast } from '../ui.js';
 import { createAttention } from './attention.js';
 import { createBench } from './bench.js';
 import { createChat } from './chat.js';
-import { env, goTo, reloadFresh } from './env.js';
+import { env, goTo } from './env.js';
+import { reloadFresh } from './fresh.js';
 import { flagIcon, flagsReady, flagStyles } from './flags.js';
 import { runMatch } from './game.js';
 import { howToPlay } from './guide.js';
 import { icon } from './icons.js';
 import { beSomebodyElse, forgetRoom, identify, keepIdentity } from './identity.js';
-import { copyLink } from './invite.js';
-import { loadGame, playersOf } from './loader.js';
+import { copyLink, invite } from './invite.js';
+import { hasBots, loadGame, playersOf } from './loader.js';
 import { createLobby } from './lobby.js';
 import { createReactions, float } from './reactions.js';
 import { play } from './sound.js';
@@ -35,7 +36,7 @@ const messageScreen = (title, text, actions) => el('main', { class: 'page messag
 /** @param {{ signal: AbortSignal, after: number, reopen: (after?: number) => void }} o  after: this page counts as opened later than that, see session.js */
 export async function openRoom(app, code, { signal, after, reopen }) {
   render(app, messageScreen('Opening the room…', 'One moment.', []));
-  const { pid, wanted } = identify(code), home = { label: 'Go home', testid: 'go-home', run: () => goTo(null) };
+  const { pid, wanted, alone, fresh } = identify(code), home = { label: 'Go home', testid: 'go-home', run: () => goTo(null) };
   await flagsReady;
   if (signal.aborted) return undefined;
 
@@ -55,9 +56,9 @@ export async function openRoom(app, code, { signal, after, reopen }) {
   }
 
   const session = createSession({
-    transport, room: code, pid, wanted, after, first: env.role ? env.role === 'host' : null, phone: matchMedia('(pointer: coarse)').matches,
+    transport, room: code, pid, wanted, after, alone: alone || fresh, first: env.role ? env.role === 'host' : null, phone: matchMedia('(pointer: coarse)').matches,
     profile: getWish(), loadGame, palette: PALETTE.map((c) => c.hex), flags: flagStyles().map((f) => f.id),
-    gameIds: GAMES.map((g) => g.id), seatsOf: playersOf, storage: local, seed: env.seed,
+    gameIds: GAMES.map((g) => g.id), seatsOf: playersOf, hasBots, storage: local, seed: env.seed,
   });
   const talk = createTalk({ session, storage: tab });
   const debug = { session, transport, talk, api: null, state: null };
@@ -72,6 +73,8 @@ export async function openRoom(app, code, { signal, after, reopen }) {
   const since = new Map(); // seat -> when that player was gone
   const attention = createAttention();
   const nameOf = (place) => session.people[place]?.name ?? 'Somebody';
+  const isSolo = () => alone && session.people.every((p) => !p || p.me);                               // it was made to play alone, and nobody else has come in
+  const mates = () => session.players.filter((p) => p.seat !== session.seat && !p.bot && !p.left);      // the other people in the match
 
   // The screens change, what is said stays: these three live as long as the room.
   const reactions = createReactions(talk), chat = createChat({ session, talk });
@@ -92,21 +95,26 @@ export async function openRoom(app, code, { signal, after, reopen }) {
   const showMessage = (title, text, actions) => show(() => { render(view, messageScreen(title, text, actions)); return { kind: 'message' }; });
 
   const showLobby = () => show(() => {
-    const lobby = createLobby({ session, code, reactions, chat, onLeave: leave });
+    const lobby = createLobby({ session, code, isSolo, reactions, chat, onLeave: leave });
     render(view, lobby.head, lobby.node);
     return { kind: 'lobby', shows: lobby.shows, destroy: lobby.destroy };
   });
 
   /** Others are playing, and I came too late for this one. */
-  const showBench = (match) => show(() => {
-    const bench = createBench({ session, match, reactions, chat, nameless: !getWish().name, onLeave: leave });
-    render(view, bench.head, bench.node);
-    return { kind: 'bench', destroy: bench.destroy };
-  });
+  function showBench(match) {
+    const field = screen?.field, typing = field && field === document.activeElement;
+    show(() => {
+      const bench = createBench({ session, match, reactions, chat, field, onLeave: leave });
+      render(view, bench.head, bench.node);
+      return { kind: 'bench', field: bench.field, destroy: bench.destroy };
+    });
+    if (typing) field.focus();
+  }
 
   const showMatch = (match) => show(() => {
-    const bar = createTopbar({ session, reactions, chat, onHelp: () => howToPlay(match.game), onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
-    const banner = el('div', { class: 'banner', role: 'status', 'data-testid': 'partner-away', hidden: true });
+    const bar = createTopbar({ session, isSolo, reactions, chat, onHelp: () => howToPlay(match.game), onInvite: () => invite(code), onRestart: restart, onLobby: () => running?.api.lobby(), onLeave: leave });
+    const banner = el('div', { class: 'banner', role: 'status', 'data-testid': 'partner-away', hidden: true }), goOn = el('button', { type: 'button', class: 'btn btn--small btn--primary', 'data-testid': 'go-on' });
+    const link = el('button', { type: 'button', class: 'btn btn--small banner-copy', title: 'Copy link again', 'aria-label': 'Copy link again', 'data-testid': 'banner-copy', onclick: () => copyLink(code) }, icon('copy'), el('span', {}, 'Copy link again'));
     const prompt = el('div', { class: 'prompt panel', role: 'alertdialog', 'aria-label': 'Restart?', 'data-testid': 'ask', hidden: true });
     const board = el('div', { class: 'game-root', dataset: { game: match.game, seats: match.seats } });
     render(view, bar.node, banner, el('main', { class: 'stage' }, board, prompt));
@@ -114,7 +122,7 @@ export async function openRoom(app, code, { signal, after, reopen }) {
     let quiet = false;
     board.addEventListener('mp:seat', (e) => { if (e.detail?.seat === session.seat) attention.turn(e.detail.mark === 'turn', quiet); });
     const run = runMatch({ root: board, session, match, onState: (s, info) => { debug.state = s; quiet = info.initial; queueMicrotask(() => { quiet = false; }); running?.reword?.(); } });
-    running = { ...run, banner, prompt, reword: null };
+    running = { ...run, banner, link, goOn, prompt, reword: null };
     debug.api = run.api;
     since.clear();
     missed.clear();
@@ -135,11 +143,11 @@ export async function openRoom(app, code, { signal, after, reopen }) {
 
   async function restart() {
     if (!session.match) return;
-    if (!session.match.over && session.partnerOnline) {
-      const partner = session.players[session.other];
+    const others = mates();
+    if (!session.match.over && (session.partnerOnline || !others.length)) {
       const yes = await modal({
-        title: 'Restart this game?', body: `${partner ? `${partner.name} has` : 'Everybody has'} to agree before a new one is set up.`,
-        actions: [{ label: 'Keep playing', value: false }, { label: 'Ask to restart', value: true, primary: true, testid: 'confirm-restart' }],
+        title: 'Restart this game?', body: others.length ? `${others.length === 1 ? `${others[0].name} has` : 'Everybody has'} to agree before a new one is set up.` : 'This one is not kept.',
+        actions: [{ label: 'Keep playing', value: false }, { label: others.length ? 'Ask to restart' : 'Restart', value: true, primary: true, testid: 'confirm-restart' }],
       });
       if (!yes) return;
     }
@@ -150,9 +158,9 @@ export async function openRoom(app, code, { signal, after, reopen }) {
     const { match } = session, playing = match && match.seat !== null && !match.over;
     if (session.partnerOnline || match) {
       const yes = await modal({
-        title: 'Leave the room?',
-        body: !playing ? 'You can come back with the same link.' : match.seats === 2 ? 'This ends the match. If you want to go on with it another time, just close the page.' : 'The others can go on without you. You can come back with the same link.',
-        actions: [{ label: 'Stay', value: false }, { label: 'Leave room', value: true, danger: true, testid: 'confirm-leave' }],
+        title: isSolo() ? 'Leave this game?' : 'Leave the room?',
+        body: !playing ? 'You can come back with the same link.' : match.seats === 2 || !mates().length ? 'This ends the match. If you want to go on with it another time, just close the page.' : 'The others can go on without you. You can come back with the same link.',
+        actions: [{ label: 'Stay', value: false }, { label: isSolo() ? 'Leave' : 'Leave room', value: true, danger: true, testid: 'confirm-leave' }],
       });
       if (!yes) return;
     }
@@ -172,7 +180,7 @@ export async function openRoom(app, code, { signal, after, reopen }) {
     for (const { seat } of gone) if (!since.has(seat)) since.set(seat, now);
     if (!running) return;
     const isNews = session.players.length === 2 || session.match.over; // that somebody has left. Otherwise it goes on without them in a moment
-    const { banner } = running, missing = gone.filter((p) => (p.left && isNews) || now - since.get(p.seat) >= AWAY_MS);
+    const { banner, link, goOn } = running, missing = gone.filter((p) => (p.left && isNews) || now - since.get(p.seat) >= AWAY_MS);
     const able = missing.filter((p) => session.canGoOn(p.seat)), ready = able.filter((p) => p.left || now - since.get(p.seat) >= GO_ON_MS);
     const waits = [...gone.filter((p) => !missing.includes(p)).map((p) => AWAY_MS - now + since.get(p.seat)), ...able.filter((p) => !ready.includes(p)).map((p) => GO_ON_MS - now + since.get(p.seat))];
     if (waits.length) bannerTimer = setTimeout(paintBanner, Math.min(...waits) + 20);
@@ -181,14 +189,12 @@ export async function openRoom(app, code, { signal, after, reopen }) {
     if (!missing.length) return;
     const [left, away] = [true, false].map((x) => missing.filter((p) => p.left === x).map((p) => p.name));
     const text = [left.length && `${names(left)} left the room.`, away.length && `${names(away)} ${are(away.length)} not connected.`, session.players.length === 2 && !session.match.over && 'The game stays as it is.'];
-    const goOn = ready.length > 0 && el('button', { type: 'button', class: 'btn btn--small btn--primary', 'data-testid': 'go-on', onclick: () => { for (const p of ready) session.goOn(p.seat); } });
-    if (goOn) {
+    if (ready.length) {
+      goOn.onclick = () => { for (const p of ready) session.goOn(p.seat); };
       running.reword = () => { goOn.textContent = running.goOnText(ready.map((p) => p.seat)) ?? `Go on without ${ready.length > 1 ? 'them' : names(ready.map((p) => p.name))}`; };
       running.reword();
     }
-    render(banner, el('span', {}, text.filter(Boolean).join(' ')),
-      el('button', { type: 'button', class: 'btn btn--small banner-copy', title: 'Copy link again', 'aria-label': 'Copy link again', 'data-testid': 'banner-copy', onclick: () => copyLink(code) }, icon('copy'), el('span', {}, 'Copy link again')),
-      goOn);
+    arrange(banner, [el('span', {}, text.filter(Boolean).join(' ')), link, ...(ready.length ? [goOn] : [])]); // the buttons stay the same ones: somebody may be pressing one of them
   }
 
   /** `auto` in the address: start as soon as enough people are here, once. */
@@ -197,6 +203,7 @@ export async function openRoom(app, code, { signal, after, reopen }) {
     if (!auto || session.match || session.people.filter((p) => p?.connected).length < env.seats) return;
     session.pick(env.auto);
     if (env.opts) session.setOptions(env.auto, env.opts);
+    if (env.bots) session.setBots(env.auto, env.bots);
     session.start();
   }
 
@@ -282,7 +289,7 @@ export async function openRoom(app, code, { signal, after, reopen }) {
   let said = null; // the message that is on
   session.on('status', (s) => {
     if (outdated) return; // keep that message until somebody is here with the same version
-    const what = messages[s.phase] && !(s.phase === 'failed' && session.match) ? s.phase : null; // a running game stays on screen, with a note who is missing
+    const what = messages[s.phase] && !(s.phase === 'failed' && (session.match || isSolo())) ? s.phase : null; // a running game stays on screen, with a note who is missing. And whoever plays alone needs nobody
     if (what && what !== said) messages[what](s);
     else if (!what && screen?.kind === 'message') backToRoom();
     said = what;

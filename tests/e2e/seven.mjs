@@ -32,14 +32,15 @@ async function newPage(t, { width, height, touch = false, calm = false }) {
 }
 
 const FRAMES = ['host', 'guest', 'third', 'fourth'];
-/** Two to four players in the harness: one page, so none of them is a tab in the background that the browser slows down. */
-async function open(t, { seats = 2, seed = 's1', lag = 0, goal = '100', width = seats > 2 ? 470 : 700, height = 640, ...how } = {}) {
+/** One to four players in the harness: one page, so none of them is a tab in the background that the browser slows down. Bots take the seats after them. */
+async function open(t, { seats = 2, bots = 0, seed = 's1', lag = 0, goal = '100', width = seats > 2 ? 470 : 700, height = 640, ...how } = {}) {
   const page = await newPage(t, { width: seats * width, height, ...how });
-  await page.goto(`${base}/dev/harness.html?game=seven&seats=${seats}&seed=${seed}&lag=${lag}&opts=${encodeURIComponent(JSON.stringify({ goal }))}`);
+  await page.goto(`${base}/dev/harness.html?game=seven&seats=${seats}&seed=${seed}&lag=${lag}&opts=${encodeURIComponent(JSON.stringify({ goal, ...(bots && { seats: seats + bots }) }))}`);
   await page.addStyleTag({ content: `nav { display: none !important; } body { overflow: hidden; } main { display: block !important; position: relative; padding: 0 !important; }
     iframe { position: absolute; top: 0; left: 0; width: ${width}px !important; height: ${height}px !important; border: 0 !important; border-radius: 0 !important; } ${FRAMES.map((name, i) => `#${name} { left: ${i * width}px; }`).join(' ')}` });
   const g = { page, lag, frames: [], names: ['Ana', 'Ben', 'Cem', 'Dia'], gone: new Set() };
   for (let seat = 0; seat < seats; seat++) await seated(g, seat);
+  if (bots) g.names = await g.frames[0].evaluate(() => window.__mp.api.players.map((p) => p.name));
   return g;
 }
 /** Somebody closes their page, and later they open it again. */
@@ -139,15 +140,30 @@ async function move(g, s, bot = 'gut', by = press) {
 /** The bench: these hands lie there, these cards come next, and it is seat 0's turn. */
 const table = (g, hands, next = [], more = {}) => g.page.evaluate(({ hands, next, more, COPIES }) => {
   const s = structuredClone(bench.state), all = COPIES.flatMap((n, card) => Array(n).fill(card)), take = (card) => { const i = all.indexOf(card); if (i < 0) throw new Error(`no card ${card} left`); all.splice(i, 1); return card; };
-  const full = Array.from({ length: s.seats }, (_, seat) => ({ cards: [], extras: [], chance: false, kept: [], got: [], double: null, out: null, ...hands[seat] }));
+  const full = Array.from({ length: s.seats }, (_, seat) => ({ cards: [], extras: [], chance: false, kept: [], got: [], double: null, out: null, ...hands[seat] })), steps = more.steps ?? [];
   for (const h of full) { [...h.cards, ...h.extras, ...h.kept, ...h.got].forEach(take); if (h.chance) take(21); if (h.double !== null) take(h.double); }
   const pile = next.map(take).reverse(), used = more.empty ? all.splice(0) : [], left = Array(22).fill(0);
   delete more.empty;
+  delete more.steps;
   for (const card of [...all, ...pile]) left[card]++;
-  bench.set({ ...s, phase: 'play', turn: 0, ask: null, todo: [], won: null, winner: null, hands: full, pile: [...all, ...pile], used, left, ...more, last: { n: s.last.n + 1, type: 'card', seat: 0, at: Date.now() - 9000, steps: [] } });
+  bench.set({ ...s, phase: 'play', turn: 0, ask: null, todo: [], won: null, winner: null, hands: full, pile: [...all, ...pile], used, left, ...more, last: { n: s.last.n + 1, type: 'card', seat: 0, at: Date.now() - 9000, steps } });
   return bench.state;
 }, { hands, next, more, COPIES });
 const box = (n) => n.boundingBox();
+/** The bots play by themselves until a person has something to do: the state then, which stays as it is until somebody presses something. */
+async function upToUs(g, n = 0) {
+  for (const end = Date.now() + 90000; ; await pause(25)) {
+    const s = await now(g, n);
+    if (s.phase !== 'play' || (s.ask?.seat ?? s.turn) < g.frames.length) return s;
+    if (Date.now() > end) assert.fail(`no bot moves after event ${s.last.n}: ${JSON.stringify(s.last)}`);
+  }
+}
+/** Whoever of us has to do something does it. Then the bots go on, and the state is the one after them. */
+async function andOn(g, s) {
+  const seat = s.phase === 'pause' ? screensOf(g)[s.last.n % screensOf(g).length] : s.ask?.seat ?? s.turn, act = s.phase === 'pause' ? { type: 'next' } : choose(s, seat, 'gut');
+  await press(g, seat, { card: 'more', stay: 'stay', next: 'next', give: `give-${act.to}` }[act.type]);
+  return upToUs(g, s.last.n + 1);
+}
 
 // ---------------------------------------------------------------- the parts
 
@@ -327,7 +343,7 @@ const PARTS = {
     await press(g, 0, 'more');
     s = await shows(g, await now(g, s.last.n + 1));
     assert.deepEqual([s.hands[0].cards, s.hands[0].chance, s.hands[0].out, s.turn], [[5, 11], false, null, 1], 'both cards are gone, and it goes on');
-    assert.equal(await id(g, 1, 'news').textContent(), 'A second 11: the Second Chance saves Ada');
+    assert.equal(await id(g, 1, 'news').textContent(), 'Two 11s: the Second Chance saves Ada');
     s = await table(g, [{ cards: [5, 11, 1, 2, 3, 4], extras: [TWICE, 14] }, { cards: [9, 10] }, { cards: [12, 6], out: 'bust', double: 12 }], [0], { score: [10, 20, 30] });
     await shows(g, s);
     await press(g, 0, 'more');
@@ -672,6 +688,52 @@ const PARTS = {
   async 'three on my own page, and one of them goes and comes back'(t) { await group(t, 3, 'three', 160); },
   async 'four on my own page, and one of them goes and comes back'(t) { await group(t, 4, 'four', 160); },
 
+  async 'one person against three bots: a whole match on a phone, and another one'(t) {
+    const g = await open(t, { seats: 1, bots: 3, seed: 'bots', width: 390, height: 844, touch: true });
+    let s = await shows(g, await upToUs(g)), rested = false, clicks = 0;
+    assert.equal(s.seats, 4);
+    assert.deepEqual(await g.frames[0].evaluate(() => window.__mp.api.players.map((p) => p.bot)), [false, true, true, true]);
+    assert.equal(new Set(g.names).size, 4, `everybody has a name of their own: ${g.names}`);
+    const flags = await g.frames[0].evaluate(() => window.__mp.api.players.map(({ seat, flag }) => [flag === 'bot', ...[`.g-seven [data-testid="seat-${seat}"] .sb-flag svg`, `[data-testid="player-${seat}"] svg`].map((sel) => document.querySelector(sel)?.innerHTML)]));
+    for (const [seat, [head, here, there]] of flags.entries()) { assert.equal(head, seat > 0, 'three heads of robots, and my flag'); assert.ok(here && here === there, 'the same as in the bar'); }
+    const waits = [];
+    while (s.phase !== 'over') {
+      if (s.phase === 'pause' && !rested) { rested = true; await pause(3500); assert.deepEqual(await now(g), s, 'no bot ends the break'); }
+      const at = Date.now(), before = s;
+      s = await shows(g, await andOn(g, s));
+      clicks++;
+      if (before.phase === 'play' && s.phase === 'play' && s.round === before.round && s.last.n > before.last.n + 1 && !before.ask) waits.push(Date.now() - at);
+    }
+    const mean = Math.round(waits.reduce((a, b) => a + b, 0) / waits.length);
+    t.note(`${s.score.join(', ')} after ${s.round} rounds and ${clicks} clicks of mine. From one of my turns to the next: ${mean} ms on average, ${Math.max(...waits)} at most`);
+    assert.ok(mean < 7000, 'nobody waits for long');
+    await ends(g, s);
+    await pause(900); await snap(g, 'bots-over');
+    await g.frames[0].locator('[data-testid="play-again"]').click();
+    await g.frames[0].waitForFunction((names) => window.__mp.state.phase !== 'over' && window.__mp.state.last.n < 9 && window.__mp.api.players.map((p) => p.name).join() === names, g.names.join(), { timeout: 20000 });
+    s = await shows(g, await upToUs(g));
+    assert.deepEqual([s.score, s.round, s.first], [[0, 0, 0, 0], 1, 1], 'against the same ones, and now the next one starts');
+    for (let i = 0; i < 3; i++) s = await shows(g, await andOn(g, s));
+  },
+
+  async 'two people and two bots: whoever runs the game closes their page, and the bots go on'(t) {
+    const g = await open(t, { seats: 2, bots: 2, seed: 'bots2', lag: 40, goal: '200', width: 470 });
+    let s = await shows(g, await upToUs(g));
+    for (let i = 0; i < 5; i++) s = await shows(g, await andOn(g, s));
+    const runs = () => Promise.all([0, 1].map((seat) => (g.gone.has(seat) ? false : g.frames[seat].evaluate(() => window.__mp.session.isHost)))), who = (await runs()).indexOf(true), other = 1 - who;
+    while (!(s.phase === 'play' && (s.ask?.seat ?? s.turn) === other)) s = await shows(g, await andOn(g, s));
+    await closes(g, who);
+    for (const end = Date.now() + 30000; !(await runs())[other]; await pause(50)) assert.ok(Date.now() < end, 'the other page runs the game');
+    // My move, and then it is up to a bot or to whoever has gone. The bots know what to do on this page as well
+    const { n } = s.last, bots = () => g.frames[other].evaluate(() => { const { last, turn, ask, phase } = window.__mp.state; return { n: last.n, seat: last.seat, up: phase === 'play' ? ask?.seat ?? turn : null }; });
+    const act = choose(s, other, 'gut');
+    await press(g, other, { card: 'more', stay: 'stay', give: `give-${act.to}` }[act.type]);
+    for (const end = Date.now() + 30000; ; await pause(50)) { const at = await bots(); if (at.n > n && (at.up === null || at.up < 2)) break; assert.ok(Date.now() < end, `the bots go on: ${JSON.stringify(at)}`); }
+    await returns(g, who);
+    s = await shows(g, await upToUs(g, n + 1));
+    for (let i = 0; i < 5 && s.phase !== 'over'; i++) s = await shows(g, await andOn(g, s));
+  },
+
   async 'a host that sends nonsense, and then the truth again'(t) {
     const g = await bench(t, { seats: 3, show: [0, 1], lag: 0 });
     const s = await shows(g, await table(g, [{ cards: [5, 11] }, { cards: [9, 10] }, { cards: [12] }], [7]));
@@ -721,6 +783,35 @@ const PARTS = {
         const wrong = await g.page.evaluate(scene === 'over' ? crowdedAtTheEnd : crowded);
         bad.push(...wrong.map((what) => `${w} × ${h}, ${seats} players, ${scene}: ${what}`));
         if (shots && (only || w === 360 || w === 1280)) await snap(g, `size-${w}x${h}-${seats}-${scene}`);
+        looked++;
+      }
+      await g.page.context().close();
+    }
+    t.note(`${looked} screens`);
+    assert.deepEqual(bad, []);
+  },
+
+  async 'names of up to twelve letters can be read to the end, on every phone, for two, three and four'(t) {
+    const LISTS = ['Ana,Ben,Cem,Dia', 'Player 1,Player 2,Player 3,Player 4', 'Franzisk,Wilhelma,Hermione,Gwendoly', 'Bartholomews,Christabelle,Montgomeryan,MAXIMILIANUS'].map((list) => list.split(','));
+    const SIZES = [[360, 592], [390, 796], [430, 884], [844, 342]]; // 360 × 640, 390 × 844, 430 × 932 and 844 × 390, without the bar of the page
+    const HANDS = [{ cards: [5, 11] }, { cards: [9, 10, 3], extras: [14, 17] }, { cards: [12, 1], chance: true }, { cards: [8, 7], extras: [13, 16] }];
+    const bad = [], only = flag('size')?.split(',').map((size) => size.split('x').map(Number));
+    let looked = 0;
+    for (const [w, h] of only ?? SIZES) for (const seats of [2, 3, 4]) {
+      const g = await bench(t, { seats, show: [0], w, h, lag: 0, width: w, height: h }), hands = HANDS.slice(0, seats), all = hands.map((_, seat) => seat), last = seats - 1;
+      const scenes = [
+        ...all.map((seat) => [`the turn of ${seat}`, hands, { turn: seat, steps: [{ k: 'card', seat, card: 12, as: 'saved' }] }]), // the longest of the news
+        ['a Freeze', [{ cards: [5, 11], kept: [FREEZE] }, ...hands.slice(1)], { ask: { seat: 0, card: FREEZE, to: all } }],
+        ['the break', hands.map((hand, seat) => (seat === last ? { cards: [9], out: 'bust', double: 9 } : { ...hand, out: 'stay' })), { phase: 'pause', turn: null, won: all.map(() => 0), steps: [{ k: 'card', seat: last, card: 9, as: 'double' }, { k: 'end', won: all.map(() => 0), seven: null }] }],
+      ];
+      for (const names of LISTS) for (const [scene, there, more] of scenes) {
+        await g.page.evaluate((names) => bench.players.forEach((p, seat) => { p.name = names[seat]; }), names);
+        await table(g, there, [], more);
+        await pause(90);
+        const wrong = [...await g.page.evaluate(crowded), ...await g.page.evaluate(cutNames)], said = await id(g, 0, 'news').textContent(), sign = await id(g, 0, 'sign').textContent();
+        if (scene === 'the break') { if (sign !== 'Round over' || said !== `Two 9s: ${names[last]} is bust`) wrong.push(`the break says "${sign}" and "${said}"`); } // that it is over is said once, and below it why
+        bad.push(...wrong.map((what) => `${w} × ${h}, ${seats} players, ${names[1]}, ${scene}: ${what}`));
+        if (shots) await snap(g, `names-${w}x${h}-${seats}-${names[1].length}-${scene.replaceAll(' ', '-')}`);
         looked++;
       }
       await g.page.context().close();
@@ -825,6 +916,25 @@ function crowded() {
   const you = sb.querySelector('.is-me .sb-name');
   if (you.scrollWidth > you.clientWidth + 1) wrong.push(`"You" is cut: ${you.scrollWidth} in ${you.clientWidth}`);
   for (const b of all('.sb-btn')) if (rect(b).height < 43 || rect(b).width < 60) wrong.push(`${name(b)} is only ${rect(b).width.toFixed(0)} × ${rect(b).height.toFixed(0)}`);
+  return [...new Set(wrong)];
+}
+/** Runs in the page: what cannot be read to the end. A word stands on one line, and only a name on a button may be broken in the middle. */
+function cutNames() {
+  const sb = document.querySelector('.g-seven'), wrong = [], range = document.createRange(), texts = document.createTreeWalker(sb.querySelector('.sb-layout'), NodeFilter.SHOW_TEXT);
+  for (let n; (n = texts.nextNode());) {
+    const at = n.parentElement, on = at.closest('.sb-name, .sb-sign, .sb-news, .sb-count, .sb-btn');
+    if (!on || !n.data.trim() || !on.checkVisibility({ checkVisibilityCSS: true }) || (on.matches('.sb-news') && sb.matches('.is-asked'))) continue; // then the question has its place
+    const lines = (from, to) => { range.setStart(n, from); range.setEnd(n, to); return [...range.getClientRects()].filter((r) => r.width > .5); }, count = (rects) => new Set(rects.map((r) => Math.round(r.top))).size, all = lines(0, n.length);
+    for (let box = at; box !== sb.parentElement; box = box.parentElement) {
+      if (getComputedStyle(box).overflowX === 'visible' && !box.matches('.sb-btn, .sb-text')) continue;
+      const b = box.getBoundingClientRect(), out = all.find((r) => r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 3 || r.bottom > b.bottom + 3);
+      if (out) { wrong.push(`"${n.data}" is cut: ${Math.round(out.left)} to ${Math.round(out.right)} in ${Math.round(b.left)} to ${Math.round(b.right)} of ${box.dataset.testid ?? box.className}`); break; }
+    }
+    if (count(all) > (on.matches('.sb-name, .sb-count, .sb-btn:not(.sb-btn--name)') ? 1 : on.matches('.sb-news') ? 3 : 2)) wrong.push(`"${n.data}" has ${count(all)} lines`);
+    if (!on.matches('.sb-btn')) for (const word of n.data.matchAll(/\S+/g)) if (count(lines(word.index, word.index + word[0].length)) > 1) wrong.push(`"${word[0]}" is broken on ${on.className}`);
+  }
+  const { width, height } = sb.getBoundingClientRect(), sign = sb.querySelector('.sb-sign'), size = parseFloat(getComputedStyle(sign.querySelector('.sb-fit > span') ?? sign).fontSize), least = height > width ? Math.max(21, Math.min(.064 * width, .044 * height)) : 21;
+  if (sb.matches('[data-turn="me"]') && size < least - .1) wrong.push(`"${sign.textContent}" is only ${size} px high, and not ${least.toFixed(1)}`);
   return [...new Set(wrong)];
 }
 /** The same at the end: the panel is there, inside, and covers neither cards nor scores. */

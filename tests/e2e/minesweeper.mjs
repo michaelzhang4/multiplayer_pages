@@ -1,4 +1,4 @@
-// Co-op minesweeper with two, three and four players in real browser frames.
+// Minesweeper with one, two, three and four players in real browser frames.
 //   node tests/e2e/minesweeper.mjs [--url=http://localhost:5104] [--lag=0,150] [--shots=<dir>] [--only=<part of a name>]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -562,15 +562,60 @@ const scenarios = {
     await g.close();
   },
 
-  async 'once: three and four in every window, with the longest names'() {
+  /** On the page without a network: for what happens there it makes no difference who runs the room. */
+  async 'once: one person alone plays the original, and nothing there is meant for others'() {
+    for (const [w, h, phone] of [[1280, 672, false], [390, 780, true]]) {
+      const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: phone, isMobile: phone }), page = await context.newPage();
+      page.on('pageerror', (e) => problems.push(e.stack));
+      const cell = (i) => page.locator(`[data-cell="${i}"]`), state = () => page.evaluate(() => bench.state), text = (id) => page.evaluate((id) => document.querySelector(`[data-testid="${id}"]`).textContent, id);
+      const opens = (i) => (phone ? cell(i).tap() : cell(i).click()), mode = (name) => page.locator(`[data-testid=mode-${name}]`).tap();
+      const flags = async (i) => { if (!phone) return cell(i).click({ button: 'right' }); await mode('flag'); await cell(i).tap(); await mode('open'); };
+      const forOthers = () => page.evaluate(() => [...document.querySelectorAll('[class*=mpo-], .ms-draw-tools, .ms-lives, .ms-mark, .ms-soul, .is-last, .is-ghost')].map((x) => x.getAttribute('class')));
+      const begin = async (seed) => {
+        await page.goto(`${base}/tests/e2e/pages/minesweeper.html?seats=1&w=${w}&h=${h}&seed=${seed}&opts=${encodeURIComponent(JSON.stringify({ size: 'small' }))}`);
+        await page.waitForFunction(() => window.bench);
+        await opens(40);
+        const s = await state();
+        assert.deepEqual([s.phase, s.alive, s.last.opened.length > 3], ['playing', [true], true]);
+        return s;
+      };
+      const ends = async (title, rest) => {
+        await page.waitForSelector('[data-testid=result]');
+        assert.deepEqual([await text('result-title'), rest.test(await page.locator('.result-sub').innerText())], [title, true]);
+        assert.deepEqual([await forOthers(), await page.evaluate(() => [bench.marks.length, bench.sounds.filter((s) => s.name === 'ghost').length])], [[], [0, 0]]);
+        if (shots) await page.screenshot({ path: `${shots}/alone-${w}-${title.replaceAll(' ', '-').toLowerCase()}.png` });
+      };
+
+      const mines = minesOf(await begin('alone'));
+      if (!phone) await page.keyboard.press('d');
+      assert.deepEqual([await forOthers(), await text('ms-status')], [[], '']);
+      await flags(mines[0]);
+      assert.equal(await text('mines-left'), '9');
+      await opens(mines[0]);
+      assert.deepEqual([(await state()).phase, await cell(mines[0]).getAttribute('data-state')], ['playing', 'flag'], 'a flagged tile stays shut');
+      if (shots) await page.screenshot({ path: `${shots}/alone-${w}.png` });
+      await opens(mines[1]);
+      await page.waitForFunction(() => document.querySelector('[data-testid=ms-status]').textContent === 'You\'re out.');
+      assert.deepEqual(await forOthers(), [], 'no ghost comes out of the mine');
+      await ends('You hit a mine', /^\d+ safe tiles? to go\. Time \d+:\d\d\.$/);
+      assert.equal(await page.locator('[data-state=mine]').count(), mines.length - 2);
+
+      for (let s = await begin('again'); s.phase === 'playing'; s = await state()) await opens(hiddenSafe(s)[0]);
+      await ends('You cleared it', /^Time \d+:\d\d\.$/);
+      assert.deepEqual([await text('ms-status'), await text('mines-left')], ['Cleared.', '0']);
+      await context.close();
+    }
+  },
+
+  async 'once: one, three and four in every window, with the longest names'() {
     const names = ['Maximilian-Alexa', 'Wolfgang Amadeus', 'WWWWWWWWWWWWWWWW', 'Christopher Mars'];
-    for (const [seats, w, h, phone = false] of [[4, 360, 592, true], [3, 360, 592, true], [4, 360, 300, true], [4, 412, 860, true], [4, 667, 327, true], [4, 820, 1130, true], [4, 784, 720], [3, 1024, 700], [4, 1159, 640], [4, 1280, 672], [4, 2560, 1392]]) for (const size of [360, 1159, 2560].includes(w) && h !== 300 ? ['medium', 'marathon'] : ['medium']) {
+    for (const [seats, w, h, phone = false] of [[4, 360, 592, true], [3, 360, 592, true], [4, 360, 300, true], [4, 412, 860, true], [4, 667, 327, true], [4, 820, 1130, true], [4, 784, 720], [3, 1024, 700], [4, 1159, 640], [4, 1280, 672], [4, 2560, 1392], [1, 360, 592, true], [1, 667, 327, true], [1, 820, 1130, true], [1, 784, 720], [1, 1280, 672]]) for (const size of [360, 1159, 2560].includes(w) && h !== 300 ? ['medium', 'marathon'] : ['medium']) {
       const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: phone, isMobile: phone }), page = await context.newPage();
       page.on('pageerror', (e) => problems.push(e.stack));
       await page.goto(`${base}/tests/e2e/pages/minesweeper.html?seats=${seats}&show=0&w=${w}&h=${h}&seed=fit&names=${encodeURIComponent(names.join())}&opts=${encodeURIComponent(JSON.stringify({ size }))}`);
       await page.waitForFunction(() => window.bench);
-      const start = await page.evaluate(() => { const at = Math.floor(bench.state.h / 2) * bench.state.w + 3; bench.act(2, { type: 'reveal', i: at }); return bench.state; });
-      for (const scene of ['play', 'news', 'ghost', 'waiting', 'waiting for all', 'last', 'won', 'lost', 'nobody']) {
+      const start = await page.evaluate(() => { const at = Math.floor(bench.state.h / 2) * bench.state.w + 3; bench.act(Math.min(2, bench.players.length - 1), { type: 'reveal', i: at }); return bench.state; });
+      for (const scene of seats === 1 ? ['play', 'won', 'lost'] : ['play', 'news', 'ghost', 'waiting', 'waiting for all', 'last', 'won', 'lost', 'nobody']) {
         const bad = await page.evaluate(async ([scene, start]) => {
           const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)), { MINE, HIDDEN } = bench.logic, n = start.alive.length, mines = start.field.flatMap((v, i) => (v === MINE ? [i] : []));
           bench.players.forEach((_, seat) => bench.connected(seat, true));
@@ -586,7 +631,7 @@ const scenarios = {
           if (scene === 'waiting') { die(0, 1, ...others.slice(2)); bench.connected(2, false); }
           if (scene === 'waiting for all') { die(0); others.forEach((seat) => bench.connected(seat, false)); }
           if (scene === 'last') die(...others);
-          if (scene === 'won') { die(1); while (bench.state.phase === 'playing') bench.act(0, { type: 'reveal', i: bench.state.cells.findIndex((c, i) => c === HIDDEN && bench.state.field[i] !== MINE) }); }
+          if (scene === 'won') { die(...others.slice(0, 1)); while (bench.state.phase === 'playing') bench.act(0, { type: 'reveal', i: bench.state.cells.findIndex((c, i) => c === HIDDEN && bench.state.field[i] !== MINE) }); }
           if (scene === 'lost') die(0, ...others);
           if (scene === 'nobody') { die(0, 1); others.slice(1).forEach((seat) => bench.away(seat, true)); }
           await wait(scene === 'ghost' ? 1700 : 120);

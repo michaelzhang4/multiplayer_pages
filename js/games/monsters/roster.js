@@ -149,7 +149,7 @@ export const ROSTER = {
   voidling: {
     names: ['Voidling', 'Gulpulsar', 'Oblivore'],
     moves: [
-      { name: 'Gulp', cost: { C: 4 }, does: [{ hit: 2 }, { clear: 'area', n: 2 }], fx: 'hole' },
+      { name: 'Gulp', cost: { C: 6 }, does: [{ hit: 8 }, { clear: 'area', n: 2 }], fx: 'hole' },
       { name: 'Event Horizon', cost: { C: 12 }, does: [{ hit: 4, feast: 2 }], fx: 'horizon' },
     ],
     evolve: [{ clear: 'colour', gem: 'C' }],

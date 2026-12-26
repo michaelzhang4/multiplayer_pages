@@ -14,7 +14,8 @@ export const env = {
   opts: parse(q.get('opts')),
   seed: q.get('seed'),
   seat: /^[0-3]$/.test(q.get('seat') ?? '') ? Number(q.get('seat')) : null, // the place I would like
-  seats: Math.min(4, Math.max(2, Number(q.get('seats')) || 2)),               // `auto` waits for so many people
+  seats: Math.min(4, Math.max(1, Number(q.get('seats')) || 2)),               // `auto` waits for so many people
+  bots: Math.min(3, Math.max(0, Number(q.get('bots')) || 0)),                  // and then starts with so many bots
 };
 
 export const CODE_LENGTH = 12;
@@ -32,16 +33,6 @@ export const roomFromHash = () => (/[#&]r=/.test(location.hash) ? parseCode(loca
 
 /** Invite link: this page without its query. */
 export const roomLink = (code) => `${location.origin}${location.pathname}#r=${code}`;
-
-/**
- * Reload with the newest files. A plain reload may serve scripts from the browser cache, where GitHub Pages lets them
- * stay for ten minutes, so fetch everything this page uses again first.
- */
-export async function reloadFresh() {
-  const files = new Set(performance.getEntriesByType('resource').map((e) => e.name).filter((url) => url.startsWith(location.origin)));
-  await Promise.allSettled([...files].map((url) => fetch(url, { cache: 'reload' })));
-  location.reload();
-}
 
 /** Go to a room (or home with null), keeping dev parameters. Going home replaces the entry: Back must not reopen a room we left. */
 export function goTo(code) {

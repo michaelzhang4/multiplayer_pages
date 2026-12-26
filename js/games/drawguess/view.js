@@ -465,7 +465,10 @@ export function mount(root, api) {
   function update(raw, info = {}) {
     const was = model, s = read(raw, seats.length);
     // The partner's page coming back brings everything once more. If it is still the same drawing, the brush stays where it is.
-    const same = !!was && was.tag === s.tag && was.phase === s.phase && was.d === s.d, first = !was || was.tag !== s.tag || (info.initial && !same);
+    const same = !!was && was.tag === s.tag && was.phase === s.phase && was.d === s.d;
+    // Has just the drawing on my easel ended meanwhile, because somebody's page was asleep? Then I see how, as always.
+    const ended = !!was && was.tag === s.tag && was.phase === 'draw' && s.wall.length === was.wall.length + 1 && s.wall.at(-1).d === was.d;
+    const first = !was || was.tag !== s.tag || (info.initial && !same && !ended);
     model = s;
     ink.follow({ tag: s.tag, drawing: s.phase === 'draw' ? { d: s.d, by: s.artist } : null, wall: s.wall.map((w) => ({ d: w.d, by: w.artist })) }, info.initial === true);
     const news = !first && s.last.n > was.last.n, { last } = s, turned = !was || was.phase !== s.phase || was.artist !== s.artist || was.total !== s.total;

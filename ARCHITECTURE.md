@@ -1,6 +1,6 @@
 # Architecture
 
-Games for two to four on a static site. No build step, no backend, no accounts, no stats.
+Games for up to four people on a static site. No build step, no backend, no accounts, no stats.
 Somebody opens a room and sends the link, and whoever has it can play. Everything is plain ES modules served from the repo root by GitHub Pages.
 
 This document is the **contract** between modules. If code and contract disagree, fix one of them in the same change.
@@ -12,6 +12,7 @@ index.html                 entry point (all URLs relative: the site lives under 
 css/tokens.css             design tokens (names are contract)
 css/app.css                shell styles + shared component classes
 js/main.js                 boot
+js/start.js                beside it: starts the site again if old and new files do not fit together, see "Versions"
 js/config.js               APP_NAME, player colour palette, PROTOCOL (see "Versions")
 js/core/rng.js             seeded RNG (deterministic)            createRng(seed), randomId()
 js/core/dom.js             el(), render(), clamp()
@@ -22,6 +23,7 @@ js/core/clips.js           which effect plays which recording in sounds/*.wav (s
 js/core/session.js         who is in a room, which page runs it, and the match they play, see "Rooms" and "Sync"
 js/core/copy.js            what every page keeps of its room, and which of two copies counts
 js/core/people.js          the four places: names, colours and flags, no two alike
+js/core/bots.js            who sits on the seats that nobody takes: their names and colours, see "Bots"
 js/core/values.js          checks for what other pages send, and the hash of a state
 js/core/talk.js            reactions, stickers and chat between the pages, see "Talk"
 js/core/emoji.js           the emoji on offer, and the check that something is one
@@ -36,25 +38,29 @@ js/core/net/old.js         tells pages from before rooms were for four that they
 js/vendor/*                pre-bundled third-party code, committed (never hand-edited)
 js/games/registry.js       list of games: one line per game
 js/games/_template/        smallest complete game for two, copy it to start a new one (listed only with ?debug=1)
-js/games/_cards/           smallest complete game for two to four, with hidden cards and somebody who is gone (listed only with ?debug=1)
+js/games/_cards/           smallest complete game for two to four, with hidden cards, bots, and somebody who is gone (listed only with ?debug=1)
 js/games/<id>/index.js     game definition (default export)
 js/games/<id>/logic.js     pure rules: no DOM, no Date, no Math.random; runs in Node
 js/games/<id>/view.js      rendering + input
 js/games/<id>/guide.js     the pages of "How to play"
+js/games/<id>/bot.js       what a bot does next, in games that have one
 js/games/<id>/style.css    styles, every selector scoped under .g-<id>
 dev/serve.mjs              static dev server        node dev/serve.mjs 5173 [--prefix=/multiplayer_pages]
-dev/harness.html           two to four players side by side in one page (one iframe each, local transport)
+dev/harness.html           one to four people side by side in one page (one iframe each, local transport), and up to three bots
 tests/unit/*.test.mjs      node --test. world.mjs has the pages of a room in virtual time: they find, lose and leave each other in any order. storm.mjs makes up
-                           whole evenings of that kind by itself: node tests/unit/storm.mjs 1 2000, and with `sleep` at the end for phones that fall
-                           asleep. net-storm.mjs does the same with the real connection underneath
+                           whole evenings of that kind by itself: node tests/unit/storm.mjs 1 2000, with `sleep` at the end for phones that fall
+                           asleep, and with `bots` or `botssleep` for one to four people against bots. net-storm.mjs does the same with the real
+                           connection underneath. bot-play.mjs plays whole matches with a bot on every seat, measures what they cost and lets
+                           two kinds of them play against each other
 tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site,
-                           rooms.mjs is about three and four in a room, guide.mjs reads every guide, sound.mjs measures how loud every
+                           rooms.mjs is about one, three and four in a room, also with bots, guide.mjs reads every guide, sound.mjs measures how loud every
                            effect is, hover.mjs and comeback.mjs check what is said about hovering and about a partner who comes back
                            below, in every game, comeback.mjs also the ways back into a room from other tabs and browsers, over the
                            relays in broker.mjs, net.mjs is about the connection, some of it over the public relays, talk.mjs is about
                            reactions, stickers and chat, also through a relay with a packet limit, iphone.mjs imitates an iPhone: the clock and
                            the camera over the page, and Safari's rules for sound,
-                           loading.mjs refuses files, as the server does it now and then
+                           loading.mjs refuses files, as the server does it now and then, release.mjs has old files in the cache of the browser and
+                           new ones on the server. With --webkit it runs in the engine of Safari
 tests/fixtures/*           pictures with a place, a camera or a text hidden in them, and a writer of moving GIFs
 ```
 
@@ -62,7 +68,7 @@ tests/fixtures/*           pictures with a place, a camera or a text hidden in t
 
 1. Create `js/games/<id>/` with `index.js`, `logic.js`, `view.js`, `style.css`.
 2. Add one entry to `js/games/registry.js`.
-3. Open `dev/harness.html?game=<id>` to play all seats, with `&seats=3` or `4` if more than two can play.
+3. Open `dev/harness.html?game=<id>` to play all seats, with `&seats=3` or `4` if more than two can play. `&seats=1&bots=3` is one person against three bots.
 
 ### Registry entry (light, loaded up front)
 
@@ -70,7 +76,8 @@ tests/fixtures/*           pictures with a place, a camera or a text hidden in t
 { id: 'minesweeper', name: 'Minesweeper', icon: '💣', players: [2, 4], load: () => import('./minesweeper/index.js') }
 ```
 
-`players` says how few and how many can play it. Without it a game is for exactly two. The lobby offers whatever works with everybody who is in the room.
+`players` says how few and how many can play it. Without it a game is for exactly two, and with `[1, 4]` one can play it alone. `bots: true`: bots may take the
+seats that people leave free, see "Bots". The lobby offers whatever works with everybody who is in the room.
 
 ### Game definition (default export of `js/games/<id>/index.js`)
 
@@ -79,7 +86,7 @@ export default {
   id: 'minesweeper',
   styles: new URL('./style.css', import.meta.url).href,   // loaded before mount()
   predict: true,          // see "Sync"
-  options: [              // rendered by the lobby; either player may edit
+  options: [              // rendered by the lobby; everybody may change them
     { key: 'size', label: 'Board', type: 'select', default: 'medium',
       choices: [{ value: 'small', label: 'Small', hint: '9×9 · 10 mines' }] },
     { key: 'w', label: 'Width', type: 'range', min: 8, max: 40, step: 1, default: 20, showIf: (o) => o.size === 'custom' },
@@ -88,6 +95,7 @@ export default {
   guide: () => import('./guide.js'),   // the pages of "How to play", see "Guide"
   logic: { setup, reduce, view, isOver, away },
   goOn: (state, seats) => null,        // optional, see "Somebody is gone"
+  bot: () => import('./bot.js'),       // only with `bots: true` in the registry, see "Bots"
   mount(root, api) { return { update(state, info) {}, destroy() {} }; },
 };
 ```
@@ -122,7 +130,7 @@ export default [
 ### Logic (pure, synchronous, deterministic)
 
 ```ts
-setup({ seed: string, options: object, startingSeat: number, seats: 2 | 3 | 4 }) => state   // seats are 0 … seats-1
+setup({ seed: string, options: object, startingSeat: number, seats: 1 | 2 | 3 | 4 }) => state   // seats are 0 … seats-1. As many as `players` allows
 reduce(state, action, { seat: number, now: number }) => state  // SAME reference if illegal or no-op
 view(state, seat) => redactedState                             // only used when predict === false
 isOver(state) => boolean
@@ -132,7 +140,7 @@ away(state, seat, gone: boolean, { now: number }) => state     // only for games
 - State is plain JSON (no `undefined`, `Map`, `Set`, typed arrays, class instances).
 - Never mutate the incoming state. Never throw on bad actions: validate everything, return the same reference.
 - `now` is the clock of the room in ms. It is the only time source allowed in logic.
-- `options` arrive already defaulted, but clamp numeric ranges anyway.
+- `options` arrive already defaulted, but clamp numeric ranges anyway. No option is called `seats`: that is where the lobby keeps how many sit at the table.
 - Keep `state.last = { n, type, seat, ... }` where `n` increases by one per applied action. Views play sounds/animations when
   `n` grows. A predicted action and its confirmation carry the same `n`, so effects never fire twice.
 
@@ -147,13 +155,39 @@ back, `away(state, seat, false)` follows, and he plays on.
 - `goOn(state, seats)` in `index.js` can give the button other words, if going on without these seats means more than usual, for example that the game
   ends. `state` is what this page is shown. `null` keeps the usual words.
 
+### Bots
+
+Bots are opponents, for games in which people play against each other. In a game that is played together nobody is replaced by one. They play like a friend
+who knows the game well: weaker than an expert because they do not count cards and look no further than their own move, never because they play badly on
+purpose. There is one level. This is what a game has to bring. How many there are, where they sit and who asks them is the business of the room, see "Rooms".
+
+```js
+// js/games/<id>/bot.js: pure like logic.js, no DOM, no Date, no Math.random. It never throws, changes nothing it is given, and runs in Node
+/** What this seat does next, or null if there is nothing for it to do now. */
+export default function bot(state, seat, { random, options, now, since }) { return null /* or */ || { action, after }; }
+```
+
+- `state` is what a person on this seat is shown: `view(state, seat)`, or the state itself with `predict`. If there is anything in it that nobody can see on
+  the screen, the order of a pile for example, the bot leaves it alone.
+- `random()` gives 0 to 1, and for the same position always the same row of numbers. A bot has no memory: the same position, the same answer. Another page may
+  have to go on in the middle of a thought, and it comes to the same move.
+- `action` goes through `reduce()` like that of a person, `after` so many ms after `since`, the moment this position began. `now` is the clock of the room.
+  Whenever the state changes before that, the bot is asked again, and what it had in mind is forgotten.
+- The page that runs the room asks, once after each change, one bot after the other, each in a task of its own. So a question must be cheap: 1 ms on average.
+- A bot has no page. Nothing in a match may wait for an answer from there: what a person would have to confirm, the bot answers with an action.
+- How a round has ended stays there until a person goes on. No bot does that, somebody may still be reading.
+- What `reduce()` does not take is written to the console, and that bot is not asked again before something changes.
+- `js/games/_cards/bot.js` is the smallest one. `tests/unit/bot-play.mjs` plays whole matches with them in no time, and `bot-games.test.mjs` plays every game
+  in a real room, with people who come and go.
+
 ### `api` (given to `mount`)
 
 ```ts
 api.seat: number                // me, 0 … seats-1
-api.other: 0 | 1                // the partner. Only for two: a game that more can play never uses it
-api.players: Player[]           // live, one per seat of the match: { seat, name, color, flag, connected, left, passed }
+api.other: 0 | 1 | null         // the partner, or the bot in their place. Only with two seats: a game that more can play never uses it
+api.players: Player[]           // live, one per seat of the match: { seat, name, color, flag, connected, left, passed, bot }
                                 // left: gone on purpose. passed: the match goes on without them for now, see "Somebody is gone"
+                                // bot: always connected, and its flag is the head of a robot. Nothing is sent to it, see "Bots"
 api.options                     // options of this match
 api.round: number               // 1, 2, 3… increases with each rematch
 api.dispatch(action)            // submit an action as my seat
@@ -237,7 +271,12 @@ and it has nothing to do with seats. When it goes, another page takes over withi
 - Everybody comes to the same answer who should run it (`rank`): the newest copy first, then rather a computer than a phone, then whoever is here longest.
 - **What two people have seen together must not disappear because somebody went on alone.** So of two copies the one counts that two of those who play have
   shared last (`shared`), and after that the later one (`beats` in `copy.js`). Every page tells the host how much it has (`got`), so the host knows what
-  only its own screen has shown so far, and passes it on (`pong`). A room where nobody has ever played gives way to what an old tab remembers of it.
+  only its own screen has shown so far, and passes it on (`pong`). A room where nobody has ever played gives way to what an old tab remembers of it, and
+  it never replaces a match in the storage.
+- To come in, to sit down or to close a result is no move: it makes a copy newer by a hair, so it never beats what others have done elsewhere, or a match
+  that waits for them. The same goes for what a bot does, or it would undo what a person has done meanwhile on another page.
+- What one person plays alone gives way as soon as others have played in the room after that, but not to an old evening they remember, and not to a lobby
+  in which they only sit (`sharedBeside`).
 - A new host first asks for every copy that counts more than its own. Until it has looked at those, nobody is told how things stand. A copy is only as new
   as the match in it: whoever has heard that a match has begun, but does not have it yet, does not claim to know the latest.
 - Nobody tells a phone that it was asleep, and whoever ran the room before still thinks so. Every page has a pulse of its own: if that has stood still, it
@@ -255,27 +294,49 @@ seats.
 - The newest page of a person counts. The older one says "Your seat is open somewhere else", and "Play here" brings it back. Two people at one browser
   press "Join as another player" there.
 - Whoever comes back gets their seat. In another browser nobody knows them, so the same name is the same person. Without a name they are the one who is
-  missing, if exactly one is, after 6 seconds, and they give the seat back if the real one returns within 15. Otherwise they sit on the bench and can
-  say "I am Ann".
+  missing, if exactly one is, after 6 seconds, and they give the seat back if the real one returns within 15. A phone that only wakes up does not count for
+  that: it fell silent because somebody has pressed "open in the browser" there. Otherwise they sit on the bench and can say "I am Ann".
 
-**The bench.** Whoever comes in during a match sees what is played and by whom, can chat, and takes part in the next one. For those who play nothing
-happens, except for a line that says who is here. If a seat is empty, somebody on the bench can take it.
+**The bench.** Whoever comes in during a match sees what is played and by whom, can chat, and takes part in the next one. Whoever has no name yet can say it
+there. For those who play nothing happens, except for a line that says who is here. If a seat is empty, or a bot sits on it, somebody on the bench can take it.
+
+**One person.** A room of one is a room like any other, and its link works. "Play alone" on the start page makes one, and this browser remembers what it
+is for (`identity.js`). As long as nobody else has ever been in it there is nobody to wait for: the page runs the room at once, also without a connection,
+the lobby has only the games that one person can play, and there is no chat and no mark about the connection. When somebody comes in it is an ordinary
+room for good.
+
+**Bots in a room.** In some games they take the seats that nobody has. They belong to the match and not to the room, which has four places for people: in
+`match.seats` the numbers from 4 on are bots (`bots.js`). They have no page, they are never away, and they are never the host.
+- How many there are is a part of the lobby, like an option of the chosen game. It is kept as the number of seats at the table, so whoever comes in takes the
+  seat of a bot, and with friends there is none unless somebody wants one. Whoever takes the seat of a bot in the middle of a match keeps it: if they leave,
+  no bot comes back.
+- Start and "Play again" carry how many bots were on the button, and there are never more than that. If they are meant for somebody who is only refreshing the
+  page, no bot takes that seat.
+- The host asks them (`think`) and carries out what they do, like every other move. Only on its page do they have anything in mind. If another page has to take
+  over it asks again, and they begin to think from that moment on. The same goes for a page that was asleep.
+- They stand still while nobody who plays is looking. Every page says with its pings whether it is in the background. Browsers slow down the timers of such a
+  page, so if it runs the room for others, their messages wake the bots, too.
+- A bot is no witness: what somebody plays alone is never `shared`. Yet it is not lost when a friend comes in who remembers a later evening than this browser
+  does. If nothing is running in that copy, the match of the one who plays goes on. A match that waits for both of them comes first.
 
 **When somebody is gone.**
 
 | | in a match of two | in a match of three or four |
 |---|---|---|
 | closed the page, lost the connection | the match waits, for as long as it takes | the same, and after 15 seconds "Go on without Ben" |
-| pressed "Leave room" | the match is over for both, the other one is in the lobby | it goes on without them by itself. When fewer than two are left it is over |
+| pressed "Leave room" | the match is over for both, the other one is in the lobby | it goes on without them by itself. When fewer than two are left, bots included, it is over |
 | comes back | goes on where they were | plays again from now on |
+
+One person alone, or against bots only, has nobody who would go on without them. The match waits until they open the room again, unless they press "Leave".
 
 Start and "Play again" wait up to 15 seconds for somebody who has only just gone. Most likely they are refreshing the page, and it is meant for the same people.
 
 Leaving a match of two is final for that match, also for the copy of a phone that was asleep at that moment (`ended`). A match that is over stays on the
 screen until somebody presses a button: people look at the result together, and one of them always leaves first. The link stays good in every case.
 
-**How many can play** stands in the registry (`players`). With three or four people, a game for two is closed and says "2 players" on its box, and the
-others stand first. The game that was chosen stays chosen when somebody comes in.
+**How many can play** stands in the registry (`players`, `bots`). The box of a game says how many people that means: "2 players", or "1–2 players" where a
+bot can take the other seat. With three or four people, a game for two is closed, and the others stand first. The game that was chosen stays chosen when
+somebody comes in.
 
 ## Sync
 
@@ -299,6 +360,20 @@ Browsers keep files from GitHub Pages for about ten minutes, so after a deploy f
 exchanged, everybody is asked to refresh, and the session emits `version`. The Refresh button fetches every file again past the browser cache. A match of
 another version is not taken over, because its state may not fit the rules of today; the people, the chosen game and its options stay. If the files of the
 connection do not fit the rest, a page fetches everything again by itself, once: they are the last to load, so they can be older in the cache.
+
+Old and new files also meet in one browser. A refresh only asks for `index.html` again and takes the rest out of the cache, and what it asks for later
+may be older than what it has. Two things look after that:
+
+- `js/start.js` runs beside `main.js`. If the site could not start, it fetches everything again and starts once more. If that does not help it says so, with
+  a button. On the start page it also asks the server for `js/config.js`, and does the same if the `PROTOCOL` in there is higher: only in the first five
+  seconds, and only if nobody has clicked or typed. By itself it does this once in ten minutes, never in a room for being old, and never where the browser
+  cannot remember that it has.
+- For ten minutes after a browser has first run a new `PROTOCOL`, the files of a game are fetched again before it opens (`js/core/shell/fresh.js`). If they
+  have not changed that is one short answer for each, and if there is no answer at all the game opens after three seconds with what there is.
+
+`start.js` can be ten minutes old itself, or the only new file. So it imports nothing at the top, hardly ever changes, and counts on four things that have to
+stay as they are: `js/main.js` starts the site, `js/config.js` says `PROTOCOL = <number>`, `js/core/shell/fresh.js` exports `reloadFresh(may)`, and `#app` is
+empty until the site is there.
 
 Pages from before rooms were for four speak another language. `js/core/net/old.js` answers them just far enough that they ask to be
 refreshed. The new pages go on, and their lobby says that such a page is open somewhere.
@@ -379,11 +454,11 @@ Everything travels as `session.tell(kind, payload)`, beside the messages of the 
 
 - `./` home. `./#r=<code>` a room.
 - Dev query params: `?net=local|auto|p2p|relay`, `&role=host|guest` (which of two pages runs the room, if both can), `&cid=<person>`, `&name=<name>`,
-  `&seat=0…3` (the place I would like), `&lag=<ms>` (local transport), `&auto=<gameId>` (starts it once `&seats=2…4` are in), `&opts=<json>`,
-  `&seed=<seed>`, `&debug=1` (exposes `window.__mp`).
+  `&seat=0…3` (the place I would like), `&lag=<ms>` (local transport), `&auto=<gameId>` (starts it once `&seats=1…4` people are in, with `&bots=0…3`),
+  `&opts=<json>`, `&seed=<seed>`, `&debug=1` (exposes `window.__mp`).
 - `window.__mp = { session, transport, talk, api, state }` in debug: `state` is always the latest state passed to `update`.
 - `dev/harness.html?game=<id>&seats=4&lag=80&seed=1&opts={...}` embeds one page per player (`?role=host&cid=A&seat=0`, `?role=guest&cid=B&seat=1` …). ✕ closes one,
-  ↻ refreshes it, or opens it again with the link.
+  ↻ refreshes it, or opens it again with the link. `&seats=1&bots=3` is one person against three bots.
 
 ## Overlay (`js/core/overlay.js`)
 

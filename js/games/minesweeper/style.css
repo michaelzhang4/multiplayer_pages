@@ -169,7 +169,7 @@
   .g-minesweeper .ms-status { font-size: 13px; }
   .g-minesweeper .ms-tools { flex-wrap: nowrap; gap: 4px; padding: 3px 2px 6px; }
   .g-minesweeper .ms-modes { flex-wrap: nowrap; }
-  .g-minesweeper .ms-modes .ms-mode, .g-minesweeper .ms-tools .mpo-pen { flex-direction: column; gap: 1px; min-width: 48px; min-height: 44px; padding: 3px 4px; font-size: 11px; line-height: 1.2; }
+  .g-minesweeper:not(.is-alone) .ms-modes .ms-mode, .g-minesweeper .ms-tools .mpo-pen { flex-direction: column; gap: 1px; min-width: 48px; min-height: 44px; padding: 3px 4px; font-size: 11px; line-height: 1.2; }
   .g-minesweeper .ms-tools .mpo-pen { border-radius: 9px; }
   .g-minesweeper .ms-tools :is(.mpo-tools, .mpo-extra) { gap: 0; }
   .g-minesweeper:is([data-phase='won'], [data-phase='lost']) .ms-tools { display: none; } /* room for the result */

@@ -89,8 +89,8 @@ const loop = (x, y, r) => Array.from({ length: 27 }, (_, i) => { const a = -1.9 
 
 export default [
   {
-    title: 'One board for everybody',
-    text: 'You play on the same board at the same time, without turns. You win together when every tile without a mine is open.',
+    title: 'Clear the board',
+    text: 'Open every tile without a mine. With friends you all play on the same board at the same time, without turns.',
     art: () => scene(board(PLAY, 40, 35, 50) + pointer(70, 168) + ben(352, 96)),
   },
   {
@@ -106,32 +106,32 @@ export default [
   },
   {
     title: 'Flag the mines',
-    text: 'Right-click a tile, or hold it on a phone. A flagged tile cannot be opened, and each of you has your own flag.',
+    text: 'Right-click a tile, or hold it on a phone. A flagged tile cannot be opened, and everybody has their own flag.',
     art: () => scene(mouse(66, 72) + board(['.'], 130, 24, 96) + pointer(184, 78) + arrow(250, 72, 306, 72) + board(['a'], 332, 24, 96)
       + phone(66, 198) + board(['.'], 130, 150, 96) + put(TAP_SVG, 178, 198, 62, '#ffc65c') + arrow(250, 198, 306, 198) + board(['b'], 332, 150, 96)),
   },
   {
     title: 'Open around a number',
-    text: 'Click a number that has all its flags to open the tiles around it. Everybody\'s flags count, and a wrong one can cost your life.',
+    text: 'Click a number that has all its flags to open the tiles around it. All flags count, and a wrong one can cost your life.',
     art: () => scene(board(['a..', '.ob', '...'], 24, 43, 61) + pointer(128, 147) + arrow(220, 135, 256, 135) + board(['aoo', 'oob', 'ooo'], 273, 43, 61, 4)),
   },
   {
-    title: 'One life each',
-    text: 'Hit a mine and you become a ghost: you can no longer open or flag. You still watch, point and draw while the game goes on.',
+    title: 'You have one life',
+    text: 'Hit a mine and you are out. Alone that ends the game, but with friends you stay as a ghost who can watch, point and draw.',
     art: () => scene(board(['...', '.A.', '...'], 24, 51, 56) + arrow(206, 135, 246, 135)
       + `<g class="ms-guide-ghost">${put(GHOST_SVG, 312, 118, 122)}</g>` + label(312, 218, 'You', { color: COLOR[0], size: 22 })
       + put(HEART_SVG, 420, 124, 72, COLOR[1]) + label(420, 218, 'Ben', { color: COLOR[1], size: 22 })),
   },
   {
     title: 'Draw on the board',
-    text: 'Press D or Draw, then drag. Everybody sees every line, and it fades after a few seconds unless you pin it.',
+    text: 'With friends, press D or Draw, then drag. Everybody sees every line, and it fades after a few seconds unless you pin it.',
     art: () => scene(board(PLAY.slice(0, 3), 40, 20, 50) + ink(loop(365, 96, 32), 0) + ink([402, 84, 405, 74, 415, 69, 426, 75, 426, 87, 416, 95, 415, 105], 0, [415, 117]) + put(CURSORS.pen, 388, 50, 38)
       + '<rect x="172" y="200" width="136" height="50" rx="12" fill="#ffc65c"/>' + `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="--mpo-me:currentColor">${put(ICONS.pen, 198, 225, 28, '#231800')}</g>`
       + '<text x="241" y="232" text-anchor="middle" font-size="21" font-weight="600" fill="#231800" style="font-family:var(--font-body)">Draw</text><rect x="272" y="211" width="26" height="28" rx="5" fill="none" stroke="#231800" stroke-width="1.500"/><text x="285" y="231.500" text-anchor="middle" font-size="18" font-weight="600" fill="#231800" style="font-family:var(--font-mono)">D</text>'),
   },
   {
-    title: 'Win or lose together',
-    text: 'You win when every safe tile is open, even if only one of you is left. You lose when all of you have hit a mine.',
+    title: 'Win or lose',
+    text: 'You win when every safe tile is open, even if only one of you is left. You lose when nobody is left.',
     art: () => scene('<path d="M240 22V248" stroke="#fff" opacity=".1" stroke-width="2"/>'
       + board(['oooo', 'aooo', 'ooob', 'oooo'], 44, 22, 38) + put(HEART_SVG, 62, 224, 42) + tick(120, 224, 1.3) + put(GHOST_SVG, 178, 224, 44, COLOR[1])
       + board(['..o.', '.Ao.', '.o.B', '....'], 284, 22, 38) + put(GHOST_SVG, 302, 224, 44) + cross(360, 224, 1.3) + put(GHOST_SVG, 418, 224, 44, COLOR[1])),

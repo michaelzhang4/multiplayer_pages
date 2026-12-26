@@ -1,11 +1,12 @@
 // Seven or Bust on the screen: a pile, the card that has just been turned up, and one row of cards for everybody. The host says what is, and the steps of its
 // last event say how it came about: `table` is what is shown, and it follows them one by one, with the same function the rules use. A card is turned up at a
 // moment by the host's clock, so everybody sees it at once. The big moments are large words at the row of whoever it happens to, and nobody waits for them.
-import { clamp, el, render } from '../../core/dom.js';
+import { clamp, el } from '../../core/dom.js';
 import { flagSVG } from '../../core/flags.js';
 import { BONUS, COPIES, FLIP_THREE, FREEZE, SECOND_CHANCE, SEVEN, apply, canStay, points } from './logic.js';
 import { TONE, backSVG, cardSVG, extraText, signSVG } from './art.js';
-import { SEVENTH, SHOUT, about, cardName, formula, news, question, standing } from './words.js';
+import { SEVENTH, SHOUT, about, breakable, cardName, formula, news, question, standing } from './words.js';
+import { HOLD_MS } from './pace.js';
 import { createTips } from './tip.js';
 import { vetted } from './vet.js';
 
@@ -14,8 +15,6 @@ const LOOK_MS = 240, FLY_MS = 300;    // then it lies open on the pile for a mom
 const GUARD_MS = 260;                 // a click this soon after a card was meant for the moment before it: so long my buttons wait
 const LATE_MS = 900;                  // what is longer ago than this is only shown, without any fuss
 const GIVE_UP_MS = 2500;              // no answer: my buttons work again
-/** So long the next thing waits after each one, if it belongs to the same event. No click ever waits for this. */
-const HOLD_MS = { new: 440, extra: 440, chance: 500, saved: 1000, double: 1050, special: 420, kept: 500, give: 560, drop: 440, stay: 340, shuffle: 60, round: 260 };
 const DEAL_MS = 250, JOY_MS = 1300;
 /** A large word stands so long in a row, see style.css. Bust and seven begin really large over the middle, and then land there. */
 const WORD_MS = { bust: 1000, seven: 1000, freeze: 1200, three: 1300, chance: 1300 }, LOUD_MS = { bust: 560, seven: 800 }, LAND_MS = 260, COUNT_MS = 36;
@@ -100,6 +99,13 @@ export function mount(root, api) {
   const extrasOf = ({ extras, chance, kept }) => [...extras, ...(chance ? [SECOND_CHANCE] : []), ...kept];
   /** Markup is only made again if it is another one: what is on its way or under a finger stays. */
   const put = (node, key, html) => { if (node.dataset.key === key) return false; node.dataset.key = key; node.innerHTML = html(); return true; };
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.font = `800 100px ${getComputedStyle(wrap).getPropertyValue('--font-display') || 'sans-serif'}`;
+  /** A text that is as large as it can be: style.css has to know how wide it is, and its longest word. */
+  function fit(node, text) {
+    const em = (part) => pen.measureText(part).width / 100, line = em(text);
+    if (put(node, `${text} ${line}`, () => '')) node.append(el('span', { class: 'sb-fit' }, el('span', { style: { '--word': Math.max(...text.split(' ').map(em)), '--line': line } }, text)));
+  }
 
   function paintSeat(seat) {
     const s = seats[seat], hand = table.hands[seat], { cards, out, double } = hand, over = table.phase !== 'play', sum = points(hand), row = double === null ? cards : [...cards, double];
@@ -146,7 +152,7 @@ export function mount(root, api) {
 
   function paintSign() {
     const seat = actor(table), dark = seat !== null && !table.ask && !!table.hands[seat].out; // whoever is out has no turn any more, even while the light is still on them
-    render(sign, table.phase === 'over' ? '' : table.phase === 'pause' ? 'Round over' : seat === null ? `Round ${table.round}` : seat !== me ? [el('span', {}, name(seat)), '’s turn'] : table.ask ? question(table.ask.card) : 'Your turn');
+    fit(sign, table.phase === 'over' ? '' : table.phase === 'pause' ? 'Round over' : seat === null ? `Round ${table.round}` : seat !== me ? `${name(seat)}’s turn` : table.ask ? question(table.ask.card) : 'Your turn');
     wrap.classList.toggle('is-asked', seat === me && !!table.ask);
     sign.style.setProperty('--by', seat === null ? 'var(--text)' : `var(--p${seat})`);
     wrap.dataset.turn = dark ? 'dark' : seat === null ? 'none' : seat === me ? 'me' : 'other';
@@ -170,7 +176,7 @@ export function mount(root, api) {
     if (mode === 'give') names.setAttribute('aria-label', question(table.ask.card));
     seats.forEach((s, seat) => {
       s.given.hidden = !(mode === 'give' && table.ask.to.includes(seat));
-      s.given.textContent = who(seat);
+      fit(s.given, breakable(who(seat)));
       s.given.setAttribute('aria-disabled', s.given.hidden || !mine);
     });
     if (was !== mode && focus) acts.querySelector(':scope > button:not([hidden]), .sb-names:not([hidden]) button:not([hidden])')?.focus({ preventScroll: true });
@@ -252,8 +258,8 @@ export function mount(root, api) {
   }
 
   function tell(step) {
-    const words = step.k === 'shuffle' ? '' : news(step, { name, me, sum: step.seat === undefined ? 0 : points(table.hands[step.seat]), round: table.round });
-    if (words) said.textContent = words;
+    const words = step.k === 'shuffle' ? '' : news(step, { name, me, sum: step.seat === undefined ? 0 : points(table.hands[step.seat]) });
+    if (words || step.k === 'round') said.textContent = words; // that a round is over or begins stands on the sign. What has ended it is still there, and goes with it
   }
 
   /** Everything has been shown. The sign and the buttons are for whoever is next at once. The light and the pile stay with the last card for a moment.
@@ -265,7 +271,7 @@ export function mount(root, api) {
     table = structuredClone(state);
     open = null;
     paint();
-    if (changed && actor(table) !== null && !calm.matches) sign.animate([{ scale: 1 }, { scale: 1.07 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
+    if (changed && actor(table) !== null && !calm.matches) sign.querySelector('.sb-fit > span').animate([{ scale: 1 }, { scale: 1.07 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
     mark();
     const pass = () => {
       lit = actor(table);

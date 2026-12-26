@@ -1,4 +1,4 @@
-// Co-op minesweeper on screen: DOM grid, HUD and effects. Rules live in logic.js, pointer and key handling in input.js.
+// Minesweeper on screen, for one alone or for up to four: DOM grid, HUD and effects. Rules live in logic.js, pointer and key handling in input.js.
 import { clamp, el } from '../../core/dom.js';
 import { flagSVG } from '../../core/flags.js';
 import { createOverlay } from '../../core/overlay.js';
@@ -34,7 +34,7 @@ function timeText(s, now) {
 }
 
 export function mount(root, api) {
-  const me = api.seat, seats = api.players.map((_, seat) => seat), others = seats.filter((seat) => seat !== me), many = others.length > 1;
+  const me = api.seat, seats = api.players.map((_, seat) => seat), others = seats.filter((seat) => seat !== me), alone = !others.length, many = others.length > 1;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const coarse = matchMedia('(pointer: coarse)');
   const cleanup = [], timers = new Set();
@@ -73,7 +73,7 @@ export function mount(root, api) {
   const time = el('span', { class: 'ms-num', dataset: { testid: 'ms-time' } }, '0:00');
   const zoom = el('button', { type: 'button', class: 'btn ms-zoom', hidden: true, dataset: { testid: 'ms-zoom' }, onclick: () => showWhole(!zoomedOut) });
   const hud = el('div', { class: 'ms-hud' },
-    el('ul', { class: 'ms-lives' }, lives),
+    !alone && el('ul', { class: 'ms-lives' }, lives),
     el('div', { class: 'ms-counters' },
       el('span', { class: 'ms-counter', title: 'Mines not flagged yet' }, el('span', { class: 'ms-icon', html: MINE_SVG }), mineCount),
       el('span', { class: 'ms-counter', title: 'Time' }, el('span', { class: 'ms-icon', html: CLOCK_SVG }), time)),
@@ -96,14 +96,15 @@ export function mount(root, api) {
   const modeSwitch = el('div', { class: 'segmented ms-modes', role: 'group', 'aria-label': 'What a tap does' }, modeButtons);
   const dock = el('div', { class: 'ms-dock', dataset: { resultDock: '' }, hidden: true }); // the result panel goes here
   const toolbar = el('div', { class: 'ms-draw-tools' });
-  const tools = el('div', { class: 'ms-tools' }, modeSwitch, toolbar);
+  const tools = el('div', { class: 'ms-tools' }, modeSwitch, !alone && toolbar);
 
-  const frame = el('div', { class: `g-minesweeper${many ? ' is-many' : ''}`, dataset: { testid: 'minesweeper', phase: 'ready' } },
+  const frame = el('div', { class: `g-minesweeper${many ? ' is-many' : alone ? ' is-alone' : ''}`, dataset: { testid: 'minesweeper', phase: 'ready' } },
     el('div', { class: 'ms-layout' }, hud, status, el('div', { class: 'ms-play' }, scroller), tools, dock));
   root.append(frame);
 
-  const overlay = createOverlay({ api, board: grid, surface, toolbar, hotkey: 'd' });
-  cleanup.push(() => overlay.destroy(), overlay.onMode((mode) => { frame.dataset.draw = mode; showStatus(); }));
+  // Lines, cursors and ghosts are there to show somebody else something.
+  const overlay = alone ? null : createOverlay({ api, board: grid, surface, toolbar, hotkey: 'd' });
+  if (overlay) cleanup.push(() => overlay.destroy(), overlay.onMode((mode) => { frame.dataset.draw = mode; showStatus(); }));
 
   // ---------------------------------------------------------------- board
 
@@ -140,7 +141,7 @@ export function mount(root, api) {
     if (STATES[kind] === 'flag') node.innerHTML = flagArt[n] + (kind === 'wrong' ? `<span class="ms-cross">${CROSS_SVG}</span>` : '');
     const seat = kind === 'open' ? seatOf(state.cells[i]) : n;
     if (seat === '') delete node.dataset.by; else node.dataset.by = seat;
-    const what = { hidden: 'covered', open: n === '0' ? 'empty' : n, flag: `flag by ${nameOf(n)}`, auto: 'mine, flagged', wrong: 'wrong flag', mine: 'mine', boom: 'exploded mine' }[kind];
+    const what = { hidden: 'covered', open: n === '0' ? 'empty' : n, flag: alone ? 'flagged' : `flag by ${nameOf(n)}`, auto: 'mine, flagged', wrong: 'wrong flag', mine: 'mine', boom: 'exploded mine' }[kind];
     node.setAttribute('aria-label', `${what}, row ${Math.floor(i / state.w) + 1}, column ${(i % state.w) + 1}`);
   }
 
@@ -168,7 +169,7 @@ export function mount(root, api) {
     scroller.scrollTo(keep[0] * scroller.scrollWidth - W / 2, keep[1] * scroller.scrollHeight - H / 2);
     zoom.hidden = !pans;
     zoom.textContent = zoomedOut ? 'Zoom in' : 'Whole board';
-    overlay.refresh?.();
+    overlay?.refresh?.();
     const r = grid.getBoundingClientRect(), at = [r.left, r.top, size].map(Math.round).join(' ');
     if (at !== where) { if (where) movedAt = performance.now(); where = at; }
   }
@@ -317,6 +318,7 @@ export function mount(root, api) {
       const a = (k / 9) * Math.PI * 2 + (i % 7), far = 170 + ((i * 31 + k * 53) % 110);
       flyAway(sprite(i, 'ms-spark'), [{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${Math.cos(a) * far}%, ${Math.sin(a) * far}%) scale(.2)`, opacity: 0 }], { duration: 560 + (k % 3) * 90 });
     }
+    if (alone) return; // nobody stays as a ghost: the game is over
     const soul = sprite(i, 'ms-soul', GHOST_SVG);
     soul.style.color = `var(--p${seat})`;
     flyAway(soul, [
@@ -382,6 +384,7 @@ export function mount(root, api) {
         else if (many) marks[seat].firstElementChild.innerHTML = drawing;
         looks.forEach((look, i) => { if ((STATES[kindOf(look)] === 'flag' || (many && kindOf(look) === 'boom')) && look.endsWith(String(seat))) paint(i, look); });
       }
+      if (alone) continue; // nobody to tell, and the only life lasts as long as the game
       lives[seat].dataset.alive = String(alive);
       lives[seat].textContent = `${nameOf(seat)}: ${mark}`;
       root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark, label: mark } }));
@@ -393,10 +396,10 @@ export function mount(root, api) {
     const left = living(), [them] = others;
     let tone = 'info', icon = '', text;
     if (state.phase === 'won') { tone = 'good'; text = 'Cleared.'; }
-    else if (state.phase === 'lost') { tone = 'bad'; icon = MINE_SVG; text = !many ? 'Both of you are out.' : state.alive.includes(true) ? 'Nobody is left.' : 'All of you are out.'; }
+    else if (state.phase === 'lost') { tone = 'bad'; icon = MINE_SVG; text = alone ? 'You\'re out.' : !many ? 'Both of you are out.' : state.alive.includes(true) ? 'Nobody is left.' : 'All of you are out.'; }
     else if (!state.alive[me]) { tone = 'ghost'; icon = GHOST_SVG; text = many && left.every((seat) => !api.players[seat]?.connected) ? `You're a ghost, waiting for ${left.length > 1 ? 'the others' : names(left)}` : 'You\'re a ghost'; }
-    else if (overlay.mode !== 'off') { tone = 'draw'; text = overlay.mode === 'erase' ? 'Erasing' : 'Drawing'; }
-    else if (!left.length) { tone = 'last'; icon = HEART_SVG; text = `${many || nameOf(them).length > 8 ? '' : `${nameOf(them)} is out. `}You're the last one alive.`; }
+    else if (overlay && overlay.mode !== 'off') { tone = 'draw'; text = overlay.mode === 'erase' ? 'Erasing' : 'Drawing'; }
+    else if (!alone && !left.length) { tone = 'last'; icon = HEART_SVG; text = `${many || nameOf(them).length > 8 ? '' : `${nameOf(them)} is out. `}You're the last one alive.`; }
     else if (news !== null) { tone = 'news'; icon = flagArt[news]; text = `${nameOf(news)} hit a mine`; }
     else text = '';
     status.dataset.tone = tone;
@@ -423,11 +426,12 @@ export function mount(root, api) {
   function outcome() {
     const took = `Time ${timeText(state, 0)}.`, out = seats.filter((seat) => !state.alive[seat]), left = seats.filter((seat) => state.alive[seat]);
     if (state.phase === 'lost') {
-      const { safeLeft, last } = state, who = last.seat === me ? 'You were' : `${nameOf(last.seat)} was`;
+      const { safeLeft, last } = state, who = last.seat === me ? 'You were' : `${nameOf(last.seat)} was`, toGo = `${safeLeft} safe ${safeLeft === 1 ? 'tile' : 'tiles'} to go. ${took}`;
+      if (alone) return { tone: 'lose', title: 'You hit a mine', subtitle: toGo };
       if (left.length) return { tone: 'lose', title: 'Nobody is left', subtitle: `${names(out)} hit a mine, and ${names(left)} ${are(left.length)} not here any more. ${safeLeft} safe ${safeLeft === 1 ? 'tile was' : 'tiles were'} left. ${took}` };
-      return { tone: 'lose', title: many ? 'You all hit a mine' : 'You both hit a mine', subtitle: `${who} the last one out, with ${safeLeft} safe ${safeLeft === 1 ? 'tile' : 'tiles'} to go. ${took}` };
+      return { tone: 'lose', title: many ? 'You all hit a mine' : 'You both hit a mine', subtitle: `${who} the last one out, with ${toGo}` };
     }
-    if (!out.length) return { tone: 'win', title: 'Cleared together', subtitle: took };
+    if (!out.length) return { tone: 'win', title: alone ? 'You cleared it' : 'Cleared together', subtitle: took };
     if (many) {
       const here = left.filter((seat) => !state.away[seat]), done = here.length ? here : left;
       return { tone: 'win', title: `${names(done)} finished it${done.length > 1 ? '' : ' alone'}`, subtitle: `${names(out)} hit a mine. ${took}` };
@@ -486,14 +490,14 @@ export function mount(root, api) {
       for (const seat of seats) {
         if (dead[seat] === !next.alive[seat]) continue;
         dead[seat] = !next.alive[seat];
-        overlay.setGhost(seat, dead[seat]);
+        overlay?.setGhost(seat, dead[seat]);
         if (many && seat !== me && !quiet) tellOf(seat);
         // A ghost draws by dragging and cannot pan, so on a small screen it gets to see the whole board.
-        if (seat === me && dead[me]) later(() => { if (dead[me]) showWhole(true); }, quiet ? 0 : 1500);
+        if (seat === me && dead[me] && !alone) later(() => { if (dead[me]) showWhole(true); }, quiet ? 0 : 1500);
       }
       frame.dataset.phase = next.phase;
       frame.classList.toggle('is-ghost', dead[me] && !isOver(next));
-      frame.classList.toggle('is-last', !living().length && !dead[me] && !isOver(next));
+      frame.classList.toggle('is-last', !alone && !living().length && !dead[me] && !isOver(next));
       if (pressed.length) press(-1);
       mineCount.textContent = next.phase === 'won' ? 0 : minesLeft(next);
       showPlayers();

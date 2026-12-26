@@ -248,6 +248,14 @@
 /* The cords get room of their own only where the cards stay large. */
 @container lanterns (aspect-ratio < 1) and (width >= 600px) and (height >= 860px) { .g-lanterns .lr-layout { --rope: 116px; } }
 
+/* ---------------------------------------------------------------- alone: my trios, one long garland, and what is left */
+.g-lanterns.is-solo { --p1: var(--p0); --lit1: var(--lit0, 0%); }
+.g-lanterns.is-solo .lr-layout { grid-template: "s0 deck" var(--top) "c0 c0" minmax(0, 1fr) "c1 c1" minmax(0, 1fr) "say say" var(--say) "table table" auto "dock dock" auto / minmax(0, 1fr) auto; }
+@container lanterns (aspect-ratio >= 1) {
+  .g-lanterns.is-solo .lr-layout { grid-template: "s0 c0 c1 deck" var(--top) "say say say say" var(--say) "table table table table" minmax(0, 1fr) "dock dock dock dock" auto / auto minmax(0, 1fr) minmax(0, 1fr) auto; }
+}
+@container lanterns (aspect-ratio >= 1) and (width < 520px) { .g-lanterns.is-solo .lr-layout { grid-template-columns: minmax(0, 1fr) 0 0 auto; } }
+
 /* ---------------------------------------------------------------- three or four: a box for each, and one garland for all */
 .g-lanterns.is-many {
   background:
@@ -268,6 +276,8 @@
 .g-lanterns .lr-box .lr-pile { display: none; }
 .g-lanterns .lr-flag { flex: none; display: block; width: 15px; height: 15px; }
 .g-lanterns .lr-flag svg { width: 100%; height: 100%; }
+/* on a narrow phone four names stand beside each other: "Player 4" has to fit */
+@container lanterns (aspect-ratio < 1) and (width < 440px) { .g-lanterns .lr-box { padding-inline: 5px 3px; } .g-lanterns .lr-box .lr-name { gap: 2px; font-size: 11.5px; } .g-lanterns .lr-box .lr-flag { width: 14px; height: 14px; } }
 /* on a phone there is no room beside the score, so it stands where the name was. The flag still says who it is */
 .g-lanterns .lr-off { grid-area: name; display: none; margin-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1; }
 /* whoever has picked a wrong three has the same cross as the cards, as long as they rest */

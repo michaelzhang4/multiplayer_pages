@@ -1,9 +1,10 @@
-// Rooms of three and four on one computer: whole games, people who close their page, come back, come too late or leave for good.
+// Rooms of one, three and four on one computer: whole games, also against bots, and people who close their page, come back, come too late or leave for good.
 //   node tests/e2e/rooms.mjs [name-filter ...] [--shots=dir] [--headed]     exits 1 if anything fails
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { GAMES } from '../../js/games/registry.js';
 import { onlyNamed } from './named.mjs';
 
 const filters = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -73,6 +74,19 @@ async function lobby(t, { room = `lobby${Math.random().toString(36).replace(/[^a
   };
 }
 
+/** Somebody opens the site, and not a link. `friend(seat)`: somebody else opens the link of the room in which they are, perhaps without a name. */
+async function visitor(t, width, height) {
+  const c = await context(t, width, height), open = async (seat, rest, name = PEOPLE[seat][1]) => {
+    const page = await c.newPage();
+    listen(t, page, PEOPLE[seat][1]);
+    await page.goto(`${base}/index.html?net=local&debug=1&name=${name}${rest}`);
+    return person(seat, () => page);
+  };
+  let link = '';
+  const p = await open(0, ''), hash = async () => { if (!p.page.isClosed()) link = await p.ask(() => location.hash); return link; };
+  return Object.assign(p, { friend: async (seat, name) => open(seat, `&cid=${PEOPLE[seat][0]}${await hash()}`, name), again: async () => { await hash(); await p.page.close(); return open(0, link); } });
+}
+
 /** Long names that are cut without dots, or go over the edge of the window. For people whose name begins with WWWWWW. */
 const cutNames = () => {
   const bad = [], all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, (n) => (/W{6}/.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP));
@@ -101,6 +115,21 @@ async function leave(p) {
   await p.click('leave-room');
   await p.click('confirm-leave');
 }
+/** They press a button, then something else changes on their page, and only then do they let go. That is a click all the same. `position`: where in the button, if not in the middle. */
+async function holds(p, testid, change, position) {
+  await p.id(testid).evaluate((n) => { window.__clicks = 0; n.addEventListener('click', () => { window.__clicks++; }, { once: true }); });
+  await p.id(testid).hover({ position });
+  await p.page.mouse.down();
+  await change();
+  await pause(150);
+  await p.page.mouse.up();
+  assert.equal(await p.ask(() => window.__clicks), 1, `${p.name} has pressed "${testid}"`);
+}
+/** `p` is called something else now, and `others` see it. */
+async function renamed(p, name, ...others) {
+  const place = await p.ask((x) => { const s = window.__mp.session, { color, flag } = s.people[s.place]; s.setProfile({ name: x, color, flag }); return s.place; }, name);
+  for (const q of others) await q.until(([i, x]) => window.__mp.session.people[i]?.name === x, [place, name], `the name ${name}`);
+}
 const toasts = (p) => p.ask(() => [...document.querySelectorAll('[data-testid="toast"]')].map((n) => n.innerText));
 const reads = (p, text, timeout) => p.until((x) => [...document.querySelectorAll('[data-testid="toast"]')].some((n) => n.innerText === x), text, `the message "${text}"`, timeout);
 
@@ -124,6 +153,41 @@ async function move(people) {
   return (await agree(people, `move ${s.last.n + 1}`, (now) => now.last.n > s.last.n))[0];
 }
 async function moves(people, n) { let s = null; for (let i = 0; i < n; i++) s = await move(people); return s; }
+
+/** With bots, who move by themselves: these people play whenever it is their turn, until `done(state)`. */
+async function playOn(people, done, what, timeout = 90_000) {
+  for (const end = Date.now() + timeout; ; await pause(40)) {
+    const s = await people[0].state();
+    if (s && done(s)) return s;
+    if (Date.now() > end) assert.fail(`it never came to this: ${what}\n${JSON.stringify(s)}`);
+    for (const p of people) if (await p.ask(() => Boolean(document.querySelector('.g-_cards .card:not(:disabled)'))).catch(() => false)) await p.page.locator('.g-_cards .card:not(:disabled)').first().click({ timeout: 8000 }).catch(() => {}); // a tab in the background may have one frame per second
+  }
+}
+/** High Card with so many bots, from the lobby. @returns who sits there: name, colour, is it a bot */
+async function withBots(p, n) {
+  await p.click('game-_cards');
+  await p.click(`opt-bots-${n}`);
+  await p.until((k) => document.querySelector(`[data-testid="opt-bots-${k}"]`)?.getAttribute('aria-pressed') === 'true' && !document.querySelector('[data-testid="start-game"]').disabled, n, 'the game can start');
+  await p.click('start-game');
+  await p.until(() => Boolean(window.__mp?.state), null, 'the game is on');
+  return seated(p);
+}
+/** From now on this person plays one of the real games by the rules of its bot. `window.__own` counts their moves. */
+const thinks = (p, game) => p.ask(async (id) => {
+  const brain = (await import(new URL(`js/games/${id}/bot.js`, location.href).href)).default;
+  let seen = null, timer = 0;
+  window.__own = 0;
+  setInterval(() => {
+    const { state, session, api } = window.__mp;
+    if (!state || state === seen || session.match.over) return;
+    clearTimeout(timer);
+    seen = state;
+    const plan = state.tally ? { action: { type: 'next', n: state.last.n }, after: 0 } : brain(structuredClone(state), session.seat, { random: Math.random, options: session.match.options, now: api.now(), since: api.now() });
+    if (plan) timer = setTimeout(() => { window.__own++; api.dispatch(plan.action); }, plan.after);
+  }, 50);
+}, game);
+const seated = (p) => p.ask(() => window.__mp.api.players.map(({ name, color, bot }) => ({ name, color, bot })));
+const visible = (p) => p.ask(() => [...document.querySelectorAll('[data-testid]')].filter((n) => n.checkVisibility()).map((n) => n.dataset.testid));
 
 // ---------------------------------------------------------------- what is tested
 
@@ -210,6 +274,314 @@ const tests = {
     await ben.see('start-game');
   },
 
+  async 'alone against three bots, from the start page to the end: nothing asks for anybody else, the closed page comes back to the match, and the next one begins at once'(t) {
+    let ana = await visitor(t);
+    await ana.click('play-alone');
+    await ana.see('game-_cards');
+    const there = await visible(ana), games = there.filter((id) => id.startsWith('game-')).map((id) => id.slice(5));
+    for (const id of ['invite-link', 'other-seats', 'my-seat', 'chat', 'react']) assert.ok(!there.includes(id), `${id} is there`);
+    assert.deepEqual(games.sort(), GAMES.filter((g) => g.id !== '_template' && (g.bots || g.players?.[0] === 1)).map((g) => g.id).sort(), 'the games that one person can play');
+    if (shots) await ana.page.screenshot({ path: `${shots}/alone.png` });
+    assert.ok(!(await visible(ana)).includes('opt-bots-0'), 'nobody plays High Card without anybody');
+    const all = await withBots(ana, 3);
+    assert.deepEqual(all.map((p) => p.bot), [false, true, true, true]);
+    for (const k of ['name', 'color']) assert.equal(new Set(all.map((p) => p[k])).size, 4, JSON.stringify(all));
+    // How long the bots take, by the clock of the page itself.
+    await ana.ask(() => {
+      const { session } = window.__mp;
+      let { n } = session.state.last, at = performance.now();
+      window.__pauses = [];
+      session.on('state', (s) => { if (s.last.n === n) return; if (session.players[s.last.seat].bot) window.__pauses.push(Math.round(performance.now() - at)); n = s.last.n; at = performance.now(); });
+    });
+    await playOn([ana], (s) => s.last.n >= 6, 'six cards');
+    const pauses = await ana.ask(() => window.__pauses);
+    assert.ok(pauses.length >= 3 && pauses.every((ms) => ms > 800), `one can follow what they do: ${pauses} ms`);
+
+    const [before, id] = await ana.ask(() => [window.__mp.state.last.n, window.__mp.session.match.id]);
+    ana = await ana.again();
+    await ana.until(() => Boolean(window.__mp?.state), null, 'the match is still there');
+    assert.deepEqual(await ana.ask((n) => [window.__mp.session.match.id, window.__mp.state.last.n >= n], before), [id, true]);
+    assert.deepEqual(await seated(ana), all);
+    await playOn([ana], (s) => s.over, 'the end');
+    assert.ok(all.some((p) => p.name), await ana.text('result-title'));
+    await ana.click('play-again');
+    await ana.until((old) => window.__mp.session.match?.id !== old && Boolean(window.__mp.state), id, 'the next match');
+    assert.deepEqual(await seated(ana), all, 'against the same ones');
+    await ana.click('to-lobby'); await ana.click('confirm-lobby');
+    await ana.see('opt-bots-3');
+    assert.equal(await ana.id('opt-bots-3').getAttribute('aria-pressed'), 'true');
+    assert.equal((await ana.text('leave-room')).trim(), 'Leave');
+    await ana.click('leave-room'); // nothing is running, so nothing is asked
+    await ana.see('play-alone');
+  },
+
+  async 'alone, and nobody out there answers: the game begins at once, nothing complains, and it goes on when there is no internet at all'(t) {
+    const c = await context(t), page = await c.newPage(), ana = person(0, () => page), quiet = async () => assert.doesNotMatch(await ana.ask(() => document.body.innerText), /connect|internet|server/i);
+    await c.routeWebSocket(/.*/, (ws) => ws.close());
+    await c.route((url) => url.hostname !== 'localhost', (r) => r.abort());
+    listen(t, page, 'Ana');
+    await page.goto(`${base}/index.html?debug=1&name=Ana`); // the real net, not net=local
+    await ana.click('play-alone');
+    await withBots(ana, 3);
+    await playOn([ana], (s) => s.last.n >= 6, 'six cards');
+    await ana.until(() => window.__mp.session.status.phase === 'failed', null, 'it has tried everything', 60_000);
+    await quiet();
+    await c.setOffline(true);
+    await playOn([ana], (s) => s.over, 'the end');
+    await ana.click('play-again');
+    await ana.until(() => window.__mp.state?.over === false && window.__mp.api.round === 2, null, 'the next one');
+    await playOn([ana], (s) => s.last.n >= 5, 'five cards of the next one');
+    await quiet();
+  },
+
+  async 'a friend opens the link while somebody plays against bots: they watch, take the seat of a bot, and it is a room of two'(t) {
+    const ana = await visitor(t);
+    await ana.click('play-alone');
+    const all = await withBots(ana, 2);
+    await playOn([ana], (s) => s.last.n >= 2, 'two cards');
+    const ben = await ana.friend(1);
+    await ben.see('bench');
+    assert.match(await ben.text('bench'), new RegExp(`Ana is playing High Card\\s+Ana\\s+${all[1].name}\\s+Take this seat\\s+${all[2].name}\\s+Take this seat`));
+    if (shots) await ben.page.screenshot({ path: `${shots}/bench-bots.png` });
+    await ben.click('sit-1');
+    await ben.until(() => window.__mp.session.match?.seat === 1 && Boolean(window.__mp.state), null, 'the seat of the first bot');
+    await ana.until(() => window.__mp.api.players[1].name === 'Ben', null, 'Ben on that seat');
+    assert.deepEqual((await seated(ana)).map((p) => [p.name, p.bot]), [['Ana', false], ['Ben', false], [all[2].name, true]]);
+    await ana.see('chat');
+    await playOn([ana, ben], (s) => s.over, 'the end');
+    const titles = await Promise.all([ana, ben].map((p) => p.text('result-title')));
+    assert.equal(titles[0], titles[1]);
+    await ben.click('to-lobby');
+    for (const p of [ana, ben]) { await p.see('other-seats'); assert.equal((await p.text('leave-room')).trim(), 'Leave room'); }
+    assert.equal(await ana.id('opt-bots-1').getAttribute('aria-pressed'), 'true', 'three at the table, as before');
+  },
+
+  async 'two come in while somebody plays against bots. One takes the seat of a bot, and the other one on the bench reads that two are playing now'(t) {
+    const ana = await visitor(t);
+    await ana.click('play-alone');
+    await withBots(ana, 2);
+    const cem = await ana.friend(2);
+    await cem.see('bench');
+    assert.deepEqual([await cem.text('i-play'), /Ana is playing High Card/.test(await cem.text('bench'))], ['I am Ana', true]);
+    await ana.page.close();
+    const ben = await ana.friend(1);
+    await ben.click('sit-1');
+    await cem.until(() => document.querySelector('[data-testid="i-play"]')?.textContent === 'I am one of them', null, 'the button for two');
+    assert.match(await cem.text('bench'), /They are playing High Card/);
+  },
+
+  async 'a friend takes the seat of a bot and leaves again: the game goes on with the other bot, nothing waits for them, and the words are those of a room'(t) {
+    const ana = await visitor(t), word = () => ana.id('leave-room').getAttribute('aria-label');
+    await ana.click('play-alone');
+    await withBots(ana, 2);
+    assert.equal(await word(), 'Leave');
+    const ben = await ana.friend(1);
+    await ben.click('sit-1');
+    await ana.until(() => window.__mp.api.players[1].name === 'Ben', null, 'Ben on that seat');
+    assert.equal(await word(), 'Leave room');
+    await leave(ben);
+    await ana.until(() => window.__mp.api.players[1].passed && window.__mp.session.status.phase !== 'connected', null, 'it goes on without Ben');
+    await playOn([ana], (s) => s.over, 'the end');
+    assert.equal(await ana.id('connection').isVisible(), false);
+    await ana.click('to-lobby');
+    await ana.see('invite-link');
+    await ana.page.close();
+    const back = await ana.friend(1); // alone in the room now, and the first colour is still that of Ana
+    await back.until(() => window.__mp.session.place === 1, null, 'their place');
+    const [flag, lamp] = await back.ask(() => [document.querySelector('[data-testid="profile-look"]').dataset.shows.split(' ').pop(), document.documentElement.style.getPropertyValue('--me')]);
+    assert.equal(flag, lamp);
+  },
+
+  async 'friends without a name open the link in the middle: they can say one on the bench, and need not. The bar has the link while there is a free place'(t) {
+    const ana = await visitor(t);
+    await ana.click('play-alone');
+    await withBots(ana, 2);
+    await ana.click('invite');
+    assert.equal(await ana.ask(() => window.__copied), `${base}/index.html${await ana.ask(() => location.hash)}`);
+    await reads(ana, 'Link copied. Send it to whoever should play.');
+    const called = (place, name) => ana.until(([i, x]) => window.__mp.session.people[i]?.name === x, [place, name], `${name} on place ${place}`);
+    const ben = await ana.friend(1, '');
+    await ben.see('bench');
+    await called(1, 'Player 2');
+    await ben.id('profile-name').fill('Ben');
+    await ben.id('sit-1').hover(); await ben.page.mouse.down(); // the name goes out while they press the button for a seat
+    await called(1, 'Ben');
+    await pause(200);
+    await ben.page.mouse.up();
+    await ana.until(() => window.__mp.api.players[1].name === 'Ben', null, 'Ben on the seat of the first bot');
+    assert.ok(await ben.ask(() => { const { people, place } = window.__mp.session; return JSON.parse(localStorage.getItem('mp:profile')).color === people[place].color; }), 'the name is kept together with the colour they have here');
+    const cem = await ana.friend(2, '');
+    await cem.click('sit-2');
+    await ana.until(() => window.__mp.api.players[2].name === 'Player 3', null, 'somebody without a name on the other one');
+    await ana.see('invite');
+    await ana.friend(3);
+    await called(3, 'Dia');
+    await ana.unseen('invite');
+  },
+
+  async 'the others begin their next match while a friend on the bench is typing a name: the field stays, with what is in it'(t) {
+    const open = await lobby(t, { names: ['Ana', 'Ben', ''] }), ana = await open(0), ben = await open(1);
+    await ana.until(() => window.__mp.session.partnerOnline, null, 'Ben');
+    await ana.click('game-_template');
+    await ana.click('start-game');
+    await ben.see('restart');
+    const cem = await open(2), match = () => cem.ask(() => window.__mp.session.match?.id);
+    await cem.see('bench');
+    const first = await match();
+    await cem.id('profile-name').pressSequentially('Ce');
+    await ana.click('restart'); await ana.click('confirm-restart'); await ben.click('ask-yes');
+    await cem.until((id) => window.__mp.session.match?.id !== id && document.querySelector('[data-testid="bench"]'), first, 'the next match');
+    await cem.page.keyboard.type('m');
+    await ana.until(() => window.__mp.session.people[2]?.name === 'Cem', null, 'the whole name');
+  },
+
+  async 'two have played and a third one was on the bench: "Play again" is for all three, then one leaves and it is for two. Nothing complains'(t) {
+    const open = await lobby(t), ana = await open(0), ben = await open(1);
+    await ana.until(() => window.__mp.session.partnerOnline, null, 'Ben');
+    await ana.click('game-_cards');
+    await ana.click('start-game');
+    await ben.until(() => Boolean(window.__mp?.state), null, 'the game is on');
+    const cem = await open(2);
+    await cem.see('bench');
+    await playOn([ana, ben], (s) => s.over, 'the end');
+    await ana.click('play-again');
+    for (const p of [ana, ben, cem]) await p.until(() => window.__mp.state?.over === false && window.__mp.api.players.length === 3, null, 'the next one');
+    await leave(cem);
+    await playOn([ana, ben], (s) => s.over, 'the end of that one');
+    await ben.click('play-again');
+    for (const p of [ana, ben]) await p.until(() => window.__mp.state?.over === false && window.__mp.api.players.length === 2, null, 'one for two');
+  },
+
+  async 'a button that somebody is pressing stays the same one while somebody comes in, says another name or moves: in the lobby, in the bar, on the bench'(t) {
+    const open = await lobby(t), ana = await open(0), offer = async () => (await visible(ana)).filter((x) => x.startsWith('opt-bots-')).map((x) => x.at(-1)).join(' ');
+    const comes = async (seat) => { const p = await open(seat); await ana.until((name) => window.__mp.session.people.some((x) => x?.name === name && x.connected), p.name, p.name); return p; };
+    await ana.click('game-_cards');
+    await ana.see('opt-bots-3');
+    assert.equal(await offer(), '1 2 3');
+    const ben = await comes(1);
+    assert.equal(await offer(), '0 1 2');
+    let cem = null;
+    await holds(ana, 'opt-bots-1', async () => { cem = await comes(2); }, { x: 17, y: 34 }); // with three people the row stands 24 px lower
+    assert.deepEqual([await offer(), await ana.ask(() => window.__mp.session.bots('_cards').n)], ['0 1', 1]);
+    await leave(cem);
+    await ana.until(() => window.__mp.session.bots('_cards').n === 2, null, 'two bots, so that there are four again');
+    await holds(ana, 'copy-link-more', () => renamed(ben, 'Benno', ana));
+    await reads(ana, 'Link copied. Send it to whoever should play.');
+    await holds(ana, 'start-game', () => renamed(ben, 'Ben', ana));
+    for (const p of [ana, ben]) await p.until(() => Boolean(window.__mp?.state) && window.__mp.api.players.length === 4, null, 'the game is on');
+    await holds(ana, 'leave-room', async () => { cem = await comes(2); });
+    await ana.page.getByRole('button', { name: 'Stay' }).click();
+    await holds(ana, 'invite', () => renamed(cem, 'Cemal', ana));
+    const { n } = (await ana.state()).last;
+    await holds(ana, 'who', async () => {
+      for (const p of [ana, ben]) await p.ask(() => { const { api, state } = window.__mp; if (state.turn === api.seat) api.dispatch({ type: 'play', card: state.hand[0] }); }); // otherwise the bot plays
+      await ana.until((x) => window.__mp.state.last.n > x, n, 'a card');
+    }, { x: 45, y: 17 }); // on a name
+    await holds(cem, 'i-play', () => renamed(ben, 'Benno', cem));
+    await cem.page.getByRole('button', { name: 'Cancel' }).click();
+    await holds(cem, 'sit-2', () => renamed(ben, 'Ben', cem));
+    await cem.until(() => window.__mp.session.match?.seat === 2, null, 'the seat of the bot');
+    const dia = await open(3);
+    await ben.page.close({ runBeforeUnload: false });
+    await ana.see('go-on', 30_000);
+    await holds(ana, 'banner-copy', () => renamed(dia, 'Diana', ana));
+    await holds(ana, 'go-on', () => renamed(dia, 'Dia', ana));
+    await ana.until(() => window.__mp.api.players.some((p) => p.passed), null, 'it goes on without Ben');
+  },
+
+  async 'ordinary names on a phone stand there whole, beside the hearts of Minesweeper'(t) {
+    for (const width of [360, 390]) {
+      const open = await lobby(t, { width, height: 640, names: ['Christoph', 'Alexander'] }), all = [await open(0, '&role=host&auto=minesweeper&seats=2&seed=5'), await open(1, '&role=guest')];
+      for (const p of all) {
+        await p.until(() => document.querySelectorAll('.tag .tag-mark').length === 2, null, 'both hearts');
+        const cut = await p.ask(() => {
+          const end = document.querySelector('[data-testid="react"]').getBoundingClientRect().left, inside = (n, box) => { const a = n.getBoundingClientRect(), b = box.getBoundingClientRect(); return a.width > 0 && a.left >= b.left && a.right <= b.right && a.bottom <= b.bottom; };
+          return [...document.querySelectorAll('.tag')].filter((tag) => { const name = tag.querySelector('.tag-name'); return name.scrollWidth > name.clientWidth || !inside(name, tag) || !inside(tag.querySelector('.tag-mark'), tag) || tag.getBoundingClientRect().right > end; }).map((tag) => tag.textContent);
+        });
+        assert.deepEqual(cut, [], `${p.name} at ${width}`);
+      }
+      for (const p of all) await p.page.close();
+    }
+  },
+
+  async 'the games for two as they are, alone against a bot: it moves, also after a refresh in the middle, and it stops when a friend takes its seat'(t) {
+    await Promise.all(['metals', 'monsters'].map(async (game) => {
+      const ana = await visitor(t), n = () => ana.ask(() => window.__mp.state.last.n), moves = async (k) => { const from = await n(); await ana.until(([a, b]) => window.__mp.state.last.n - a - window.__own >= b, [from, k], `${k} moves of the bot in ${game}`, 90_000); };
+      await ana.click('play-alone');
+      await ana.click(`game-${game}`);
+      await ana.until(() => document.querySelector('[data-testid="start-game"]').innerText === 'Play against a bot', null, 'the button');
+      await ana.click('start-game');
+      await ana.until(() => Boolean(window.__mp.state), null, 'the game is on');
+      await thinks(ana, game);
+      await moves(3);
+      const before = await n(), id = await ana.ask(() => window.__mp.session.match.id);
+      await ana.page.reload();
+      await ana.until((x) => window.__mp?.state && window.__mp.session.match.id === x, id, 'the same game after the refresh');
+      assert.ok(await n() >= before);
+      await thinks(ana, game);
+      await moves(2);
+      const ben = await ana.friend(1);
+      await ben.click('sit-1');
+      for (const p of [ana, ben]) await p.until(() => window.__mp?.state && window.__mp.api.players.every((x) => !x.bot), null, 'two people');
+      await ana.until(() => window.__mp.state.turn === 1, null, 'the turn of Ben', 90_000);
+      await pause(500);
+      const there = await n();
+      await pause(5000);
+      assert.deepEqual([await n(), await ben.ask(() => window.__mp.state.last.n)], [there, there], `${game}: nobody plays for Ben`);
+      await ben.page.close();
+      await ana.page.close();
+    }));
+  },
+
+  async 'two people and two bots: whoever runs the room closes the page, and the bots go on with the other one'(t) {
+    const open = await lobby(t), people = [await open(0), await open(1)], [ana, ben] = people;
+    for (const p of people) await p.until(() => window.__mp.session.partnerOnline, null, 'both are here');
+    assert.deepEqual((await withBots(ana, 2)).map((p) => p.bot), [false, false, true, true]);
+    await ben.until(() => Boolean(window.__mp?.state), null, 'the game is on');
+    assert.deepEqual(await seated(ben), await seated(ana));
+    await playOn(people, (s) => s.last.n >= 5, 'five cards');
+    const k = await ana.ask(() => window.__mp.session.isHost) ? 0 : 1, gone = people[k], rest = people[1 - k], bots = [2, 3];
+    const { hand } = await gone.state(), seat = await gone.ask(() => window.__mp.session.match.seat);
+    await gone.page.close({ runBeforeUnload: false });
+    await rest.see('partner-away');
+    assert.match(await rest.text('partner-away'), new RegExp(`^${gone.name} is not connected`));
+    await playOn([rest], (s) => s.turn === seat && !s.over, 'it is the turn of whoever is gone');
+    await rest.see('go-on', 30_000);
+    assert.equal(await rest.text('go-on'), `Go on without ${gone.name}`);
+    await rest.click('go-on');
+    const left = (await rest.state()).left.filter((_, i) => bots.includes(i)).join();
+    await playOn([rest], (s) => s.left.filter((_, i) => bots.includes(i)).join() !== left, 'a bot plays a card');
+    const back = await open(k);
+    await back.until((mine) => window.__mp?.session.match?.seat === mine && Boolean(window.__mp.state), seat, 'their seat');
+    assert.deepEqual((await back.state()).hand, hand, 'and their cards');
+    await playOn([rest, back], (s) => s.over, 'the end');
+    for (const p of [rest, back]) await p.see('result-title');
+  },
+
+  async 'alone on a small phone: every button is in the window, from the start page to the result, and on the bench of a friend'(t) {
+    const ana = await visitor(t, 360, 640);
+    const fits = async (p, what, ...ids) => {
+      await p.ask(still);
+      const out = await p.ask((list) => [document.documentElement.scrollWidth, ...list.filter((id) => { const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect(); return !r?.width || r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5; })], ids);
+      if (shots) await p.page.screenshot({ path: `${shots}/phone ${what}.png` });
+      assert.deepEqual(out, [360], what);
+    };
+    await fits(ana, 'start page', 'create-room', 'play-alone');
+    await ana.click('play-alone');
+    await ana.see('start-game');
+    await ana.until(() => !document.querySelector('[data-testid="start-game"]').disabled, null, 'the first game is there');
+    await fits(ana, 'lobby', 'start-game', 'how-to-play', 'leave-room', 'invite');
+    await withBots(ana, 3);
+    await fits(ana, 'match', 'player-0', 'player-1', 'player-2', 'player-3', 'menu');
+    const ben = await ana.friend(1, '');
+    await ben.see('bench');
+    await fits(ben, 'bench', 'sit-1', 'sit-2', 'sit-3', 'profile-name', 'how-to-play', 'leave-room');
+    await ben.page.close();
+    await playOn([ana], (s) => s.over, 'the end');
+    await ana.see('play-again');
+    await fits(ana, 'result', 'play-again');
+  },
+
   async 'friends arrive one after the other: their names are in sight, and otherwise one line says who came. The games for so many stand first'(t) {
     const order = (p) => p.ask(() => [...document.querySelectorAll('.box--pick')].map((b) => b.getAttribute('aria-disabled') === 'true'));
     for (const [width, height, down] of [[1280, 800, false], [360, 640, false], [360, 640, true]]) {
@@ -228,21 +600,19 @@ const tests = {
   },
 
   async 'whoever runs the game closes their page: the game goes on at once, and they come back to it'(t) {
-    const g = await table(t, 3), [ana, ben, cem] = g.all;
-    const [s] = await agree(g.all);
+    const g = await table(t, 3), hosts = async (people) => (await Promise.all(people.map((p) => p.ask(() => window.__mp.session.isHost)))).flatMap((x, i) => (x ? [i] : []));
+    const [s] = await agree(g.all), [runs] = await hosts(g.all), rest = g.all.filter((_, i) => i !== runs); // most of the time it is Ana, but the pages of the others may load faster
     assert.equal(s.turn, 0);
-    await move(g.all);
-    const runs = (await Promise.all(g.all.map((p) => p.ask(() => window.__mp.session.isHost)))).indexOf(true);
-    assert.equal(runs, 0);
-    await g.close(0);
-    await move([ben, cem]); await move([ben, cem]); // the round is over: everybody has played
-    await ben.see('partner-away');
-    assert.equal((await Promise.all([ben, cem].map((p) => p.ask(() => window.__mp.session.isHost)))).filter(Boolean).length, 1);
-    await g.open(0);
+    for (let i = 0; i <= runs; i++) await move(g.all); // whoever runs it has just played
+    await g.close(runs);
+    for (let i = runs + 1; i < 3; i++) await move(rest); // the round is over: everybody has played
+    await rest[0].see('partner-away');
+    assert.equal((await hosts(rest)).length, 1);
+    await g.open(runs);
     const [now] = await agree(g.all, 'one state again');
     assert.equal(now.last.n, 3);
     await moves(g.all, 5);
-    await ana.unseen('partner-away');
+    await g.all[runs].unseen('partner-away');
   },
 
   async 'every page is refreshed in the middle, one after the other and two at once'(t) {
@@ -277,7 +647,7 @@ const tests = {
     for (const p of [ana, ben, cem]) await p.see('game-_cards');
     for (const p of [ana, ben, cem]) assert.equal(await p.id('game-_template').getAttribute('aria-disabled'), 'true');
     assert.match(await cem.text('game-_template'), /2 players/);
-    assert.match(await cem.text('game-_cards'), /2–4 players/);
+    assert.match(await cem.text('game-_cards'), /1–4 players/, 'one can play it against bots');
     await cem.id('game-_template').click({ force: true }); // closed, but it says why
     await cem.until(() => /Tic-tac-toe is for two\./.test(document.querySelector('#toasts')?.innerText), null, 'why this game is closed');
     await cem.click('game-_cards');
@@ -362,7 +732,7 @@ const tests = {
       });
       assert.deepEqual(out, { width: 360, tags: 4, out: [], scroll: 360 });
     }
-    await g.all[0].click('player-2');
+    await g.all[0].click('who');
     assert.deepEqual(await g.all[0].ask(() => [...document.querySelectorAll('[data-testid="who-is-who"] .who-list-name')].filter((n) => n.checkVisibility()).map((n) => n.textContent)), ['Ana', 'Ben', 'Cem', 'Dia'], 'whoever touches the flags reads the names');
   },
 
@@ -421,5 +791,5 @@ for (const [name, run] of onlyNamed(Object.entries(tests), filters)) {
 }
 await browser.close();
 server.close();
-console.log(failed ? `\n${failed} failed` : '\nPASS  rooms of three and four');
+console.log(failed ? `\n${failed} failed` : '\nPASS  rooms of one, three and four');
 process.exit(failed ? 1 : 0);

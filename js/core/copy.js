@@ -4,8 +4,10 @@
 //   at      when something happened in the room last
 //   shared  the newest `at` that two of those who play have had, each on their own page. What somebody did after that is known to nobody else yet
 //   ended   matches that somebody here has ended on purpose
-//   lobby   has a time of its own: picking a game while nobody else is there must not beat a match somebody else remembers. `start`: so long ago somebody pressed Start
-import { cleanPeople } from './people.js';
+//   lobby   has a time of its own: picking a game while nobody else is there must not beat a match somebody else remembers. `start`: so long ago somebody pressed Start, with
+//           so many `bots` on the button
+import { isBot } from './bots.js';
+import { MOST, cleanPeople } from './people.js';
 import { fromBase64, toBase64 } from './picture.js';
 import { createRng } from './rng.js';
 import { isInt, isObj, isStr, shallowOptions } from './values.js';
@@ -28,12 +30,18 @@ export const time = (v, now) => (isInt(v) ? Math.min(v, Math.round(now + 24 * HO
  */
 export const beats = (a, b) => b.at > 0 && b.at !== a.at && (begun(b) - begun(a) || b.shared - a.shared || b.at - a.at) > 0;
 const begun = (c) => Number(c.at > 0 && c.kind >= 0);
-/** 1: a match is running, 0: they have played, -1: nothing has begun yet. `count`: how many matches there were. */
-export const kindOf = (match, count) => (match && !match.over ? 1 : count ? 0 : -1);
+/**
+ * What two have shared, in copy `c` beside another one. Somebody plays alone, and in the other copy nothing of several is running, and nobody has done anything since: then it does not
+ * end that match that two others have shared something later, an old evening or only the lobby. This is no part of beats(), or three copies could beat each other in a circle.
+ */
+export const sharedBeside = (c, other) => (c.kind === 2 && other.kind !== 1 && other.at < c.at ? Math.max(c.shared, other.shared) : c.shared);
+/** 2: somebody plays alone, or with bots, 1: a match of several is running, 0: they have played, -1: nothing has begun yet. `count`: how many matches there were. */
+export const kindOf = (match, count) => (match && !match.over ? 1 + Number(isSolo(match)) : count ? 0 : -1);
+const isSolo = ({ seats = [] }) => seats.filter((place) => !isBot(place)).length === 1;
 
-/** Which place sits on which seat: two to four different places. */
+/** Who sits on which seat: one to four, all different, places of people and bots. At least one of them is a person. */
 export function cleanSeats(v) {
-  const ok = Array.isArray(v) && v.length >= 2 && v.length <= 4 && v.every((p) => isInt(p) && p < 4) && new Set(v).size === v.length;
+  const isPerson = (p) => isInt(p) && p < MOST, ok = Array.isArray(v) && v.length <= MOST && v.some(isPerson) && v.every((p) => isPerson(p) || isBot(p)) && new Set(v).size === v.length;
   return ok ? [...v] : null;
 }
 export const cleanEnded = (v) => (Array.isArray(v) ? v : []).filter((id) => isStr(id, 32) && id).slice(-5);
@@ -56,7 +64,7 @@ function cleanMatch(m, gameIds) {
 export function cleanCopy(raw, { protocol, gameIds, known, now }) {
   if (!isObj(raw) || !isInt(raw.at)) return null;
   // The state of another version may not fit today's rules. And if the match in it is damaged, it must not win against a good one.
-  const people = cleanPeople(raw.people, known), all = (m) => m && (m.over || m.seats.every((place) => people[place])); // whoever has left keeps the place as long as the match runs
+  const people = cleanPeople(raw.people, known), all = (m) => m && (m.over || m.seats.every((place) => isBot(place) || people[place])); // whoever has left keeps the place as long as the match runs
   const found = raw.protocol === protocol ? cleanMatch(raw.match, gameIds) : null, match = all(found) ? found : null, sound = raw.protocol === protocol && (match || !raw.match);
   const lobby = isObj(raw.lobby) ? raw.lobby : {};
   return {
@@ -68,7 +76,7 @@ export function cleanCopy(raw, { protocol, gameIds, known, now }) {
     next: isInt(raw.next) ? raw.next : 0, count: isInt(raw.count) ? raw.count : 0, ended: cleanEnded(raw.ended),
     lobby: {
       at: gameIds.includes(lobby.game) ? time(lobby.at, now) : 0, game: gameIds.includes(lobby.game) ? lobby.game : gameIds[0] ?? null,
-      options: Object.fromEntries(gameIds.filter((g) => isObj(lobby.options) && isObj(lobby.options[g])).map((g) => [g, shallowOptions(lobby.options[g])])), start: isInt(lobby.start) ? lobby.start : 0,
+      options: Object.fromEntries(gameIds.filter((g) => isObj(lobby.options) && isObj(lobby.options[g])).map((g) => [g, shallowOptions(lobby.options[g])])), start: isInt(lobby.start) ? lobby.start : 0, bots: isInt(lobby.bots) ? lobby.bots : 0,
     },
     match,
   };
@@ -91,10 +99,17 @@ function stored(storage) {
 
 /** The place for it in this browser. Storage may be full or blocked: then the copy lasts as long as the page. */
 export function createShelf(storage, room) {
-  const key = PREFIX + room, head = () => /^\{"at":(\d+),"protocol":(\d+)(?:,"who":"([^"\\]*)")?(?:,"shared":(\d+))?/.exec(storage?.getItem(key) ?? '');
+  const key = PREFIX + room, stays = (there, copy) => (begun(there) - begun(copy) || sharedBeside(there, copy) - sharedBeside(copy, there) || there.at - copy.at) > 0;
+  /** How much the copy in there is worth, without reading all of it: the text begins with that. */
+  function head() {
+    const found = /^\{"at":(\d+),"protocol":(\d+)(?:,"who":"([^"\\]*)")?(?:,"shared":(\d+))?(?:,"kind":(-?\d))?/.exec(storage?.getItem(key) ?? '');
+    if (!found) return null;
+    const [, at, protocol, who, shared = 0, kind = 0] = found;
+    return { at: Number(at), protocol: Number(protocol), who, shared: Number(shared), kind: Number(kind) };
+  }
   return {
-    /** How new the copy in there is, without reading all of it. 0: there is none, or it is of another version. `who`: only if it is from a page of this person */
-    at(protocol, who = null) { try { const there = head(); return there && Number(there[2]) === protocol && (who === null || there[3] === who) ? Number(there[1]) : 0; } catch { return 0; } },
+    /** How new it is. 0: there is none, or it is of another version. `who`: only if it is from a page of this person */
+    at(protocol, who = null) { try { const there = head(); return there?.protocol === protocol && (who === null || there.who === who) ? there.at : 0; } catch { return 0; } },
     read() {
       try {
         const copy = JSON.parse(storage?.getItem(key) ?? 'null');
@@ -103,13 +118,13 @@ export function createShelf(storage, room) {
       } catch { return null; }
     },
     /**
-     * How new it is comes first in the text, so another tab that knows less can see that without reading all of it. If there is no space left, the oldest rooms go first, never this one.
+     * Another tab may know less than what is in there. Then it does not replace it. If there is no space left, the oldest rooms go first, never this one.
      * @param {boolean} [hidden]  not everybody may see the whole state
      */
     write(copy, hidden = false) {
       try {
         const there = head();
-        if (!storage || (there && Number(there[2]) === copy.protocol && (Number(there[4] ?? 0) - copy.shared || Number(there[1]) - copy.at) > 0)) return;
+        if (!storage || (there?.protocol === copy.protocol && stays(there, { shared: 0, kind: 0, ...copy }))) return;
         const text = JSON.stringify(hidden ? { ...copy, match: { ...copy.match, state: scramble(copy.match.state, room) } } : copy);
         for (;;) {
           try { storage.setItem(key, text); return; } catch (err) {

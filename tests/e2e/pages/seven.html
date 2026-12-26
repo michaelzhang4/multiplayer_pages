@@ -36,7 +36,7 @@
     dispatch: (action) => { const wire = JSON.stringify(action); setTimeout(() => act(seat, JSON.parse(wire)), seat ? lag : 0); },
     send() {}, on: () => () => {}, onPlayers: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     toast() {}, sound(name) { sounds.push({ seat, name, at: Date.now() }); if (q.has('loud')) sound.play(name); },
-    result(info) { results.push({ seat, ...info }); const p = pages.get(seat); p.result ??= resultPanel(p.box, { onAgain() {}, onNext() {}, onChange() {} }); p.result.set(info); },
+    result(info) { results.push({ seat, ...info }); const p = pages.get(seat); p.result ??= resultPanel(p.box, { seats: count, onAgain() {}, onNext() {}, onChange() {} }); p.result.set(info); },
     rematch() {}, lobby() {},
   });
   function open(seat, w = num('w', 360), h = num('h', 592)) {

@@ -315,6 +315,7 @@ const WAYS = {
     await leave([a]);
     const phone = await t.sit(await t.browser());
     await same(t, [phone, b], 'monsters');
+    await sleep(16_000); // until then the phone, which has no name, might also be a friend who came in while she was refreshing
     // The old browser has an older game. It is the newest page now, so it gets the seat, and the game as it is
     const old = await t.sit(t.ann);
     await same(t, [old, b], 'monsters');
@@ -372,11 +373,14 @@ const WAYS = {
     };
     const his = await phone(1);
     await same(t, [a, his], 'minesweeper');
-    await reads(tablet, MOVED);
+    await until(tablet, () => window.__mp.session.seat === null);
     const hers = await phone(0);
     await same(t, [hers, his], 'minesweeper');
     await reads(a, MOVED);
-    await id(tablet, 'play-here').click();
+    // All that went fast. So for the room the tablet, which has no name, may also be a friend who came in just when Ben closed his page. But it is his, and it can say so
+    const bench = id(tablet, 'i-play');
+    await bench.or(id(tablet, 'play-here')).first().click();
+    if (await bench.count()) await id(tablet, 'i-am-1').click();
     await same(t, [hers, tablet], 'minesweeper');
   },
 

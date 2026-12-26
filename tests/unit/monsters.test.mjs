@@ -878,6 +878,10 @@ test('Encore repeats attacks only: what does no damage could go on for ever', ()
   }
 });
 
+test('what picks the best gems of the board costs more than it brings, or one turn could go on for minutes', () => {
+  for (const id of IDS) for (const { name, cost, does } of ROSTER[id].moves) for (const e of does) if (e.clear === 'area') assert.ok(sum(Object.values(cost)) > 1.4 * e.n ** 2, name);
+});
+
 /** Bots that never save anything: whatever is ready goes off at once. One of them does not care what, the other begins with what brings gems and turns. */
 const HASTY = [() => 0, ({ does }) => (does.some((e) => e.clear || e.again) ? 0 : does[0].echo ? 1 : 2)];
 /** The two monsters that can go on the longest: Gulp brings gems for the next Gulp, and Overtime another turn. Everything that an arena gives makes their turns longer. */

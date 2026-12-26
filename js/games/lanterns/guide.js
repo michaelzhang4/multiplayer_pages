@@ -109,7 +109,7 @@ export default [
   },
   {
     title: 'Most trios win',
-    text: 'The game ends when the deck is used up and no trio is left. Every trio counts one, and a tie for first is shared.',
+    text: 'The game ends when the deck is used up and no trio is left. Most trios win, and alone you play for the time.',
     art: () => scene([[14, 'You'], [11, 'Ben']].map(([n, name], seat) => tag(66, 52 + seat * 122, name, COLOR[seat]) + label(66, 104 + seat * 122, n, { size: 42 }) + cord(124, 462, 34 + seat * 122, n, COLOR[seat])).join('')),
   },
 ];

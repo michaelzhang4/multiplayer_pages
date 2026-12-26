@@ -10,9 +10,9 @@ import { profileEditor } from './profile-editor.js';
 import { lampScene } from './scene.js';
 import { gameRow } from './shelf.js';
 
-export function createRoom() {
+function createRoom(how) {
   const code = randomId(CODE_LENGTH);
-  claimRoom(code);
+  claimRoom(code, how);
   goTo(code);
 }
 
@@ -42,7 +42,9 @@ export function renderHome(app) {
       el('section', { class: 'seat', style: { '--c': 'var(--me)' }, 'aria-label': 'You' }, el('h2', {}, 'Your seat'), profileEditor(paint)),
       el('section', { class: 'seat', 'aria-label': 'The others' },
         el('h2', {}, 'The other seats'),
-        el('button', { type: 'button', class: 'btn btn--primary btn--big', 'data-testid': 'create-room', onclick: createRoom }, 'Make a room'),
+        el('div', { class: 'make' },
+          el('button', { type: 'button', class: 'btn btn--primary btn--big', 'data-testid': 'create-room', onclick: () => createRoom() }, 'Make a room'),
+          el('button', { type: 'button', class: 'btn btn--big', 'data-testid': 'play-alone', onclick: () => createRoom({ alone: true }) }, 'Play alone')),
         el('p', { class: 'or' }, 'or join one'),
         join, error)),
     el('section', { class: 'shelf' },

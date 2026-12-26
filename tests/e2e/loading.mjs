@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { PROTOCOL } from '../../js/config.js';
 import { onlyNamed } from './named.mjs';
 
 const server = await startServer(0), base = `http://localhost:${server.address().port}/index.html?net=local&debug=1`;
@@ -14,11 +15,12 @@ async function room() {
   const context = await browser.newContext(), pages = [], code = `loadingroom${++rooms}`.replace(/[01]/g, '7');
   for (const role of ['host', 'guest']) {
     const p = await context.newPage();
-    await p.addInitScript(() => {
+    await p.addInitScript((version) => {
+      localStorage.setItem('mp:version', `${version} 1`); // this browser has known it for long, so it does not fetch every game twice, see release.mjs
       window.opened = {};
       new MutationObserver(() => { for (const id of ['lanterns', 'hanabi']) if (document.querySelector(`.game-root.g-${id}, .game-root .g-${id}`)) window.opened[id] ??= [...document.styleSheets].some((s) => s.href?.includes(`/${id}/style.css`)); })
         .observe(document, { childList: true, subtree: true });
-    });
+    }, PROTOCOL);
     await p.goto(`${base}&role=${role}&cid=${role}#r=${code}`);
     pages.push(p);
   }

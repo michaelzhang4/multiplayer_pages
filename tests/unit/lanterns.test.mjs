@@ -18,7 +18,7 @@ const step = (state, seat, action, now) => freeze(reduce(freeze(state), action, 
 const home = (state, now) => { let s = state; while (s.phase === 'play' && s.heard[0] < s.asked.id) s = step(s, 0, { type: 'seen', id: s.asked.id }, now); return s; };
 const act = (state, seat, action, now) => home(step(state, seat, action, now), now);
 const lying = (state) => state.table.filter((c) => c !== null);
-const fresh = (seed = 1, seats = 2) => freeze(setup({ seed: String(seed), options: {}, startingSeat: 0, ...(seats > 2 && { seats }) }));
+const fresh = (seed = 1, seats = 2) => freeze(setup({ seed: String(seed), options: {}, startingSeat: 0, ...(seats !== 2 && { seats }) }));
 const ALL = Array.from({ length: CARDS }, (_, card) => card);
 
 /** A running game. All cards are up long before T0, and the pages of the guests have answered in `trip` ms. */
@@ -488,6 +488,26 @@ test('a page that is loaded again is asked again, and the way to it is measured 
 
 // ---------------------------------------------------------------- what each seat may see
 
+test('alone: every trio counts at once, until none is left, and the time runs from the first cards to the last trio', () => {
+  for (let seed = 0; seed < 20; seed++) {
+    let s = fresh(`alone${seed}`, 1), now = T0;
+    assert.deepEqual([s.phase, s.score, s.began], ['ready', [0], null]);
+    s = act(s, 0, { type: 'ready' }, now);
+    assert.deepEqual([s.phase, s.began, Math.min(...s.up)], ['play', T0 + START_MS, T0 + START_MS]);
+    now += START_MS + 4000;
+    const wrong = claim(s, 0, wrongThree(lying(s)), now), good = findTrio(lying(s));
+    assert.equal(wrong.rest[0], now + PAUSE_MS);
+    assert.equal(claim(wrong, 0, good, now + PAUSE_MS - 1), wrong, 'the pause after a wrong three is the same as with others');
+    for (; !isOver(s); now += 9000) {
+      const n = s.score[0];
+      s = claim(s, 0, findTrio(lying(s)), now);
+      assert.deepEqual([s.score[0], s.open.length], [n + 1, 0]);
+    }
+    assert.deepEqual([s.deck.length, findTrio(lying(s)), s.score[0] * 3 + lying(s).length, s.winner], [0, null, CARDS, 0]);
+    assert.equal(s.last.when - view(s, 0).began, 4000 + 9000 * (s.score[0] - 1));
+  }
+});
+
 test('nobody is told the deck, and the guest not what the host has clicked', () => {
   const { s, a } = two(), host = claim(s, 0, a, T0);
   const mine = view(host, 0), theirs = view(host, 1);
@@ -661,7 +681,7 @@ test('every card has a name of its own, and a wrong three is explained', () => {
 /** Everything the view module relies on. */
 function sane(v, seats = 2) {
   const card = (c) => Number.isInteger(c) && c >= 0 && c < CARDS, three = (w) => w.length === 3 && w.every(card) && new Set(w).size === 3, cards = lying(v), seat = (s) => Number.isInteger(s) && s >= 0 && s < seats;
-  assert.deepEqual(Object.keys(v).sort(), ['asked', 'away', 'deck', 'last', 'missing', 'open', 'phase', 'ready', 'rest', 'score', 'table', 'taken', 'until', 'up', 'winner', 'won']);
+  assert.deepEqual(Object.keys(v).sort(), ['asked', 'away', 'began', 'deck', 'last', 'missing', 'open', 'phase', 'ready', 'rest', 'score', 'table', 'taken', 'until', 'up', 'winner', 'won']);
   assert.ok(['ready', 'play', 'over'].includes(v.phase) && typeof v.ready === 'boolean');
   assert.ok(v.table.length >= TABLE && v.table.length <= PLACES && v.table.length % 3 === 0);
   assert.ok(cards.every(card) && new Set(cards).size === cards.length, 'no card twice');
@@ -672,7 +692,7 @@ function sane(v, seats = 2) {
   assert.ok(v.rest.length === seats && v.rest.every(Number.isFinite));
   assert.ok(v.away.length === seats && v.away.every((x) => typeof x === 'boolean'));
   assert.ok(v.missing.length <= seats && v.missing.every(seat) && v.taken.length <= 27 && v.taken.every(seat));
-  assert.ok(v.until === null || Number.isFinite(v.until));
+  assert.ok([v.until, v.began].every((t) => t === null || Number.isFinite(t)));
   assert.ok(v.open === null || ((v.open.doubt === null || Number.isFinite(v.open.doubt)) && (v.open.cards.length === 0 || three(v.open.cards))));
   assert.ok((v.asked === null || Number.isInteger(v.asked)) && (v.winner === null || seat(v.winner)));
   assert.ok(Number.isInteger(v.last.n) && ['setup', 'take', 'miss'].includes(v.last.type) && seat(v.last.seat) && Number.isInteger(v.last.more) && Number.isFinite(v.last.when));
@@ -680,9 +700,9 @@ function sane(v, seats = 2) {
 }
 
 test('an honest table passes the check as it is, through whole games', () => {
-  for (const seats of [2, 3, 4]) for (let seed = 0; seed < 8; seed++) {
+  for (const seats of [1, 2, 3, 4]) for (let seed = 0; seed < 8; seed++) {
     let s = fresh(`vet${seed}`, seats), now = T0;
-    const look = () => { for (const seat of s.score.keys()) { const v = view(s, seat), clean = seats > 2 ? vetted(v, seats) : vetted(v); sane(clean, seats); assert.deepEqual(clean, { ...v, last: { more: 0, when: 0, ...v.last } }); } };
+    const look = () => { for (const seat of s.score.keys()) { const v = view(s, seat), clean = seats === 2 ? vetted(v) : vetted(v, seats); sane(clean, seats); assert.deepEqual(clean, { ...v, last: { more: 0, when: 0, ...v.last } }); } };
     look();
     for (const seat of s.score.keys()) { s = act(s, seat, { type: 'ready' }, now); look(); }
     for (let k = 0; !isOver(s); k++) {
@@ -698,13 +718,13 @@ test('an honest table passes the check as it is, through whole games', () => {
 test('whatever else a host sends becomes a table that can be shown', () => {
   const rng = createRng('vet'), EVIL = '"><img src=x onerror=alert(1)>';
   const junk = [EVIL, null, true, -1, .5, 1e9, 1e300, NaN, Infinity, '3', '__proto__', [], {}, [EVIL], [[1]], { valueOf: () => 3 }, { length: 1e9 }, Array(5000).fill(7), Array(40).fill(EVIL)];
-  const good = [2, 3, 4].flatMap((seats) => {
+  const good = [1, 2, 3, 4].flatMap((seats) => {
     const start = play({ seed: 3, seats }), open = claim(start, 0, findTrio(lying(start)), T0), taken = start.score.reduce((s, _, seat) => (seat ? answer(s, T0 + 90, seat) : s), open);
     assert.equal(taken.last.type, 'take');
-    return [view(open, 0), view(open, 1), view(taken, 1)].map((v) => [v, seats]);
+    return [view(open, 0), view(open, seats - 1), view(taken, seats - 1)].map((v) => [v, seats]);
   });
   const spoil = (v, odds) => (rng.next() < odds ? rng.pick(junk) : Array.isArray(v) ? v.map((x) => spoil(x, odds)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, spoil(x, odds)])) : v);
-  for (const v of junk) for (const seats of [2, 3, 4]) sane(vetted(v, seats), seats);
+  for (const v of junk) for (const seats of [1, 2, 3, 4]) sane(vetted(v, seats), seats);
   sane(vetted(undefined));
   for (let k = 0; k < 9000; k++) { const [v, seats] = rng.pick(good); sane(vetted(spoil(v, [.02, .1, .4][k % 3]), seats), seats); }
 });

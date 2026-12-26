@@ -99,8 +99,8 @@ async function agree(seats, n = 0) {
   throw new Error(`the pages never agreed on action ${n}: ${all.map((s) => s?.last.n)}`);
 }
 /**
- * Time passes on all pages, in small steps, and at each step they hear from each other. A clock that jumps by more than ten seconds looks as if the page had been asleep. Then the
- * others get the whole match, and nobody shows them how the drawing ended.
+ * Time passes on all pages, in small steps, and at each step they hear from each other. A clock that jumps by more than ten seconds looks as if the page had been asleep, and that
+ * is another scenario.
  */
 async function pass(seats, ms) {
   for (const f of seats) await f.evaluate(() => { window.__heard = 0; window.__mp.api.on('tick', () => { window.__heard++; }); });
@@ -856,6 +856,19 @@ const scenarios = {
     const s = await agree(seats, 2);
     assert.deepEqual([s.last.type, s.last.how, s.wall[0].lit], ['missed', 'time', false]);
     for (const f of seats) { assert.match(await f.textContent(id('dg-stamp')), /Time is up/); await vocabulary(f); }
+    await h.close();
+  },
+
+  async 'the time runs out while the page that runs the room is asleep: everybody still sees how the drawing ended'() {
+    const h = await harness(query({ timer: '60' }, 'asleep')), { seats } = h, now = await pick(seats, 0), { d } = await agree(seats);
+    await pen(now.artist, ring(600, 450, 200));
+    await seats[1].evaluate(() => { window.__came = []; window.__mp.session.on('state', (s, { initial }) => window.__came.push(`${s.last.type}${initial ? ', whole' : ''}`)); });
+    // It wakes up a minute later and ends the drawing before anything else. It cannot know what the others have missed, so they get the whole match.
+    await seats[0].evaluate((d) => { window.__skip += 60_000; window.__mp.api.dispatch({ type: 'time', d }); }, d);
+    const s = await agree(seats, 2);
+    assert.deepEqual([s.last.type, s.last.how, s.wall.length], ['missed', 'time', 1]);
+    assert.ok((await seats[1].evaluate(() => window.__came)).includes('missed, whole'), 'the end came with the whole match');
+    for (const f of seats) assert.match(await f.textContent(id('dg-stamp')), /Time is up/);
     await h.close();
   },
 };

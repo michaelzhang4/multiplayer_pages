@@ -20,6 +20,7 @@ export default {
       choices: [{ value: 'random', label: 'Random' }, ...ARENA_IDS.map((id) => ({ value: id, label: ARENAS[id].name, hint: [raceLine(ARENAS[id].race), `Reward: ${phraseFor(ARENAS[id].reward)}`, ...specialOf(id).map(([, x]) => x)].map((x) => `${x}.`).join(' ') }))] },
   ],
   guide: () => import('./guide.js'),
+  bot: () => import('./bot.js'),
   logic: { setup, reduce, view, isOver },
   mount,
 };

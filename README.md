@@ -1,11 +1,12 @@
 # Tandem
 
-Games for two to four friends in the browser. Somebody opens a room and sends the link, and whoever has it can play.
+Games for up to four friends in the browser. Somebody opens a room and sends the link, and whoever has it can play.
+If nobody else is around, press "Play alone".
 No accounts, no stats, no backend: static files on GitHub Pages, and the browsers talk to each other.
 
-For two to four:
+For up to four:
 
-- **Minesweeper**: clear the field together, one life each, and draw on the board to show what you mean.
+- **Minesweeper**: clear the field, alone or together. With friends everybody has one life, and you draw on the board to show what you mean.
 - **Hanabi**: you see everybody's cards except your own. Give hints and build all five fireworks.
 - **Draw and Guess**: one draws, everybody else guesses. Fill the wall with your pictures.
 - **Lantern Rush**: spot three lantern cards that belong together before the others do.
@@ -21,6 +22,15 @@ For two:
 - **Packmates**: raise two teams of little creatures side by side, trade pets and relics, and win nine fights together, through the sea, the volcano and the sky. Three hearts for both.
 
 With three or four people in the room, the games for two are closed until two are left.
+
+On your own, with "Play alone" on the start page:
+
+- **By yourself**: Minesweeper and Lantern Rush.
+- **Against bots**: Metal Market and Monster Match against one, Lantern Rush, Seven or Bust and Spice Caravan against up to three. They play like a friend
+  who knows the game well.
+
+A friend can come in at any time, with the same link, and take the seat of a bot. And with two or three of you, bots can fill the table in those last three
+games. They are always opponents: the games you play together have none.
 
 Beside every game: reactions with any emoji or your own stickers, and a small chat.
 
@@ -44,7 +54,8 @@ node dev/serve.mjs 5173
 
 - `http://localhost:5173/` is the site. Open the invite link in a second tab and press "Join as another player" to play both seats.
 - `http://localhost:5173/dev/harness.html?game=minesweeper` shows both players side by side, without a network.
-  Add `&seats=4` for four players, `&lag=150` to feel a slow connection, `&seed=1` for the same deal every time.
+  Add `&seats=4` for four players, `&seats=1&bots=3` for one against three bots, `&lag=150` to feel a slow connection, `&seed=1` for the
+  same deal every time.
 - `node dev/serve.mjs 5173 --prefix=/multiplayer_pages` serves it under a sub-path, like GitHub Pages does.
 
 Tests: `npm install` once, then `npm test` (rules and sync) and `npm run test:e2e` (real browsers, needs Chrome).
@@ -62,8 +73,8 @@ The site itself needs no install and no build.
 2. Add one entry to `js/games/registry.js`.
 3. Open `dev/harness.html?game=<id>`.
 
-A game is a set of pure functions (`setup`, `reduce`, `view`, `isOver`) plus a `mount()` that draws. Sync, reconnecting,
-rematches, the lobby and the result panel come with the shell. The full contract is in [ARCHITECTURE.md](ARCHITECTURE.md).
+A game is a set of pure functions (`setup`, `reduce`, `view`, `isOver`) plus a `mount()` that draws. If people play against each other,
+a `bot.js` can take the seats that stay free. Sync, reconnecting, rematches, the lobby and the result panel come with the shell. The full contract is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## How the connection works
 

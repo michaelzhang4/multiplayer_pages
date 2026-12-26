@@ -9,7 +9,8 @@ export function runMatch({ root, session, match, onState }) {
   const playerSubs = new Set();
   let game = null, result = null, alive = true, latest = null;
 
-  const partner = () => session.players[session.other]; // with two
+  const mates = () => session.players.filter((p) => p.seat !== session.seat && !p.bot && !p.left); // the other people in this match
+  const theOthers = () => { const list = mates(); return list.length === 1 ? list[0].name : 'the others'; };
   const missing = () => session.players.filter((p) => !p.connected).map((p) => p.name);
   const guard = (what, fn) => { try { return fn(); } catch (err) { console.error(`[${match.game}] ${what} failed`, err); return undefined; } };
 
@@ -37,14 +38,14 @@ export function runMatch({ root, session, match, onState }) {
     },
     rematch(options) {
       const outcome = session.rematch(options);
-      if (outcome === 'asked') toast(`Asked ${partner()?.name ?? 'the others'} to restart`);
+      if (outcome === 'asked') toast(`Asked ${theOthers()} to restart`);
       if (outcome === 'soon') toast(`Waiting for ${names(session.awaited.map((p) => p.name))}`);
       if (outcome === 'offline') toast(missing().length ? `${names(missing())} ${are(missing().length)} not connected right now` : 'You need other people for that', { tone: 'bad' });
     },
     async lobby() {
       if (session.match && !session.match.over) {
-        const ok = await modal({
-          title: 'Leave this game?', body: `${partner() ? `You and ${partner().name} both go` : 'All of you go'} back to the game list. This game is not kept.`,
+        const { length } = mates(), ok = await modal({
+          title: 'Leave this game?', body: `${length ? `${length > 1 ? 'All of you go' : `You and ${theOthers()} both go`} back to the game list. ` : ''}This game is not kept.`,
           actions: [{ label: 'Keep playing', value: false }, { label: 'Leave game', value: true, danger: true, testid: 'confirm-lobby' }],
         });
         if (!ok) return;
@@ -59,7 +60,9 @@ export function runMatch({ root, session, match, onState }) {
     guard('update', () => game?.update(state, info));
   }));
   offs.push(session.on('side', (type, payload, seat) => { for (const fn of [...(channels.get(type) ?? [])]) guard(`on(${type})`, () => fn(payload, seat)); }));
-  offs.push(session.on('table', (players) => { for (const fn of [...playerSubs]) guard('onPlayers', () => fn(players)); }));
+  offs.push(session.on('table', (players) => { // those of the next match come a moment before this one goes, and there may be more of them, or fewer
+    if (session.match?.id === match.id) for (const fn of [...playerSubs]) guard('onPlayers', () => fn(players));
+  }));
 
   game = guard('mount', () => match.def.mount(root, api));
 

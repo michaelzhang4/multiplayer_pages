@@ -1,4 +1,5 @@
 // Copy or share the room link.
+import { APP_NAME } from '../../config.js';
 import { toast } from '../ui.js';
 import { roomLink } from './env.js';
 
@@ -19,6 +20,8 @@ export async function copyLink(code) {
   return ok;
 }
 
-export async function shareLink(code, title) {
-  try { await navigator.share({ title, text: 'Play with me', url: roomLink(code) }); } catch { /* closed the sheet */ }
+export async function shareLink(code) {
+  try { await navigator.share({ title: APP_NAME, text: 'Play with me', url: roomLink(code) }); } catch { /* closed the sheet */ }
 }
+
+export const invite = (code) => (canShare() ? shareLink(code) : copyLink(code));

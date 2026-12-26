@@ -2,10 +2,11 @@
 // they must agree. rooms.test.mjs runs a few seeds. For many:   node tests/unit/storm.mjs 1 2000     To follow one:   node tests/unit/storm.mjs 17
 // With `peace` at the end nobody ends a match on purpose, so it has to be there in the end. `slow`: the same, and the games take long to load, or do not load at first.
 // `sleep`: the same with phones that sleep for up to ten minutes while the others go on without them, and somebody taps as soon as one of them is awake.
+// `bots`: from one person on, with games that have bots. People look at something else now and then, and take the seat of a bot. `botspeace`, `botsslow`, `botssleep`: both.
 // `click`: one click on Start, `leave`: one who leaves on purpose, see below.
 import { pathToFileURL } from 'node:url';
 import { createRng } from '../../js/core/rng.js';
-import { DEFS, discord, memoryStorage, witness, world } from './world.mjs';
+import { DEFS, bots, discord, memoryStorage, secret, witness, world } from './world.mjs';
 
 const NAMES = ['Ana', 'Ben', 'Cem', 'Dia', 'Eli'];
 const SKEW = { Ana: 0, Ben: 5000, Cem: -3_600_000, Dia: 60_000, Eli: 0 };
@@ -15,32 +16,53 @@ const OFTEN = [
 ];
 
 const ENDS = ['leave', 'lobby', 'rematch', 'answer', 'pick'];
+const ROBOTS = ['bots', 'bots', 'look', 'look', 'look', 'start', 'start', 'sit', 'sit'];
+const isCards = (game) => DEFS[game].logic === secret.logic;
 const SLEEPY = ['freeze', 'freeze', 'freeze', 'goOn', 'goOn', 'goOn', 'goOn', 'goOn', 'goOn', 'play', 'play', 'play', 'play', 'play', 'play'];
 
-/** @param {{ peace?: boolean, slowly?: boolean, sleepy?: boolean }} o  peace: nobody ends a match on purpose, and in the end everybody comes back: then the match has to be there @returns {Promise<string>} what is wrong at the end, or '' */
-export async function storm(seed, { steps = 40, log = null, peace = false, slowly = false, sleepy = false } = {}) {
-  const often = [...(peace ? OFTEN.filter((x) => !ENDS.includes(x)) : OFTEN), ...(sleepy ? [...SLEEPY, ...SLEEPY, ...SLEEPY] : [])], begun = new Set(), seen = witness(); // begun: matches some browser has stored
+/** @param {{ peace?: boolean, slowly?: boolean, sleepy?: boolean, robots?: boolean }} o  peace: nobody ends a match on purpose, and in the end everybody comes back: then the match has to be there @returns {Promise<string>} what is wrong at the end, or '' */
+export async function storm(seed, o = {}) {
+  if (!o.robots) return life(seed, o);
+  const ids = createRng(`ids-${seed}`); // how long a bot thinks depends on the id of the match. So these are always the same ones, too
+  Object.defineProperty(crypto, 'getRandomValues', { configurable: true, value: (bytes) => { bytes.forEach((_, i) => { bytes[i] = ids.int(256); }); return bytes; } });
+  try { return await life(seed, o); } finally { delete crypto.getRandomValues; }
+}
+async function life(seed, { steps = 40, log = null, peace = false, slowly = false, sleepy = false, robots = false } = {}) {
+  const often = [...(peace ? OFTEN.filter((x) => !ENDS.includes(x) || (robots && x === 'pick')) : OFTEN), ...(sleepy ? [...SLEEPY, ...SLEEPY, ...SLEEPY] : []), ...(robots ? ROBOTS : [])], begun = new Set(), ended = new Set(), seen = witness(); // begun: matches some browser has stored. ended: played to the end
   const rng = createRng(`storm-${seed}`), some = (list) => list[rng.int(list.length)], chance = (p) => rng.int(100) < p;
-  const people = NAMES.slice(0, 2 + rng.int(4)), jitter = some([1, 60, 400]), slow = some([300, 3000]);
-  const quiet = createRng(`quiet-${seed}`), dice = createRng(`sleep-${seed}`); // with numbers of their own, so that the seeds from before stay what they were
+  const people = NAMES.slice(0, (robots ? 1 : 2) + rng.int(4)), jitter = some([1, 60, 400]), slow = some([300, 3000]);
+  const quiet = createRng(`quiet-${seed}`), dice = createRng(`sleep-${seed}`), mood = createRng(`bots-${seed}`), hasty = []; // with numbers of their own, so that the seeds from before stay what they were
   const w = world({ lag: (a, b, msg) => 20 + (msg?.t === 'got' ? quiet : rng).int(jitter), meet: () => 200 + rng.int(slow) });
   const stores = Object.fromEntries(people.map((name) => [name, chance(80) || peace ? memoryStorage() : null]));
   const luck = createRng(`slow-${seed}`), most = [300, 3000, 9000][luck.int(3)], failing = [0, 10, 30][luck.int(3)]; // the same
   let calm = false; // from now on every file arrives
   const failed = new Set(); // pages that did not get the game: they cannot tell anybody what is in their storage
+  if (robots) Object.assign(bots, { asked: [], after: 1000, race: null, cards: null, pair: null });
+  const last = new Map(), moves = new Map(), shared = new Set(), did = (p) => last.set(p.session.match?.id ?? 'lobby', w.time); // when something happened in a match or in the lobby, and which matches had more than one person in them
+  const since = new Map(); // when somebody has seen a move for the first time
   const clicks = []; // what somebody did, and on which page: it must still be there as long as the page and the match are
   const acted = [], unfair = []; // unless they have played on from another page meanwhile. Then the session says that it was void
   const says = (...v) => log?.(((w.time - 1_700_000_000_000) / 1000).toFixed(1).padStart(6), ...v);
   const loader = (who) => (id) => new Promise((ok, no) => { const fails = !calm && luck.int(100) < failing; w.plan(luck.int(most), () => { says('loaded', who(), id, fails ? 'but it FAILED' : ''); if (fails) { failed.add(who()); no(new Error('offline')); } else ok(DEFS[id]); }); });
+  const noting = (load, page) => async (id) => { const def = await load(id), { reduce } = def.logic; return { ...def, logic: { ...def.logic, reduce: (state, action, ctx) => { const p = page(); if (p.busy !== w.time) Object.assign(p, { busy: w.time, moved: new Set() }); p.moved.add(ctx.seat); return reduce(state, action, ctx); } } }; }; // which seats have moved on this page at this moment. What another page has done comes as a finished state
   const mine = (name) => [...w.pages].filter((p) => p.name === name);
   const look = (still = 0) => seen.look([...w.pages].filter((p) => !p.frozen && !p.out && !p.waits && p.session.place !== null && w.time - p.changed >= still), calm); // waits: it shows a move of its own that nobody has confirmed, and after a refresh that is gone
   const nameless = new Set(people.filter(() => chance(20))), ids = Object.fromEntries(people.map((name) => [name, { pid: name, lent: false }])); // what each browser takes itself for, see identity.js
   /** `tab`: this tab plays as somebody else than the other tabs of this browser. */
   const open = (name, { after = 0, tab = null } = {}) => {
-    const p = w.open(name, { storage: stores[name], ...(slowly && { loadGame: loader(() => p.id) }), wanted: name === 'Ana' ? 0 : 1, phone: name === 'Ben', skew: SKEW[name], pid: tab ?? ids[name].pid, after, profile: { name: nameless.has(name) ? '' : name, color: null, flag: null } });
+    const p = w.open(name, { storage: stores[name], ...(slowly && { loadGame: loader(() => p.id) }), ...(robots && { loadGame: noting(slowly ? loader(() => p.id) : async (id) => DEFS[id], () => p), hasBots: (id) => Boolean(DEFS[id].bot), alone: mood.int(2) > 0 }), wanted: name === 'Ana' ? 0 : 1, phone: name === 'Ben', skew: SKEW[name], pid: tab ?? ids[name].pid, after, profile: { name: nameless.has(name) ? '' : name, color: null, flag: null } });
     p.tab = tab;
     p.changed = w.time;
     p.session.on('state', (state, { pending } = {}) => {
+      const { n, seat } = state.last, m = p.session.match.id;
+      const own = p.session.isHost && p.busy === w.time && p.moved.has(seat); // and not another page that was a move ahead
+      if (own && p.n === n - 1 && p.m === m && p.session.players[seat]?.bot && w.time - p.came < bots.after) hasty.push(`${p.id}: the bot on seat ${seat} moves ${w.time - p.came} ms after the move before`);
+      const move = `${m} ${n} ${seat}`;
+      if (!since.has(move)) since.set(move, w.time);
+      if (p.n !== n || p.m !== m) Object.assign(p, { n, m, came: p.m === m ? w.time : since.get(move) }); // whoever only sits down now sees a move that is older
+      if (!(n <= moves.get(m))) { moves.set(m, n); did(p); }
+      if (p.session.match.over) ended.add(m);
+      if (p.session.players.filter((x) => !x.bot).length > 1) shared.add(m);
       p.changed = w.time;
       p.waits = pending > 0;
       if (calm) look(); // in the end they come together within a moment, one after the other
@@ -78,6 +100,7 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
       const p = (sleepy && dice.int(3) && [...w.pages].find((q) => !q.frozen && q.session.isHost && q.session.partnerOnline)) || any;
       if (p.frozen) return;
       says('freeze', p.id);
+      if (robots) p.look(false); // a browser puts only those to sleep that nobody looks at
       w.freeze(p);
       if (sleepy) w.plan([15, 40, 100, 200, 600][dice.int(5)] * 1000, () => does.wake(p));
     },
@@ -86,6 +109,7 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
       says('wake', p.id);
       if (sleepy) for (let k = 1 + dice.int(2); k; k--) w.plan(dice.int([1, 300, 1000, 4000][dice.int(4)]), () => { if (w.pages.has(p)) does.play(p); });
       await w.wake(p, !sleepy || dice.int(2) > 0);
+      if (robots) p.look(!p.turned);
     },
     offline(p) { says(p.online ? 'offline' : 'online', p.id); w.online(p, !p.online); },
     cut(p) {
@@ -98,11 +122,18 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
     lobby(p) { if (chance(20) && !p.frozen) { says('lobby', p.id); p.session.toLobby(); } },
     pick(p) {
       if (p.frozen) return;
-      const game = some(['claim', 'claim', 'secret', 'duo']);
+      const game = some(robots ? ['race', 'race', 'cards', 'cards', 'pair', 'claim'] : ['claim', 'claim', 'secret', 'duo']);
       says('pick', p.id, game);
       p.session.pick(game);
+      did(p);
     },
-    start(p) { if (!p.frozen) { says('start', p.id, p.session.lobby.game); p.session.start(); } },
+    start(p) {
+      if (p.frozen) return;
+      if (robots && !p.session.match && mood.int(4)) { p.session.pick(['race', 'cards', 'cards', 'pair'][mood.int(4)]); does.bots(p); } // they have just chosen it
+      says('start', p.id, p.session.lobby.game);
+      p.session.start();
+      did(p);
+    },
     rematch(p) {
       if (p.frozen || !p.session.match || p.session.place === null) return;
       says('rematch', p.id);
@@ -123,6 +154,14 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
       says('sit', p.id, seat);
       p.session.sit(seat);
     },
+    bots(p) {
+      if (p.frozen) return;
+      const { game } = p.session.lobby, { least, most } = p.session.bots(game), n = least + mood.int(most - least + 1);
+      says('bots', p.id, n);
+      p.session.setBots(game, n);
+      did(p);
+    },
+    look(p) { if (p.frozen) return; p.turned = !p.turned; says(p.turned ? 'looks away' : 'looks', p.id); p.look(!p.turned); },
     here(p) { if (!p.frozen && p.session.status.phase === 'moved') (chance(60) || peace ? playHere : somebodyElse)(p); },
     claim(p) {
       if (p.frozen || !p.session.match || p.session.seat !== null || chance(50)) return;
@@ -134,7 +173,7 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
       const s = p.session;
       if (p.frozen || !s.match || s.seat === null || s.place === null || !p.state) return;
       acted.push({ p, m: s.match.id, seat: s.seat });
-      if (s.match.game === 'secret') { says('play', p.id); s.dispatch({ type: 'play', i: rng.int(2) }); return; }
+      if (isCards(s.match.game)) { says('play', p.id); s.dispatch({ type: 'play', i: rng.int(2) }); return; }
       const free = p.state.cells.flatMap((c, i) => (c === null ? [i] : []));
       if (!free.length || p.state.done) return;
       const i = some(free);
@@ -154,7 +193,7 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
   says('--- everything works again');
   calm = true;
   for (const a of people) for (const b of people) if (a !== b) w.cut({ name: a }, { name: b }, false);
-  for (const p of [...w.pages]) { if (!p.online) w.online(p, true); if (p.frozen) await w.wake(p); }
+  for (const p of [...w.pages]) { if (!p.online) w.online(p, true); if (p.frozen) await w.wake(p); if (robots) { p.turned = false; p.look(true); } } // they all look at their page again
   if (peace || [...w.pages].filter((p) => !p.out).length < 2) for (const name of people) if (!mine(name).some((p) => !p.out)) open(name);
   const took = await w.until(() => !discord(w.pages), 60_000, 500);
   says(`they agree after ${took / 1000} s`);
@@ -176,16 +215,37 @@ export async function storm(seed, { steps = 40, log = null, peace = false, slowl
   if (unfair.length) return unfair[0];
   // The same page, or it has only been refreshed. With a second tab somebody can be a group of their own.
   const goesOn = (p) => mine(p.name).length === 1 && [...w.pages].some((q) => { let x = q; while (x && x !== p) x = stores[q.name] && !failed.has(x.id) && x.was; return x && !q.out; });
-  const gone = seen.lost([...w.pages].filter((p) => p.session.place !== null), goesOn, !peace);
+  const gone = seen.lost([...w.pages].filter((p) => p.session.place !== null), goesOn, !peace, robots);
   if (gone) return gone;
-  if (begun.size && ![...w.pages].some((p) => p.session.match)) return `nobody has ended ${[...begun].join(', ')}, and it is gone`;
+  const isLast = (id) => ![...last].some(([other, t]) => other !== id && t > last.get(id)); // what one person has played alone gives way to what others did in the room after that
+  const running = [...begun].filter((id) => !ended.has(id) && (!robots || shared.has(id) || isLast(id)));
+  if (running.length && ![...w.pages].some((p) => p.session.match)) return `nobody has ended ${running.join(', ')}, and it is gone`;
   for (const { p, m, seat, i } of clicks) {
     if (p.open && p.session.match?.id === m && p.session.place !== null && p.session.seat === seat && !p.state.done && p.state.cells[i] === null) return `${p.id} had claimed ${i}, and it is gone`;
   }
   // Nobody stays outside while there is room, except for tabs of somebody who is in the room with another one.
   const isIn = (p) => p.session.place !== null, inside = [...w.pages].filter(isIn), outside = [...w.pages].filter((p) => !isIn(p) && !(p.session.status.phase === 'moved' && mine(p.name).some(isIn)));
   if (outside.length && inside.length < 4 && !outside.some((p) => p.session.offer)) return `${outside.map((p) => p.id)} stay outside, and only ${inside.length} have a place`;
-  return '';
+  return robots ? hasty[0] ?? stuck(w) : '';
+}
+
+/** The word on the command line: what kind of life is it? */
+export function kind(what) {
+  const robots = what.startsWith('bots'), how = robots ? what.slice(4) : what;
+  return { robots, peace: ['peace', 'slow', 'sleep'].includes(how), slowly: how === 'slow', sleepy: how === 'sleep' };
+}
+
+/** Bots: whoever has something to do does it, and nobody is asked the same thing again and again. */
+async function stuck(w) {
+  const often = new Map();
+  for (const { id, seat, state } of bots.asked) { const key = `${id} ${state.seed ?? state.hands.flat().join()} ${state.last.n} ${seat}`; often.set(key, (often.get(key) ?? 0) + 1); }
+  bots.most = Math.max(0, ...often.values());
+  if (bots.most > 25) return `a bot was asked ${bots.most} times about one position`;
+  const p = [...w.pages].find((x) => x.session.match && x.session.seat !== null), s = p?.session;
+  if (!p || s.match.over || !(isCards(s.match.game) ? s.players[p.state.turn].bot : s.players.some((x) => x.bot) && p.state.cells.includes(null))) return '';
+  const { n } = p.state.last;
+  await w.run(4000);
+  return p.state.last.n > n ? '' : `nothing happens any more in ${s.match.game}, and it is the turn of a bot`;
 }
 
 /**
@@ -257,7 +317,7 @@ export async function leave(seed, { log = null } = {}) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [from = '1', to = from, what] = process.argv.slice(2), bad = [], start = Date.now(), one = { click, leave }[what] ?? ((n, o) => storm(n, { ...o, peace: ['peace', 'slow', 'sleep'].includes(what), slowly: what === 'slow', sleepy: what === 'sleep' }));
+  const [from = '1', to = from, what = ''] = process.argv.slice(2), bad = [], start = Date.now(), one = { click, leave }[what] ?? ((n, o) => storm(n, { ...o, ...kind(what) }));
   for (let seed = Number(from); seed <= Number(to); seed++) {
     let wrong;
     try { wrong = await one(seed, { log: from === to ? console.log : null }); } catch (err) { wrong = err.stack; }

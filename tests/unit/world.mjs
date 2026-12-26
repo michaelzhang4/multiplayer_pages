@@ -1,5 +1,6 @@
 // Pages of one room in virtual time, for the tests of session.js. They find each other, close, crash, fall asleep and lose each other like real ones,
 // but every message and every timer is in one queue, so what happens is exact and repeatable.
+import { isDeepStrictEqual } from 'node:util';
 import { createRng } from '../../js/core/rng.js';
 import { createSession } from '../../js/core/session.js';
 
@@ -42,8 +43,15 @@ export const secret = {
 };
 function pass(s) { let { turn } = s; for (let i = 0; i < s.hands.length && s.away[turn]; i++) turn = (turn + 1) % s.hands.length; return turn === s.turn ? s : { ...s, turn }; }
 
-export const DEFS = { claim, secret, duo: { ...claim, id: 'duo' } };
-export const SEATS = { claim: [2, 4], secret: [2, 4], duo: [2, 2] };
+// The same games with bots. They also write down who asked them what (`asked`), and whoever runs a test may let them think longer or do something else.
+export const bots = { asked: [], after: 1000, race: null, cards: null };
+const said = (seat, action, random) => (action ? { action, after: bots.after + Math.floor(500 * random()) } : null);
+const grab = (s, seat, { random }) => { const free = s.cells.flatMap((c, i) => (c === null ? [i] : [])); return said(seat, free.length ? { type: 'claim', i: free[Math.floor(random() * free.length)] } : null, random); };
+const lay = (s, seat, { random }) => said(seat, s.turn === seat && s.played.length < 6 ? { type: 'play', i: Math.floor(2 * random()) } : null, random);
+const withBots = (def, id, what) => ({ ...def, id, bot: async () => ({ default: (state, seat, o) => { const e = { id, seat, state, now: o.now, since: o.since }; bots.asked.push(e); return e.plan = (bots[id] ?? what)(state, seat, o); } }) });
+
+export const DEFS = { claim, secret, duo: { ...claim, id: 'duo' }, race: withBots(claim, 'race', grab), cards: withBots(secret, 'cards', lay), pair: withBots(secret, 'pair', lay) };
+export const SEATS = { claim: [2, 4], secret: [2, 4], duo: [2, 2], race: [1, 4], cards: [2, 4], pair: [2, 2] };
 
 /** @param {number} [limit]  so many characters fit in */
 export function memoryStorage(limit = Infinity) {
@@ -140,6 +148,7 @@ export function world({ lag = () => 50, meet = () => 300, seed = null } = {}) {
   // ---- pages
   /** @param {string} name  one person at one browser @param {object} o  options of createSession, and `storage`, `skew` */
   function open(name, { storage = null, skew = 0, ...rest } = {}) {
+    const sights = new Set(), doc = { visibilityState: 'visible', addEventListener: (_, fn) => sights.add(fn), removeEventListener: (_, fn) => sights.delete(fn) };
     const subs = {}, p = { name, id: `${name}${++ids}`, open: true, frozen: false, online: true, meeting: new Set(), late: [], updates: [], mounts: [], notices: [], log: [], state: undefined, ask: null, storage, from: time, to: Infinity };
     p.fire = (type, ...v) => { if (!p.open) return; if (p.frozen) { p.late.push(() => p.fire(type, ...v)); return; } for (const fn of [...(subs[type] ?? [])]) fn(...v); };
     const later = (fn, ms) => plan(ms, () => { if (!p.open) return; if (p.frozen) p.late.push(fn); else fn(); }, p);
@@ -164,9 +173,13 @@ export function world({ lag = () => 50, meet = () => 300, seed = null } = {}) {
       close() { w.close(p); },
     };
     p.session = createSession({
-      transport: p.transport, room: 'r', pid: name, gameIds: Object.keys(DEFS), seatsOf: (id) => SEATS[id], loadGame: async (id) => DEFS[id], storage, seed,
+      transport: p.transport, room: 'r', pid: name, gameIds: Object.keys(DEFS), seatsOf: (id) => SEATS[id], hasBots: (id) => !rest.loadGame && Boolean(DEFS[id].bot), loadGame: async (id) => DEFS[id], storage, seed, doc,
       profile: { name: name.replace(/\d+$/, ''), color: null, flag: null }, clock: () => time + skew, later, cancel: (e) => { if (e) e.fn = () => {}; }, ...rest,
     });
+    /** Is there a way from this page to that one? */
+    p.hears = (q) => reach(p, q);
+    /** The person looks at this page, or at something else. */
+    p.look = (on) => { doc.visibilityState = on ? 'visible' : 'hidden'; for (const fn of [...sights]) fn(); };
     p.session.on('match', (m) => p.mounts.push(m));
     p.session.on('state', (state, info) => { p.state = state; p.updates.push({ state, info }); p.onUpdate?.(state, info); });
     p.session.on('ask', (a) => { p.ask = a; });
@@ -226,9 +239,9 @@ export function world({ lag = () => 50, meet = () => 300, seed = null } = {}) {
  * Two against two, that is another matter: when both pairs have gone on, one of them has to give way.
  */
 export function witness() {
-  const seen = []; // { m, a, b, facts, only }: two pages of different people (with one seat they are the same person), and what both of them showed. only: it is no loss for these two, but others may have to give way to it
+  const seen = []; // { m, a, b, facts, only }: two pages of different people (with one seat they are the same person), and what both of them showed. only: it is no loss for these two, but others may have to give way to it. Also if one of them still sees a bot on the seat of the other one
   const stored = (p) => { const m = JSON.parse(p.storage?.getItem('mp:room:r') ?? 'null')?.match; return m?.id === p.session.match?.id ? m?.state : null; }; // whoever only watches has it as well
-  const factsOf = (p, { session } = p, state = session.seat === null ? stored(p) : p.state) => (!session.match || !state ? null : session.match.game === 'secret' ? (state.played ?? []).map((card, k) => `${k}: ${card}`) : state.cells.flatMap((seat, i) => (seat === null ? [] : [`${i}: ${seat}`])));
+  const factsOf = (p, { session } = p, state = session.seat === null ? stored(p) : p.state) => (!session.match || !state ? null : DEFS[session.match.game].logic === secret.logic ? (state.played ?? []).map((card, k) => `${k}: ${card}`) : state.cells.flatMap((seat, i) => (seat === null ? [] : [`${i}: ${seat}`])));
   const within = (a, b) => a.every((x) => b.includes(x));
   /** The same person, and one page knows what the other one did. Not if there is no storage, and not if both were open at the same time: one of the tabs may have been asleep or offline. */
   const same = (p, q) => p === q || (p.name === q.name && p.storage !== null && (p.to <= q.from || q.to <= p.from));
@@ -240,15 +253,20 @@ export function witness() {
     look(pages, flux = false) {
       const all = pages.map((p) => ({ p, m: p.session.match?.id, seat: p.session.seat, plays: p.session.seat !== null, facts: factsOf(p) })).filter((x) => x.facts);
       all.forEach((a, i) => { for (const b of all.slice(i + 1)) if (a.p.name !== b.p.name && a.m === b.m && (!a.plays || a.seat !== b.seat) && (flux ? a.plays && b.plays : a.plays || b.plays)) {
-        const only = flux || !a.plays || !b.plays, facts = a.facts.filter((x) => b.facts.includes(x)), before = seen.find((s) => s.m === a.m && s.a === a.p && s.b === b.p && s.only === only && within(s.facts, facts));
-        if (before) before.facts = facts; else seen.push({ m: a.m, a: a.p, b: b.p, facts, only }); // nobody has moved yet: they still sit there together
+        if (a.p.session.players.some((x) => x.bot) && !a.p.hears(b.p)) continue; // a bot does the same on every page, so two who are cut off from each other see the same moves of it, but not together
+        const only = flux || !a.plays || !b.plays || a.p.session.players[b.seat].bot || b.p.session.players[a.seat].bot, facts = a.facts.filter((x) => b.facts.includes(x)), before = seen.find((s) => s.m === a.m && s.a === a.p && s.b === b.p && s.only === only && within(s.facts, facts));
+        const { over } = a.p.session.match;
+        if (before) Object.assign(before, { facts, over }); else seen.push({ m: a.m, a: a.p, b: b.p, facts, only, over }); // nobody has moved yet: they still sit there together
       } });
     },
-    /** @param {(p: object) => boolean} isIn  is that page still there, or back again?   @param {boolean} [ends]  somebody may have ended a match */
-    lost(pages, isIn, ends = true) {
+    /**
+     * @param {(p: object) => boolean} isIn  is that page still there, or back again?   @param {boolean} [ends]  somebody may have ended a match
+     * @param {boolean} [solo]  somebody may have played alone: that goes on, even if the others remember a match that is over
+     */
+    lost(pages, isIn, ends = true, solo = false) {
       const last = pages.find((p) => p.session.match && p.session.seat !== null && p.state), m = last?.session.match.id, facts = last ? factsOf(last) : [];
       for (const s of seen) {
-        if (s.only || !s.facts.length || (ends && s.m !== m) || !(isIn(s.a) || isIn(s.b)) || (s.m === m && within(s.facts, facts))) continue;
+        if (s.only || !s.facts.length || ((ends || (solo && s.over)) && s.m !== m) || !(isIn(s.a) || isIn(s.b)) || (s.m === m && within(s.facts, facts))) continue;
         const others = seen.some((o) => o.m === m && ![o.a, o.b].some((p) => same(p, s.a) || same(p, s.b)) && within(o.facts, facts) && (s.m !== m || !within(o.facts, s.facts)));
         if (!others) return `${s.a.id} and ${s.b.id} have seen ${s.facts.filter((x) => s.m !== m || !facts.includes(x)).join(', ')} together, and it is gone`;
       }
@@ -267,7 +285,7 @@ export function discord(pages) {
     const s = p.session, f = first.session;
     if (JSON.stringify(s.people.map((x) => x && [x.name, x.color, x.flag, x.connected])) !== JSON.stringify(f.people.map((x) => x && [x.name, x.color, x.flag, x.connected]))) return `people differ: ${p.id} ${JSON.stringify(s.people)} / ${first.id} ${JSON.stringify(f.people)}`;
     if (s.place === null) return `${p.id} has no place`;
-    if (s.lobby.game !== f.lobby.game || JSON.stringify(s.lobby.options) !== JSON.stringify(f.lobby.options)) return `lobby differs: ${p.id} ${JSON.stringify(s.lobby)} / ${first.id} ${JSON.stringify(f.lobby)}`;
+    if (s.lobby.game !== f.lobby.game || !isDeepStrictEqual(s.lobby.options, f.lobby.options)) return `lobby differs: ${p.id} ${JSON.stringify(s.lobby)} / ${first.id} ${JSON.stringify(f.lobby)}`;
     if (s.match?.id !== f.match?.id) return `match differs: ${p.id} ${s.match?.id} / ${first.id} ${f.match?.id}`;
   }
   const places = inside.map((p) => p.session.place);

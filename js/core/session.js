@@ -5,6 +5,7 @@
 // Who runs the room has nothing to do with who made it or who sits where, and nobody on the screen hears of it.
 //   predict: true   the host broadcasts ordered actions; the others replay them and keep their own unconfirmed ones on top, so a click shows at once
 //   predict: false  the host also sends view(state, seat), and only that is shown. The copy knows more than the screen (trust model: friends)
+// Bots sit on seats of a match, not in the room (bots.js). The host asks them, and what they do goes the way of every other move.
 //
 // Between any two pages:
 //   hello        who I am, whom I take for the host and how new my copy is. Once when we meet, and again to whoever becomes the host
@@ -16,9 +17,10 @@
 //   ask, answer, cancel   restart in the middle of a match?      side   from a game to itself      tell   see talk.js
 // To the host:    act, want, sync, profile, got   From the host:   room, match, do, view, ack, whole, fail, full, choose
 import { PROTOCOL } from '../config.js';
-import { beats, cleanBy, cleanCopy, cleanDone, cleanEnded, cleanSeats, createShelf, isNear, kindOf, time } from './copy.js';
+import { botLook, bots, isBot } from './bots.js';
+import { beats, cleanBy, cleanCopy, cleanDone, cleanEnded, cleanSeats, createShelf, isNear, kindOf, sharedBeside, time } from './copy.js';
 import { MOST, cleanPeople, cleanProfile, dress } from './people.js';
-import { randomId } from './rng.js';
+import { createRng, randomId } from './rng.js';
 import { hashState, isInt, isObj, isStr, normalizeOptions, shallowOptions } from './values.js';
 
 /** Milliseconds. */
@@ -44,6 +46,7 @@ const WAIT = {
   clock: 1000,    // the clock of the room is further away from what I thought: take what the host says, until I have measured it
 };
 const KEEP_LOG = 200, KEEP_HELD = 50, MOST_WAITING = 5000, MAX_RESYNCS = 5, SAVE_DELAY_MS = 250, LEAVE_GRACE_MS = 1500;
+const ASK_MS = 60, LATE_MS = 500, LEARN_MS = 5000; // bots: asked so long after a change, their timer is late, their file did not come: try again
 
 /**
  * @param {object} o
@@ -52,11 +55,13 @@ const KEEP_LOG = 200, KEEP_HELD = 50, MOST_WAITING = 5000, MAX_RESYNCS = 5, SAVE
  * @param {string} o.pid          this person in this room: the same for every page this browser opens. See the event `identity`
  * @param {number} [o.after]      this page counts as opened later than that, whatever its clock says (`newest`)
  * @param {number} [o.wanted]     the place this person would like, if it is free
+ * @param {boolean} [o.alone]     this page has only just made the room, or it was made to play alone: as long as nobody else has been in it, there is nobody to wait for
  * @param {boolean} [o.first]     for tests: true runs the room whenever it can, false only if nobody else does
  * @param {boolean} [o.phone]     phones fall asleep, so somebody else runs the room if there is a choice
  * @param {{name: string, color: string|null, flag: string|null}} o.profile   no colour or flag: any will do
  * @param {string[]} o.gameIds    games anybody may choose
  * @param {(id: string) => [number, number]} [o.seatsOf]   how few and how many can play it
+ * @param {(id: string) => boolean} [o.hasBots]            may bots take the seats that are left?
  * @param {(id: string) => Promise<object>} o.loadGame     resolves to a game definition, ready to mount
  * @param {string[]} [o.palette]  allowed colours
  * @param {string[]} [o.flags]    known flag ids
@@ -64,10 +69,11 @@ const KEEP_LOG = 200, KEEP_HELD = 50, MOST_WAITING = 5000, MAX_RESYNCS = 5, SAVE
  * @param {string} [o.seed]       fixed seed for tests (first match; later rounds derive from it)
  * @param {() => number} [o.clock]
  * @param {number} [o.protocol]   version of the messages, see js/config.js
+ * @param {Document} [o.doc]      says whether anybody is looking at this page
  */
 export function createSession({
-  transport, room, pid, after = 0, wanted = 1, first = null, phone = false, profile, gameIds, seatsOf = () => [2, 2], loadGame,
-  palette = ['#ff7a66', '#41cdbb', '#6db3ff', '#b4d95a'], flags = [], storage = null, seed = null, clock = Date.now, protocol = PROTOCOL,
+  transport, room, pid, after = 0, wanted = 1, alone = false, first = null, phone = false, profile, gameIds, seatsOf = () => [2, 2], hasBots = () => false, loadGame,
+  palette = ['#ff7a66', '#41cdbb', '#6db3ff', '#b4d95a'], flags = [], storage = null, seed = null, clock = Date.now, protocol = PROTOCOL, doc = globalThis.document,
   later = (fn, ms) => { const id = setTimeout(fn, ms); id.unref?.(); return id; }, cancel = (id) => clearTimeout(id),
 }) {
   const known = { palette, flags }, shelf = createShelf(storage, room), listeners = {}, offs = [];
@@ -82,8 +88,9 @@ export function createSession({
     has: 0,                                                        // I run the room, and it has confirmed everything up to there
     judged: false,                                                 // I run the room and have compared its copy with mine. Whatever I do from then on does not make its copy better
     said: null, heard: false, hellos: 0, hello: 0,                 // what I told it about my copy, and whether it has told me since how things stand. How often I said hello, and the last one I have heard
-    knocked: 0, last: 0, checked: 0, pulled: 0, expected: 0, slow: 0, told: null, open: false, w: 0, room: '', held: [], stuck: null, ended: [],
-    taken: null,                                                   // { pid, at }: since then the room takes it for somebody else. This is what it had said itself
+    knocked: 0, last: 0, checked: 0, pulled: 0, missed: 0, expected: 0, slow: 0, told: null, open: false, w: 0, room: '', held: [], stuck: null, ended: [],
+    taken: null,                                                   // { pid, at, asleep }: since then the room takes it for somebody else, see guessed(). This is what it had said itself
+    hidden: false,                                                 // it is open, but in the background
   });
   const dead = new Set();   // pages that said goodbye, or were given up
   const tabs = new Map();   // person -> { born, until }: the newest tab of theirs has gone, and is probably only being refreshed
@@ -93,7 +100,7 @@ export function createSession({
   let shared = 0;                        // up to there somebody else who plays has it, too, see copy.js. What this page has done since then as the host may have reached nobody
   const been = new Set();                // every `at` that this copy has had here
   let people = Array(MOST).fill(null);   // by place: { pid, name, color, flag, wish, since, left, page, born, here, gone }. gone: since when, 1 if I have never seen them
-  let lobby = { at: 0, game: gameIds[0] ?? null, options: {}, start: 0 }; // start: when somebody pressed Start, by the clock of this page. 0: nobody has. See startMatch()
+  let lobby = { at: 0, game: gameIds[0] ?? null, options: {}, start: 0, bots: 0 }; // start: when somebody pressed Start, by the clock of this page. 0: nobody has. See startMatch(). bots: so many were on that button
   let match = null, fetching = false;    // fetching: the module of the game that is about to start
 
   // Who runs it.
@@ -141,6 +148,7 @@ export function createSession({
         try { job(); } catch (err) { console.error('[session]', err); }
       }
     } finally { busy = false; }
+    if (!closed) think();
   }
 
   const send = (msg, to, volatile = false) => { if (!closed && to) transport.send(msg, { to, volatile }); };
@@ -151,9 +159,10 @@ export function createSession({
 
   // -------------------------------------------------------------- who is who
 
-  const guessed = (p) => p.taken !== null && clock() - p.taken.at < WAIT.hold;
-  /** Of two pages of one person the newer one counts. But not if it is only taken for theirs, and has been for a moment. */
-  const newer = (a, b) => (a.born > b.born || (a.born === b.born && a.id > b.id)) && !(guessed(a) && !guessed(b));
+  /** A page that is only taken for somebody's, and has not been for long. If `q` is a page of theirs, that is wrong, but a phone that has been put away proves nothing by waking up. */
+  const guessed = (p, q = null) => p.taken !== null && clock() - p.taken.at < WAIT.hold && !(q && q.id === p.taken.asleep);
+  /** Of two pages of one person the newer one counts. But not if it is only taken for theirs. */
+  const newer = (a, b) => (a.born > b.born || (a.born === b.born && a.id > b.id)) && !(guessed(a, b) && !guessed(b));
   /** The same person has a newer tab of this room, or had one until a moment ago and is refreshing it. */
   function outdone(p) {
     if (p !== me && p.pid === pid && newer(me, p)) return true;
@@ -166,18 +175,18 @@ export function createSession({
   function become(x, told = false) {
     me.born = Math.max(me.born, x.born);
     if (x.pid === pid) return;
-    me.taken = x.taken ? { pid, at: clock() - x.taken } : null;
+    me.taken = x.taken ? { pid, at: clock() - x.taken, asleep: x.asleep ?? null } : null;
     pid = me.pid = x.pid;
     for (const p of pages.values()) if (!told || p.id !== host?.id) send({ t: 'iam', n: ++p.hellos, pid, born: me.born, ...was() }, p.id); // also to those whose hello is still on its way: mine said something else
     emit('identity', pid);
   }
-  const was = () => (me.taken ? { was: me.taken.pid, ago: ago(me.taken.at) } : {});
-  const takenOf = (msg) => (isStr(msg.was) && msg.was && isInt(msg.ago) ? { pid: msg.was, at: clock() - msg.ago } : null);
+  const was = () => (me.taken ? { was: me.taken.pid, ago: ago(me.taken.at), asleep: me.taken.asleep } : {});
+  const takenOf = (msg) => (isStr(msg.was) && msg.was && isInt(msg.ago) ? { pid: msg.was, at: clock() - msg.ago, asleep: isStr(msg.asleep, 32) ? msg.asleep : null } : null);
   /** The host has found out that a page belongs to `x`, in another browser. `guess`: it only looks like that. */
-  function isThem(p, x, guess = false) {
+  function isThem(p, x, guess = false, asleep = null) {
     p.born = Math.max(p.born, x.born + 1);
-    if (p === me) return become({ pid: x.pid, born: p.born, taken: guess ? 1 : 0 });
-    p.taken = guess ? { pid: p.pid, at: clock() } : null;
+    if (p === me) return become({ pid: x.pid, born: p.born, taken: guess ? 1 : 0, asleep });
+    p.taken = guess ? { pid: p.pid, at: clock(), asleep } : null;
     p.pid = x.pid;
   }
   const others = () => [...pages.values()].filter((p) => p.live && p.greeted && p.same);
@@ -198,12 +207,26 @@ export function createSession({
   /** So long a place is still kept for somebody who has only just gone, and is probably refreshing the page. */
   const holds = (i) => (people[i] && !people[i].left && !isOn(people[i]) ? Math.max(0, (away[i] || clock()) + WAIT.hold - clock()) : 0);
 
-  /** The places that take part in the next match of a game, or null if too few or too many are here. The same ones may go on together (`last`). */
-  function whoPlays(game, last = null) {
-    const all = present(), [min, max] = seatsOf(game);
-    if (all.length >= min && all.length <= max) return all;
-    return last && last.length >= min && last.length <= max && last.every((p) => all.includes(p)) ? [...last] : null;
+  /**
+   * Bots in the next match of a game: how many there will be, and how few and how many there can be with the people who are here. `table`: so many seats somebody wants to have. If nobody
+   * has said that, there are no more of them than it takes. It is a number of seats and not of bots, so whoever comes in takes the seat of a bot.
+   */
+  function botsFor(game, table = lobby.options[game]?.seats) {
+    const here = present().length, [min, max] = seatsOf(game);
+    if (!here || here > max || !hasBots(game)) return { n: 0, least: 0, most: 0 };
+    const least = Math.max(0, min - here), most = max - here;
+    return { n: Math.min(most, Math.max(least, isInt(table) ? table - here : 0)), least, most };
   }
+  /**
+   * Who sits at the table of the next match: everybody who is here, then the bots. Null if too few or too many are here. `most`: there are never more bots than whoever pressed the button
+   * has seen there. If it was meant for a friend who is gone at this moment, no bot takes that seat. `last`: the same ones may go on together, however many are here.
+   */
+  function whoPlays(game, { table, most = lobby.bots, last = null } = {}) {
+    const here = present(), [min, max] = seatsOf(game), { n, least } = botsFor(game, table), extra = Math.min(n, most);
+    if (extra >= least && here.length + extra >= min && here.length <= max) return [...here, ...bots(extra)];
+    return last && last.length >= min && last.length <= max && last.every((p) => isBot(p) || here.includes(p)) ? [...last] : null;
+  }
+  const sameAgain = () => whoPlays(match.game, { table: match.seats.length, most: match.seats.filter(isBot).length, last: match.seats });
 
   // -------------------------------------------------------------- what the screens get
 
@@ -226,8 +249,9 @@ export function createSession({
     return { ...s, path: null, rtt: null, ...(runs() ? { phase: 'waiting', detail: 'Nobody else has this room open' } : { phase: 'connecting', detail: 'Connecting…' }) };
   }
 
+  const someone = (place) => (isBot(place) ? { place, ...botLook(place, people, palette), connected: true, left: false, me: false } : { place, name: `Player ${place + 1}`, color: palette[place], flag: flags[place] ?? '', connected: false, left: true, me: false });
   /** By seat in a match, and whether the others go on without them. In the lobby: everybody. */
-  const publicPlayers = (list) => (match ? match.seats.map((place, seat) => ({ seat, passed: match.gone[seat], ...(list[place] ?? { place, name: `Player ${place + 1}`, color: palette[place], flag: flags[place] ?? '', connected: false, left: true, me: false }) }))
+  const publicPlayers = (list) => (match ? match.seats.map((place, seat) => ({ seat, passed: match.gone[seat], bot: isBot(place), ...(list[place] ?? someone(place)) }))
     : list.filter(Boolean).map((x, seat) => ({ seat, ...x })));
 
   /** Tells the screens what is different: who is here, how I am connected, on which seat I am. */
@@ -288,11 +312,12 @@ export function createSession({
       return;
     }
     if (told === 'moved') { told = null; noHost = t; open = false; askAt = t; return restore(); } // perhaps this browser knows more than this page. The host says who is here
-    if (!(hostAlive() && others().length) && shelf.at(protocol, pid) > Math.max(at, looked)) return restore(() => { for (const p of pages.values()) if (p.live && p.same) greet(p.id); change(); });
+    if (isBehind()) return restore(() => { for (const p of pages.values()) if (p.live && p.same) greet(p.id); change(); });
     if (leads()) { noHost = 0; return lead(); }
     if (hostAlive()) {
       noHost = 0;
       if (solo) { solo = ready = open = false; greet(host.id); } // it was only out of reach. It may not know what I did meanwhile
+      if (open) askWaiting(); // it was silent for a moment, and knows nothing of that
       if (told || (open && playing === (match?.id ?? null))) { askAt = asks = 0; return; }
       if (askAt && askAt <= t) { askAt = 0; asks++; greet(host.id); }
       askAt ||= t + WAIT.again * 2 ** Math.min(asks, 4);
@@ -323,8 +348,11 @@ export function createSession({
     return decide();
   }
 
+  /** Nobody else runs the room, and the storage knows more than this page: a newer tab of the same person has played on, and is closed by now. */
+  const isBehind = () => !(hostAlive() && others().length) && shelf.at(protocol, pid) > Math.max(at, looked);
+
   function patience() {
-    const wait = !host ? (first === true ? 0 : WAIT.fresh) : host.left ? 0 : gone(host.id) ? WAIT.bye : WAIT.lost;
+    const nobody = alone && people.every((x) => !x || x.pid === pid), wait = !host ? (first === true || nobody ? 0 : WAIT.fresh) : host.left ? 0 : gone(host.id) ? WAIT.bye : WAIT.lost;
     return first === false ? Math.max(wait, WAIT.second) : wait;
   }
 
@@ -422,7 +450,7 @@ export function createSession({
     Object.assign(p, {
       greeted: true, same: true, pid: isStr(msg.pid) && msg.pid ? msg.pid : p.id, born: isInt(msg.born) ? msg.born : 0, phone: msg.phone === true, first: typeof msg.first === 'boolean' ? msg.first : null,
       wanted: isInt(msg.wanted) && msg.wanted < MOST ? msg.wanted : 1, hello: isInt(msg.n) ? msg.n : 0, wish: cleanProfile(msg.profile, known), at: isInt(msg.at) ? msg.at : 0, l: isInt(msg.l) ? msg.l : 0,
-      shared: isInt(msg.shared) && isInt(msg.at) ? Math.min(msg.shared, msg.at) : 0, kind: [-1, 0, 1].includes(msg.kind) ? msg.kind : 0, follows: isStr(msg.host, 32) ? msg.host : null, final: true, judged: false, open: false, room: '', told: null, pulled: 0, ended: cleanEnded(msg.ended), taken: takenOf(msg),
+      shared: isInt(msg.shared) && isInt(msg.at) ? Math.min(msg.shared, msg.at) : 0, kind: [-1, 0, 1, 2].includes(msg.kind) ? msg.kind : 0, follows: isStr(msg.host, 32) ? msg.host : null, final: true, judged: false, open: false, room: '', told: null, pulled: 0, ended: cleanEnded(msg.ended), taken: takenOf(msg),
     });
     if (p.at === stamp() || been.has(p.at)) shared = Math.max(shared, p.shared); // it is this copy, as it is or as it was: mine has all of it, and they may know better who else has
     if (isTerm(msg.term)) top = Math.max(top, msg.term);
@@ -445,13 +473,19 @@ export function createSession({
       const left = gatherUntil - t;
       if (left > 0 && [...all, ...mates()].some((p) => !p.final)) return look(left);
     }
-    const best = all.filter(knowsMore).sort((a, b) => b.shared - a.shared || b.at - a.at || b.l - a.l)[0];
+    const own = mine();
+    for (const p of all) if (!p.judged) { p.shared = sharedBeside(p, own); shared = Math.max(shared, sharedBeside(own, p)); }
+    const best = all.filter(knowsMore).sort((a, b) => a.missed - b.missed || b.shared - a.shared || b.at - a.at || b.l - a.l)[0];
     if (best) {
       if (!best.pulled) { best.pulled = t; send({ t: 'pull' }, best.id); }
       const left = best.pulled + WAIT.pull - t;
-      if (left <= 0) { best.pulled = best.at = best.l = 0; return lead(); } // it never came
+      if (left <= 0) { // It never came. Whoever is in the middle of a match is asked again, twice, and has no place here before that: a click on Start would begin another one with them
+        best.pulled = 0;
+        if (best.kind < 1 || ++best.missed > 2) best.at = best.l = 0;
+        return lead();
+      }
       look(left);
-      if (!ready) return undefined;
+      if (!ready && !best.missed) return undefined;
     } else for (const p of all) p.judged = true;
     if (!ready) { ready = true; applyMine(); }
     seatEverybody();
@@ -481,18 +515,25 @@ export function createSession({
   /** There is something newer in its copy, and I have not looked at that yet. */
   const knowsMore = (p) => p !== me && (p.pulled > 0 || (!p.judged && (beats(mine(), p) || p.l > lobby.at)));
 
+  /** Is that the copy to go on with, and not mine? */
+  function isBetter(copy) {
+    const its = { at: copy.at, shared: copy.shared, kind: kindOf(copy.match, copy.count) };
+    copy.shared = its.shared = sharedBeside(its, mine());
+    return beats(mine(), its);
+  }
+
   function onCopy(msg, p) {
     const pulled = p.pulled || clock();
     p.pulled = 0;
     if (!runs()) return change(); // somebody else does by now. Should it be me again, I still know how new that copy is
-    p.at = p.l = 0;
+    p.at = p.l = p.missed = 0;
     const copy = cleanCopy(msg.copy, { protocol, gameIds, known, now: now() });
     if (!copy) return change();
     copy.lobby.start &&= clock() - copy.lobby.start;
     if (copy.lobby.at > lobby.at) lobby = copy.lobby;
     if (copy.match && !copy.match.over && me.ended.includes(copy.match.id)) { copy.match = null; copy.at++; } // see finish()
     if (copy.match?.over && !match && ready) { copy.match = null; copy.at++; } // whoever sits in the lobby does not want to see how it ended yesterday
-    if (!beats(mine(), { ...copy, kind: kindOf(copy.match, copy.count) })) return change();
+    if (!isBetter(copy)) return change();
     if (copy.clock !== null) setClock(copy.clock, pulled);
     // If the server does not give me that game just now, somebody who has it already runs the room.
     return adopt(copy, change, () => { if (leads()) { host.over = true; ready = open = false; } send({ t: 'lead', term: top }, p.id); change(); });
@@ -538,17 +579,22 @@ export function createSession({
     if ((m.seats.length === 2 || players.filter((x) => !hasLeft(x)).length < 2 || players.filter(isOn).length > 1) && !me.ended.includes(m.id)) me.ended = [...me.ended.slice(-4), m.id];
   }
   const hasLeft = (x) => !x || x.left;
+  /** Is it still a match? Somebody has to be left in it, and there have to be two, if there ever were. A bot is as good as anybody else for that. */
+  function goesOn(m, all = people) {
+    const left = m.seats.filter((place) => isBot(place) || !hasLeft(all[place]));
+    return !left.every(isBot) && left.length >= Math.min(2, m.seats.length);
+  }
   /** Whoever leaves on purpose has decided: the others go on at once, as long as there are two of them. If somebody who left comes back, they play on. */
   function afterLeaving() {
     if (!match || match.over) return;
-    const left = match.seats.flatMap((place, seat) => (hasLeft(people[place]) && !match.gone[seat] ? [seat] : []));
-    if (match.seats.filter((place) => !hasLeft(people[place])).length < 2 || (left.length && !match.def.logic.away)) return finish();
+    const left = match.seats.flatMap((place, seat) => (!isBot(place) && hasLeft(people[place]) && !match.gone[seat] ? [seat] : []));
+    if (!goesOn(match) || (left.length && !match.def.logic.away)) return finish();
     for (const seat of left) pass(seat, true);
   }
   function finish() {
     ends(match);
     lobby = { ...lobby, at: tick(lobby.at), game: match.game, start: 0 };
-    at = Math.max(at + 2, now());
+    at = match.over ? at + 2 : Math.max(at + 2, now()); // to close a result, perhaps that of yesterday, is no move, see seatEverybody()
     endMatch();
   }
 
@@ -564,7 +610,7 @@ export function createSession({
     bumped = false;
     // Somebody without a name was taken for a person who was only out of reach for a moment, or refreshing. The page of that person is back, so they are somebody else after all.
     for (const p of [me, ...others()]) {
-      if (!guessed(p) || ![me, ...others()].some((q) => q.pid === p.pid && !guessed(q))) continue;
+      if (![me, ...others()].some((q) => q.pid === p.pid && guessed(p, q) && !guessed(q))) continue;
       const x = people.find((y) => y?.page === p.id);
       if (x) x.page = null;
       if (p === me) become({ pid: p.taken.pid, born: p.born }); else { p.pid = p.taken.pid; p.taken = null; }
@@ -589,22 +635,23 @@ export function createSession({
       const place = findPlace(p, t);
       if (place === null) continue;
       const old = people[place], alike = Boolean(old && !p.wish.name && match?.seats.includes(place)), same = old && (alike || sameName(old, p)), guess = alike && justGone(old, t);
-      if (same) { isThem(p, old, guess); look(0); } // perhaps an older page of theirs counts again
+      const asleep = guess && pages.get(old.page)?.phone ? old.page : null;
+      if (same) { isThem(p, old, guess, asleep); look(0); } // perhaps an older page of theirs counts again
       people[place] = {
         pid: p.pid, name: p.wish.name || (same ? old.name : ''), color: old?.color ?? null, flag: old?.flag ?? null, wish: { color: p.wish.color, flag: p.wish.flag },
-        since: 1 + people.reduce((most, x) => Math.max(most, x?.since ?? 0), 0), left: false, page: p.id, born: p.born, here: true, gone: 0, taken: guess ? t : 0, came: p.knocked,
+        since: 1 + people.reduce((most, x) => Math.max(most, x?.since ?? 0), 0), left: false, page: p.id, born: p.born, here: true, gone: 0, taken: guess ? t : 0, asleep, came: p.knocked,
       };
       p.checked = 0;
       news = true;
     }
     if (told && myPlace() !== null) told = offer = null; // I run the room, and there was no place for me until now
     dressAll();
-    if (news && (present().length > 1 || match)) at = match ? at + 2 : Math.max(at + 2, now()); // `at` is when somebody did something. To sit down at a match is not worth as much as a move that others make elsewhere at that moment
+    if (news && (present().length > 1 || match)) at = at ? at + 2 : now(); // `at` is when somebody did something. To come in or to sit down is not worth as much as a move that others make elsewhere at that moment, or have made in a match that waits for them
     if (match?.def.logic.away) match.seats.forEach((place, seat) => { if (match.gone[seat] && isOn(people[place])) pass(seat, false); });
     broadcast();
   }
-  /** They may only be refreshing, or this page is so new that it has not met them yet. Whoever fell asleep or closed the page long ago will not be back in a moment. */
-  const justGone = (x, t) => !pages.has(x.page) && t - (x.gone > 1 ? x.gone : opened) < WAIT.hold;
+  /** They may only be refreshing, or this page is so new that it has not met them yet. Whoever closed the page long ago will not be back in a moment. */
+  const justGone = (x, t) => t - (x.gone > 1 ? x.gone : opened) < WAIT.hold;
   const dressAll = () => dress(people, known, (x) => !isOn(x) && !match?.seats.includes(people.indexOf(x)));
   const sameName = (x, p) => Boolean(p.wish.name) && x.name.toLowerCase() === p.wish.name.toLowerCase();
   const toldOf = (p) => (p === me ? told : p.told);
@@ -648,8 +695,8 @@ export function createSession({
   }
 
   const roomMsg = () => ({
-    t: 'room', next, count, game: lobby.game, options: lobby.options, l: lobby.at, start: ago(lobby.start), match: match?.id ?? null,
-    people: people.map((x) => x && { pid: x.pid, name: x.name, color: x.color, flag: x.flag, wish: x.wish, since: x.since, left: x.left, page: x.page, born: x.born, here: isOn(x), ...(x.taken && { taken: ago(x.taken) }) }),
+    t: 'room', next, count, game: lobby.game, options: lobby.options, l: lobby.at, start: ago(lobby.start), bots: lobby.bots, match: match?.id ?? null,
+    people: people.map((x) => x && { pid: x.pid, name: x.name, color: x.color, flag: x.flag, wish: x.wish, since: x.since, left: x.left, page: x.page, born: x.born, here: isOn(x), ...(x.taken && clock() - x.taken < WAIT.hold && { taken: ago(x.taken), asleep: x.asleep }) }),
   });
   const matchMsg = (p) => {
     const m = match, seat = seatIn(m, placeOf(p.id));
@@ -678,7 +725,7 @@ export function createSession({
   function carryOut(k, x, p) {
     const m = match, starts = fetching && lobby.start > 0; // a copy that came in meanwhile may know nothing of that Start
     if (k === 'start' && !m && !starts && gameIds.includes(x.game)) { // the game they saw when they pressed it, and as they saw it
-      lobby = { at: tick(lobby.at), game: x.game, options: isObj(x.options) ? { ...lobby.options, [x.game]: shallowOptions(x.options) } : lobby.options, start: clock() };
+      lobby = { at: tick(lobby.at), game: x.game, options: isObj(x.options) ? { ...lobby.options, [x.game]: shallowOptions(x.options) } : lobby.options, start: clock(), bots: isInt(x.bots) ? x.bots : 0 };
       run(change);
     }
     if (k === 'rematch' && m && x.m === m.id && (m.over || x.force === true)) { again = { m: m.id, o: x.o, t: clock() }; return goAgain(); }
@@ -691,13 +738,14 @@ export function createSession({
     return refresh();
   }
 
-  const canGoOn = (seat) => Boolean(match && isInt(seat) && seat < match.seats.length && match.seats.length > 2 && match.def.logic.away && !match.gone[seat] && !match.over && !isOn(people[match.seats[seat]]));
+  const canGoOn = (seat) => Boolean(match && isInt(seat) && seat < match.seats.length && !isBot(match.seats[seat]) && match.seats.length > 2 && match.def.logic.away && !match.gone[seat] && !match.over && !isOn(people[match.seats[seat]]));
 
-  /** Somebody goes on where another one stopped: they are the same person in another browser, or, with a name of their own, they sit in for them. */
+  /** Somebody goes on where another one stopped: they are the same person in another browser, or, with a name of their own, they sit in for them. Or for a bot. */
   function takeSeat(seat, p) {
-    const m = match, place = m.seats[seat], old = people[place], has = people.findIndex((x) => x?.pid === p.pid), mine = has < 0 ? null : has;
-    if (!old || isOn(old) || outdone(p) || (mine !== null && m.seats.includes(mine))) return;
-    const same = !p.wish.name || sameName(old, p);
+    const m = match, place = m.seats[seat], bot = isBot(place), old = people[place], has = people.findIndex((x) => x?.pid === p.pid), mine = has < 0 ? null : has;
+    if (bot ? mine === null || m.over : !old || isOn(old)) return;
+    if (outdone(p) || (mine !== null && m.seats.includes(mine))) return;
+    const same = !bot && (!p.wish.name || sameName(old, p));
     if (mine !== null && !same) m.seats = m.seats.map((x) => (x === place ? mine : x));
     else {
       if (mine !== null) people[mine] = null;
@@ -705,7 +753,7 @@ export function createSession({
       people[place] = { ...old, pid: p.pid, name: p.wish.name || old.name, wish: { color: p.wish.color, flag: p.wish.flag }, left: false, page: p.id, born: p.born, here: true, gone: 0 };
       dressAll();
     }
-    at = Math.max(at + 2, now());
+    at += 2; // see seatEverybody()
     for (const q of pages.values()) q.open = false;
     seatEverybody();
   }
@@ -722,13 +770,15 @@ export function createSession({
     const { game, start } = lobby, left = start + WAIT.stale - clock();
     if (!start || match || fetching) return undefined;
     if (left <= 0) return noStart();
-    if (!whoPlays(game)) return look(left);
+    const seats = whoPlays(game);
+    if (!seats) return look(left);
     fetching = true;
-    return Promise.resolve().then(() => loadGame(game)).then((def) => def, (err) => { console.error('[session] could not load', game, err); return null; }).then((def) => run(() => {
+    const bring = async () => { const def = await loadGame(game); await learn(def, game); return def; };
+    return Promise.resolve().then(seats.some(isBot) ? bring : () => loadGame(game)).then((def) => def, (err) => { console.error('[session] could not load', game, err); return null; }).then((def) => run(() => {
       fetching = false;
       if (!runs() || !ready || match || !lobby.start) return undefined;
       if (def && (lobby.game !== game || !whoPlays(game))) return change(); // something else by now, or somebody has gone meanwhile
-      if (def && begin(def, game, lobby.options[game], 1)) return undefined;
+      if (def && begin(def, game, lobby.options[game], 1, whoPlays(game))) return undefined;
       noStart();
       emit('notice', { kind: 'load-failed', game });
       for (const p of others()) send({ t: 'fail', game }, p.id);
@@ -739,8 +789,8 @@ export function createSession({
 
   /** `changes`: options that are different this time. Whatever does not fit stays as it was. */
   function playAgain(changes = null) {
-    const { def, game, options, round, seats } = match, wish = { ...options, ...shallowOptions(changes) }, fits = normalizeOptions(def.options, wish);
-    begin(def, game, Object.fromEntries(Object.keys(fits).map((k) => [k, fits[k] === wish[k] ? fits[k] : options[k]])), round + 1, seats);
+    const { def, game, options, round } = match, wish = { ...options, ...shallowOptions(changes) }, fits = normalizeOptions(def.options, wish);
+    begin(def, game, Object.fromEntries(Object.keys(fits).map((k) => [k, fits[k] === wish[k] ? fits[k] : options[k]])), round + 1, sameAgain());
   }
 
   /** "Play again" is for the same people. If one of them has only just gone, it waits for them like Start. After that whoever is here goes on. */
@@ -753,8 +803,7 @@ export function createSession({
     return playAgain(o);
   }
 
-  function begin(def, game, options, round, last = null) {
-    const seats = whoPlays(game, last);
+  function begin(def, game, options, round, seats) {
     if (!seats) return false;
     const opts = normalizeOptions(def.options, options), startingSeat = next % seats.length;
     const own = seed == null ? randomId(16) : count === 0 ? String(seed) : `${seed}-${count + 1}`;
@@ -769,6 +818,7 @@ export function createSession({
     at = tick(at);
     if (lobby.start) lobby = { ...lobby, at: tick(lobby.at), start: 0 };
     match = m;
+    m.since = at;
     m.seat = seatIn(m, myPlace());
     broadcast();
     for (const p of others()) if (p.open) send(matchMsg(p), p.id);
@@ -839,7 +889,7 @@ export function createSession({
   function apply(seat, what, w = null, n = 0) {
     const m = match, when = tick(at), after = step(m, m.state, { s: seat, ...what }, when), changed = after !== m.state;
     if (w) m.done.set(w, n);
-    if (changed) { m.state = after; m.ver++; at = what.g === false ? at + 2 : when; m.over = isOver(m); if (w) m.by[seat] = w; } // to be back is nothing they did, see seatEverybody()
+    if (changed) { m.state = after; m.ver++; m.since = when; at = w ? when : at + 2; m.over = isOver(m); if (w) m.by[seat] = w; } // to be back is nothing they did, see seatEverybody(). And what a bot does must not undo what a person does elsewhere at that moment
     if (!changed && w === me.id) forget(n);
     const head = { m: m.id, v: m.ver, over: m.over, w, n }, body = changed && { s: seat, ...what, at, ...(at !== when && { now: when }), h: hashState(after) };
     for (const p of others()) {
@@ -862,6 +912,68 @@ export function createSession({
   function applyMine() {
     if (!match || match.seat === null) return;
     for (const e of pending(match)) if (runs() && ready) apply(match.seat, { a: e.a }, me.id, e.n); else if (open) send(act(e), host?.id);
+  }
+
+  // -------------------------------------------------------------- bots
+
+  let mind = null, mindTimer = null;  // { key, state, began, since, todo, plans, due }: what they have in mind here. todo: seats nobody has asked yet. plans: { seat, action, at }, by the clock of this page
+  const brains = new Map();           // game -> the function in its bot.js
+  let learning = false;               // that file is on its way
+
+  const hidden = () => doc?.visibilityState === 'hidden';
+  /** Does anybody who plays have the page in front of them? */
+  const watched = () => players().some((i) => (people[i].pid === pid ? !hidden() : !pages.get(people[i].page)?.hidden));
+  async function learn(def, game) { if (!brains.has(game)) brains.set(game, (await def.bot()).default); }
+
+  /**
+   * Every job ends here: is it another position than before? Then each bot is asked once what it does next. The same position always gets the same answer, so if another page has to take
+   * over in the middle of a thought, it comes to the same move. While nobody is looking, they stand still.
+   */
+  function think() {
+    const m = match, seats = m && !m.over ? m.seats.flatMap((place, seat) => (isBot(place) ? [seat] : [])) : [];
+    if (seats.length && !brains.has(m.game) && !learning) { // every page has it at hand: any of them may have to go on, perhaps without a connection
+      learning = true;
+      learn(m.def, m.game).then(() => 0, (err) => { console.error('[session] could not load the bots of', m.game, err); return LEARN_MS; }).then((ms) => later(() => run(() => { learning = false; }), ms));
+    }
+    const key = seats.length && brains.has(m.game) && runs() && ready && !loading && watched() ? `${m.id} ${m.ver} ${seats}` : null;
+    if (key ? key === mind?.key && m.state === mind.state : !mind) return; // the copy of another page may have as many changes as mine, but other ones
+    // If they were not at it before, their time begins now, however old the position is: somebody has only just come back, or this page has taken over.
+    mind = key && { key, state: m.state, began: clock(), since: (mind && m.since) || Math.max(now(), at), todo: seats, plans: [], due: 0 };
+    nextThought(ASK_MS);
+  }
+  /** Each in a task of its own, and the first one after a moment: by then what has changed is on the screen. */
+  function nextThought(ms = 0) {
+    cancel(mindTimer);
+    mindTimer = null;
+    if (!mind) return;
+    mind.due = mind.todo.length ? clock() + ms : Math.min(...mind.plans.map((p) => p.at));
+    if (mind.due < Infinity) mindTimer = later(() => run(() => oneThought()), Math.max(0, mind.due - clock()));
+  }
+  /** `late`: the timer should have run long ago, so there is no time for one after the other. */
+  function oneThought(late = false) {
+    feel();
+    if (!mind) return undefined;
+    if (woke > mind.began) { mind = null; return undefined; } // this page was asleep: they take their time again
+    if (mind.todo.length && !late) { consult(mind.todo.shift()); return nextThought(); }
+    while (mind.todo.length) consult(mind.todo.shift());
+    const [plan] = mind.plans.filter((p) => p.at <= clock()).sort((a, b) => a.at - b.at || a.seat - b.seat);
+    if (!plan) return nextThought();
+    askFirst();
+    if (!ready) return undefined;
+    if (isBehind()) return change();
+    const m = match, { ver } = m;
+    mind.plans = mind.plans.filter((p) => p !== plan);
+    apply(plan.seat, { a: plan.action });
+    if (match !== m || m.ver !== ver) return undefined;
+    console.error(`[${m.game}] the bot on seat ${plan.seat} wanted something that is not possible`, plan.action); // it is not asked again before something changes
+    return nextThought();
+  }
+  function consult(seat) {
+    const m = match;
+    try {
+      const plan = brains.get(m.game)(viewOf(m, seat), seat, { random: createRng(`bot:${m.id}:${m.ver}:${seat}`).next, options: m.options, now: Math.max(now(), at), since: mind.since });
+      if (isObj(plan?.action)) mind.plans.push({ seat, action: plan.action, at: mind.began + Math.max(0, Math.round(plan.after) || 0) });
+    } catch (err) { console.error(`[${m.game}] the bot on seat ${seat} failed`, err); }
   }
 
   // -------------------------------------------------------------- following the host
@@ -910,11 +1022,11 @@ export function createSession({
     if (!asked.length) { // otherwise it does not know my latest wish yet
       lobby = {
         at: isInt(msg.l) ? time(msg.l, now()) : lobby.at, game: gameIds.includes(msg.game) ? msg.game : lobby.game,
-        options: Object.fromEntries(gameIds.filter((g) => isObj(msg.options) && isObj(msg.options[g])).map((g) => [g, shallowOptions(msg.options[g])])), start: isInt(msg.start) && msg.start ? clock() - msg.start : 0,
+        options: Object.fromEntries(gameIds.filter((g) => isObj(msg.options) && isObj(msg.options[g])).map((g) => [g, shallowOptions(msg.options[g])])), start: isInt(msg.start) && msg.start ? clock() - msg.start : 0, bots: isInt(msg.bots) ? msg.bots : 0,
       };
     }
     if (match && !playing) endMatch();
-    for (const { k, x, t } of waiting()) want(k, x, t);
+    askWaiting();
     for (const p of pages.values()) if (p.held.length && placeOf(p.id) !== null) for (const m of p.held.splice(0)) fromPerson(m, p);
     save();
     got();
@@ -1019,6 +1131,7 @@ export function createSession({
   /** Whoever ran the room has gone without an answer: the next one hears it too, unless that is long ago by then. */
   function askNext() { todo.unshift(...asked); asked = []; }
   function waiting() { const all = todo.filter((e) => clock() - e.t < WAIT.stale); todo = []; return all; }
+  function askWaiting() { for (const { k, x, t } of waiting()) want(k, x, t); }
   /** Something only the host can do. */
   function order(k, x = {}) {
     if (told && !(told === 'choose' && k === 'sit')) return undefined;
@@ -1055,7 +1168,11 @@ export function createSession({
     const p = pages.get(from);
     feel();
     if (p) p.last = clock();
-    if (msg.t === 'ping') { if (runs()) { send({ t: 'pong', c: msg.c, h: now(), s: shared }, from, true); watch(from, msg.at); hears(p, msg.has); } return; }
+    if (mind && clock() > mind.due + LATE_MS) run(() => oneThought(true)); // a hidden tab has slow timers, but it hears the others
+    if (msg.t === 'ping') {
+      if (p && p.hidden !== (msg.z === true)) { p.hidden = !p.hidden; run(() => {}); } if (runs()) { send({ t: 'pong', c: msg.c, h: now(), s: shared }, from, true); watch(from, msg.at); hears(p, msg.has); }
+      return;
+    }
     if (msg.t === 'got') { if (runs()) hears(p, msg.at); return; }
     if (msg.t === 'pong') { if (from === host?.id) onPong(msg); return; }
     if (inbox.length > MOST_WAITING) return;
@@ -1183,7 +1300,7 @@ export function createSession({
   function ping() {
     cancel(pingTimer);
     if (closed || !host || host.id === me.id) return;
-    if (hostAlive()) send({ t: 'ping', c: clock(), at: coming?.at ?? at, ...(open && !coming && { has: stamp() }) }, host.id, true);
+    if (hostAlive()) send({ t: 'ping', c: clock(), at: coming?.at ?? at, ...(open && !coming && { has: stamp() }), ...(hidden() && { z: true }) }, host.id, true);
     pingTimer = later(ping, ++pings < 6 ? 200 : 4000);
   }
   /** Nothing has happened for some time, and a page still knows less than I do: it has missed something. That should not happen, but it must not last. */
@@ -1250,7 +1367,7 @@ export function createSession({
 
   let saveTimer = null;
   const pack = () => ({
-    at, protocol, who: pid, shared, kept: clock(), offset, next, count, lobby: { ...lobby, start: ago(lobby.start) }, ended: me.ended,
+    at, protocol, who: pid, shared, kind: kindOf(match, count), kept: clock(), offset, next, count, lobby: { ...lobby, start: ago(lobby.start) }, ended: me.ended,
     people: people.map((x) => x && { pid: x.pid, name: x.name, color: x.color, flag: x.flag, wish: x.wish, since: x.since, left: x.left, born: x.born }),
     match: match && match.state ? { id: match.id, game: match.game, options: match.options, round: match.round, startingSeat: match.startingSeat, seats: match.seats, gone: match.gone, ver: match.ver, done: [...match.done], by: match.by, over: match.over, state: match.state } : null,
   });
@@ -1276,23 +1393,36 @@ export function createSession({
     if (!looked && !met && isNear(last, clock())) me.born = Math.max(me.born, last + 1); // this page is opened later than that one, whatever the clocks of their devices say
     looked = Math.max(looked, shelf.at(protocol));
     if (!raw || (raw.protocol === protocol && copy?.at !== raw.at)) shelf.clear(); // damaged, or by a clock that is years ahead: it would never make room for a newer one
-    if (!copy || (at && !beats(mine(), { ...copy, kind: kindOf(copy.match, copy.count) }))) return change();
+    if (!copy || (at && !isBetter(copy))) return change();
     copy.lobby.start &&= copy.kept - copy.lobby.start;
     offset = copy.offset;
     me.ended = cleanEnded([...me.ended.filter((id) => !copy.ended.includes(id)), ...copy.ended]);
     if (copy.lobby.at > lobby.at) lobby = copy.lobby;
-    // Only one has not left it on purpose.
-    if (copy.match && !copy.match.over && copy.match.seats.filter((place) => !hasLeft(copy.people[place])).length < 2) { copy.match = null; copy.at = Math.max(0, copy.at - 1); }
+    // Everybody has left it on purpose, or all but one.
+    if (copy.match && !copy.match.over && !goesOn(copy.match, copy.people)) { copy.match = null; copy.at = Math.max(0, copy.at - 1); }
     ({ at, shared, people, next, count } = copy); // others hear how new my copy is before the game is loaded
     soon = copy.match;
     // Without the match it is worth less than the one in the storage, or than that of anybody else. And it does not know that they have played: it must not look as if that was over.
     return adopt(copy, done, () => { at--; shared = next = count = 0; unread = true; done(); });
   }
-  const onHide = () => flush(), onVisible = () => { if (globalThis.document.visibilityState === 'hidden') flush(); }; // a phone may never say more than that
+  const onHide = () => flush(), onSight = () => { if (hidden()) flush(); ping(); run(change); }; // a phone may never say more than that it is hidden
   globalThis.addEventListener?.('pagehide', onHide);
-  globalThis.document?.addEventListener?.('visibilitychange', onVisible);
+  doc?.addEventListener?.('visibilitychange', onSight);
 
   // -------------------------------------------------------------- public
+
+  /**
+   * `options`: all of them, or a function that says what becomes of those there are. `seats` is not one of the game: so many sit at the table, see botsFor(). The game knows nothing
+   * about it, so its options do not take it away.
+   */
+  function setOptions(game, options) {
+    run(() => {
+      if (!gameIds.includes(game)) return;
+      const old = lobby.options[game] ?? {}, { seats } = old, clean = shallowOptions({ ...(seats !== undefined && { seats }), ...(typeof options === 'function' ? options(old) : options) });
+      if (!(runs() && ready)) { lobby = { ...lobby, at: tick(lobby.at), options: { ...lobby.options, [game]: clean } }; emit('lobby', publicLobby()); }
+      order('options', { game, options: clean });
+    });
+  }
 
   queueMicrotask(() => run(restore)); // after the caller has subscribed
 
@@ -1316,8 +1446,10 @@ export function createSession({
     /** Is anybody else here? */
     get partnerOnline() { return !told && present().some((place) => place !== myPlace()); },
     on, now,
-    /** Can this game be played with whoever is here? 0: yes, -1: too few, 1: too many. */
-    fits(game) { const n = present().length, [min, max] = seatsOf(game); return n < min ? -1 : n > max ? 1 : 0; },
+    /** Can this game be played with whoever is here, and with bots if it has them? 0: yes, -1: too few, 1: too many. */
+    fits(game) { const n = present().length, [min, max] = seatsOf(game); return n + botsFor(game).most < min ? -1 : n > max ? 1 : 0; },
+    /** Bots in the next match of this game: { n, least, most }. */
+    bots: (game) => botsFor(game),
     /** May the others go on without this seat? */
     canGoOn,
 
@@ -1337,15 +1469,9 @@ export function createSession({
         order('pick', { game });
       });
     },
-    setOptions(game, options) {
-      run(() => {
-        if (!gameIds.includes(game)) return;
-        const clean = shallowOptions(options);
-        if (!(runs() && ready)) { lobby = { ...lobby, at: tick(lobby.at), options: { ...lobby.options, [game]: clean } }; emit('lobby', publicLobby()); }
-        order('options', { game, options: clean });
-      });
-    },
-    start() { run(() => { const { game, options } = lobby; if (game && !match) order('start', { game, options: options[game] }); }); },
+    setOptions,
+    setBots: (game, n) => setOptions(game, (old) => ({ ...old, seats: present().length + n })),
+    start() { run(() => { const { game, options } = lobby; if (game && !match) order('start', { game, options: options[game], bots: botsFor(game).n }); }); },
 
     // match
     dispatch(action) { run(() => { if (match && match.seat !== null && !told && isObj(action)) mineTo(action); }); },
@@ -1357,12 +1483,13 @@ export function createSession({
       if (!match || match.seat === null || told) return 'none';
       if (match.over) {
         const { id } = match, soon = match.seats.some((i) => holds(i) > 0);
-        if (!soon && !whoPlays(match.game, match.seats)) return 'offline';
+        if (!soon && !sameAgain()) return 'offline';
         run(() => order('rematch', { m: id, ...(changes && { o: shallowOptions(changes) }) }));
         return soon ? 'soon' : 'now';
       }
       if (changes) return 'none';
-      const pagesOf = match.seats.map((place) => people[place]).filter((x) => isOn(x) && x.pid !== pid && x.page).map((x) => x.page);
+      const partners = match.seats.map((place) => people[place]).filter((x) => !hasLeft(x) && x.pid !== pid), pagesOf = partners.filter((x) => isOn(x) && x.page).map((x) => x.page);
+      if (!partners.length) { const { id } = match; run(() => order('rematch', { m: id, force: true })); return 'now'; } // bots do not mind
       if (!pagesOf.length) return 'offline';
       ask = { id: randomId(8), what: 'rematch', mine: true, waiting: new Set(pagesOf) };
       for (const id of pagesOf) send({ t: 'ask', id: ask.id, what: 'rematch', m: match.id }, id);
@@ -1413,7 +1540,7 @@ export function createSession({
       const x = people[myPlace()], bye = (id) => transport.send({ t: 'bye', v: protocol, pid, born: me.born }, { to: id });
       for (const p of pages.values()) bye(p.id);
       if (x) x.left = true;
-      if (storage && !told) { if (match && match.seat !== null && !match.over && match.seats.filter((place) => !hasLeft(people[place])).length < 2) ends(match); match = null; shared = at++; shelf.write(pack()); } // should we all come back later, we meet in the lobby
+      if (storage && !told) { if (match && match.seat !== null && !match.over && !goesOn(match)) ends(match); match = null; shared = at++; shelf.write(pack()); } // should we all come back later, we meet in the lobby
       shutdown();
       const off = transport.on('peer', ({ id }) => bye(id)); // somebody who is just coming back finds this page only now
       later(() => { off(); transport.close(); }, LEAVE_GRACE_MS); // let the goodbye get out
@@ -1424,9 +1551,9 @@ export function createSession({
 
   function shutdown() {
     closed = true;
-    for (const id of [saveTimer, pingTimer, timer, pulse]) cancel(id);
+    for (const id of [saveTimer, pingTimer, timer, pulse, mindTimer]) cancel(id);
     globalThis.removeEventListener?.('pagehide', onHide);
-    globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
+    doc?.removeEventListener?.('visibilitychange', onSight);
     for (const off of offs) off();
   }
 }

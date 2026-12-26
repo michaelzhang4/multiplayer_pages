@@ -6,6 +6,9 @@ const COUNT = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'e
 export const cardName = (card) => SPECIAL[card] ?? (card === TWICE ? '×2' : isNumber(card) ? String(card) : `+${PLUS[card]}`);
 const one = (card) => (isNumber(card) ? `${card === 8 || card === 11 ? 'an' : 'a'} ${card}` : cardName(card));
 
+/** A long name may be broken in the middle, where there is no other way: that is what a soft hyphen is for. */
+export const breakable = (name) => name.replace(/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]{9,}/gu, (word) => { const all = [...word], half = Math.ceil(all.length / 2); return `${all.slice(0, half).join('')}\u00ad${all.slice(half).join('')}`; });
+
 /** The large words for the big moments, and what comes after them. */
 export const SHOUT = { bust: 'Bust!', seven: 'Flip 7!', freeze: 'Freeze!', three: 'Flip three!', chance: 'Second chance!' };
 
@@ -18,13 +21,13 @@ export const standing = (out) => ({ stay: 'stayed', freeze: 'frozen', bust: 'no 
 /**
  * What has just happened, in one short sentence.
  * @param {object} step     see logic.js
- * @param {object} o        name(seat), me: my own seat, sum: what the hand of this seat is worth now, round
+ * @param {object} o        name(seat), me: my own seat, sum: what the hand of this seat is worth now
  */
-export function news(step, { name, me, sum, round }) {
+export function news(step, { name, me, sum }) {
   const { k, seat, card, as } = step, mine = seat === me, who = mine ? 'You' : name(seat), whom = mine ? 'you' : name(seat), is = (a, b) => (mine ? a : b);
   switch (k) {
     case 'card': return as === 'double' ? `Two ${card}s: ${whom} ${is('are', 'is')} bust`
-      : as === 'saved' ? `A second ${card}: the Second Chance saves ${whom}`
+      : as === 'saved' ? `Two ${card}s: the Second Chance saves ${whom}`
         : as === 'chance' ? `${who} ${is('have', 'has')} a Second Chance`
           : as === 'special' ? `${who} ${is('turn', 'turns')} up a ${cardName(card)}`
             : as === 'kept' ? `A ${cardName(card)}, for after the Flip Three`
@@ -36,8 +39,7 @@ export function news(step, { name, me, sum, round }) {
     case 'leave': return `${who} ${is('are', 'is')} away`;
     case 'back': return `${who} ${is('are', 'is')} back for the next round`;
     case 'shuffle': return 'The used cards are the new pile';
-    case 'end': return step.seven === null ? `Round ${round} is over` : `Flip 7: ${BONUS} points more for ${step.seven === me ? 'you' : name(step.seven)}`;
-    case 'round': return `Round ${step.round}`;
+    case 'end': return step.seven === null ? '' : `Flip 7: ${BONUS} points more for ${step.seven === me ? 'you' : name(step.seven)}`;
     default: return '';
   }
 }

@@ -1,4 +1,5 @@
-// Co-op minesweeper rules for two to four. Pure: no DOM, no clock, no Math.random. All browsers run this and must agree.
+// Minesweeper rules for one to four. Pure: no DOM, no clock, no Math.random. All browsers run this and must agree.
+// Everybody has one life, and the game is lost when nobody is left. So for one alone it is the original: the first mine ends it.
 //
 // Actions: { type: 'reveal', i, o? }  { type: 'chord', i, o?, cells? }  { type: 'flag', i, on: boolean }
 // Everybody plays at the same time, so a click can land on a board that is no longer the one it was aimed at. That never costs a life:
@@ -87,16 +88,16 @@ export function reduce(state, action, { seat, now }) {
 
 /**
  * The others go on without somebody, or they are back. Their life and their flags stay, and nobody has to wait for them anyway. Only when nobody
- * who is there can open a tile any more, the game is lost.
+ * who is there can open a tile any more, the game is lost. Whoever plays alone finds the board as they left it: there is nobody to go on.
  */
 export function away(state, seat, gone, { now }) {
-  if (isOver(state) || typeof state.away[seat] !== 'boolean' || state.away[seat] === gone) return state;
+  if (isOver(state) || state.alive.length < 2 || typeof state.away[seat] !== 'boolean' || state.away[seat] === gone) return state;
   const next = { ...state, away: state.away.map((v, s) => (s === seat ? gone : v)) };
   return canGoOn(next.alive, next.away) ? next : { ...next, phase: 'lost', endedAt: now, last: { n: state.last.n + 1, type: 'away', seat } };
 }
 const canGoOn = (alive, away = []) => alive.some((yes, seat) => yes && !away[seat]);
 /** Would the game be over if the others went on without these seats? */
-export const endsWithout = (state, seats) => !isOver(state) && !canGoOn(state.alive, state.alive.map((_, seat) => state.away?.[seat] || seats.includes(seat)));
+export const endsWithout = (state, seats) => !isOver(state) && state.alive.length > 1 && !canGoOn(state.alive, state.alive.map((_, seat) => state.away?.[seat] || seats.includes(seat)));
 
 function flag(state, i, on, seat) {
   const cell = state.cells[i];

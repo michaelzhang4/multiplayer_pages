@@ -48,17 +48,25 @@ const STYLES = [
     (c, hi) => `<path d="M13.2 5.2c1.7 2.3 1.7 5.3 0 7.6" fill="none" stroke="${hi}" stroke-width="1.7" stroke-linecap="round"/><circle cx="18.4" cy="7.7" r="1.35" fill="${LINE}"/>`],
 ];
 
+/** What people can choose. */
 export const FLAG_STYLES = STYLES.map(([id, name]) => ({ id, name }));
+
+/** The sign of a bot, on no pole: nobody mistakes it for the flag of a person. */
+const robot = (c, hi, lo) => `<g stroke="${LINE}" stroke-width="1.7" stroke-linejoin="round"><path d="M12 8V4.6" stroke-width="3.8" stroke-linecap="round"/><circle cx="12" cy="3.6" r="2.1" fill="${hi}"/>`
+  + `<path d="M2.1 11.4h4v5.2h-4zM17.9 11.4h4v5.2h-4z" fill="${lo}"/><rect x="4.3" y="7.4" width="15.4" height="13.4" rx="3.6" fill="${c}"/></g>`
+  + `<rect x="6.7" y="10.2" width="10.6" height="5.2" rx="2.6" fill="${LINE}"/><g fill="#fff3c9"><circle cx="9.5" cy="12.8" r="1.45"/><circle cx="14.5" cy="12.8" r="1.45"/></g>`
+  + `<path d="M9.4 18h5.2" fill="none" stroke="${LINE}" stroke-width="1.5" stroke-linecap="round"/>`;
 
 /** Trusted inline SVG for a flag. Give it a size with CSS. Unknown ids and bad colours fall back. */
 export function flagSVG(id, color) {
   const c = safeColor(color), hi = shade(c, .5), lo = shade(c, -.28);
+  const art = (inside) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="flag-art" aria-hidden="true" focusable="false">${inside}</svg>`;
+  if (id === 'bot') return art(robot(c, hi, lo));
   const [, , line, more] = STYLES.find((s) => s[0] === id) ?? STYLES[0];
   const cloth = line
     ? `<path d="${line()}" fill="${c}" stroke="${LINE}" stroke-width="1.7" stroke-linejoin="round"/>`
     : `<g fill="${LINE}">${dots(petals, 4.3)}</g><g fill="${c}">${dots(petals, 3.45)}</g>`;
   const pole = 'M4.2 2.2V21.4M2.2 21.4H6.4';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="flag-art" aria-hidden="true" focusable="false">${cloth}${more(c, hi, lo)}`
-    + `<path d="${pole}" fill="none" stroke="${LINE}" stroke-width="3.9" stroke-linecap="round"/>`
-    + `<path d="${pole}" fill="none" stroke="${POLE}" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+  return art(`${cloth}${more(c, hi, lo)}<path d="${pole}" fill="none" stroke="${LINE}" stroke-width="3.9" stroke-linecap="round"/>`
+    + `<path d="${pole}" fill="none" stroke="${POLE}" stroke-width="1.7" stroke-linecap="round"/>`);
 }

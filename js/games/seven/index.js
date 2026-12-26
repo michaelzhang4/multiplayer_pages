@@ -13,5 +13,6 @@ export default {
   ],
   guide: () => import('./guide.js'),
   logic: { setup, reduce, view, isOver, away },
+  bot: () => import('./bot.js'),
   mount,
 };

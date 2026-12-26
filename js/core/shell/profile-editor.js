@@ -6,19 +6,19 @@ import { getProfile, setProfile } from '../profile.js';
 import { flagIcon, flagStyles } from './flags.js';
 import { icon } from './icons.js';
 
-export function profileEditor(onChange) {
+/** Only the name. It counts as soon as somebody stops typing for a moment. */
+export function nameField(onChange) {
   let timer = 0;
-  const save = (patch, wait = 0) => {
-    const profile = setProfile(patch);
-    paint();
-    clearTimeout(timer);
-    timer = setTimeout(() => onChange(profile), wait);
-  };
-
-  const name = el('input', {
-    type: 'text', class: 'input', maxlength: 16, placeholder: 'Your name', value: getProfile().name, autocomplete: 'off', spellcheck: 'false',
-    'aria-label': 'Your name', 'data-testid': 'profile-name', oninput: () => save({ name: name.value }, 250),
+  const field = el('input', {
+    type: 'text', class: 'input', maxlength: 16, placeholder: 'Your name', value: getProfile().name, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your name', 'data-testid': 'profile-name',
+    oninput: () => { setProfile({ name: field.value }); clearTimeout(timer); timer = setTimeout(() => onChange(getProfile()), 250); },
   });
+  return field;
+}
+
+export function profileEditor(onChange) {
+  const save = (patch) => { setProfile(patch); paint(); onChange(getProfile()); };
+  const name = nameField(onChange);
   const colors = el('div', { class: 'swatches', role: 'group', 'aria-label': 'Your colour' });
   const flags = el('div', { class: 'flag-picker', role: 'group', 'aria-label': 'Your flag' });
 

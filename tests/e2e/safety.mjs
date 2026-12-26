@@ -684,18 +684,20 @@ async function packmatesRun() {
 
 async function junk(game) {
   const r = await room(game);
-  await r.guest.evaluate((EVIL) => {
+  await r.guest.evaluate(([EVIL, game]) => {
     const t = window.__mp.transport;
     const values = [EVIL, null, -1, 1e308, [], {}, 'x'.repeat(50000), [[EVIL]], { type: EVIL, i: EVIL, kind: EVIL, value: EVIL, card: EVIL },
       { type: 'clue', kind: '__proto__', value: 'polluted' }, { type: 'reveal', i: 1e9 }, { type: 'flag', i: '1', on: EVIL }];
-    const keys = ['p', 'a', 'action', 'profile', 'y', 'i', 'id', 'n', 'v', 'm', 'game', 'options', 'yes', 'match', 'state', 'players', 'seq'];
+    const keys = ['p', 'a', 'action', 'profile', 'y', 'i', 'id', 'n', 'v', 'm', 'game', 'options', 'yes', 'match', 'state', 'players', 'seq', 'seats', 'bots', 'seat', 'z'];
     for (const type of ['side', 'ask', 'answer', 'cancel', 'profile', 'sync', 'act', 'want', 'hi', 'hello', 'version', 'host', 'iam', 'pull', 'copy', 'lead', 'ping', 'pong', 'whole', 'full', 'choose', 'room', 'fail', 'match', 'do', 'view', 'ack', EVIL, '__proto__'])
       for (const v of values) t.send(Object.fromEntries([['t', type], ...keys.map((k) => [k, v])]));
     for (const k of ['react', 'sticker', 'ask', 'piece', 'chat', 'got', EVIL, '__proto__', 'constructor', 5, null]) for (const v of values) for (const p of [v, [v], { id: v, i: v, s: v, size: v, text: v }, { id: 'abcdef', i: 0, s: v, size: 9, text: v }]) t.send({ t: 'tell', k, p });
+    let w = 1e6;
+    for (const k of ['pick', 'options', 'start', 'rematch', 'lobby', 'without', 'sit', EVIL, '__proto__']) for (const v of values) for (const g of [game, v]) t.send({ t: 'want', k, w: ++w, m: v, game: g, options: g === game ? { seats: v, bots: v, [EVIL]: v } : v, bots: v, seat: v, force: v, o: v });
     for (const y of ['ov', 'ov.cursor']) for (const v of values) for (const k of ['add', 'begin', 'start', 'cursor', 'ping', 'clear', 'undo', 'erase', 'keep', 'hello', EVIL])
       t.send({ t: 'side', y, p: { k, t: k, type: k, id: v, x: v, y: v, p: v, pts: v, color: EVIL, name: EVIL, kind: EVIL, strokes: [v] } });
     t.send({ t: 'profile', profile: { name: EVIL, color: EVIL, flag: EVIL } });
-  }, EVIL);
+  }, [EVIL, game]);
   await r.host.waitForTimeout(1500);
   assert.deepEqual(await damage(r.host), none);
   assert.equal(await r.host.evaluate(() => ({}).polluted), undefined);

@@ -162,6 +162,8 @@
 .g-hanabi .hb-turn { position: absolute; inset: 0; display: grid; place-items: center; font: 800 var(--say)/1 var(--font-display); letter-spacing: -.01em; white-space: nowrap; color: #2a1400; }
 .g-hanabi .hb-lamp--partner .hb-turn { color: #0d1420; font-size: min(calc(var(--say) * .84), calc(var(--lw) * 1.68 / var(--line))); } /* a longer name in smaller letters */
 .g-hanabi .hb-zone--partner .hb-who { max-width: calc(50% - var(--lw) / 2 + var(--aside) - 10px); }
+/* after a long name there is no room for "'s hand" there: then the words are left out as a whole, in a second line that nobody sees */
+.g-hanabi .hb-zone--partner .hb-who { flex-wrap: wrap; height: 18px; overflow: hidden; } .g-hanabi .hb-zone--partner .hb-who__name { max-width: calc(100% - 16px); }
 .g-hanabi .hb-light { position: absolute; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .5s; will-change: opacity; }
 .g-hanabi .hb-zone--mine .hb-light { inset: -64px calc(-1 * var(--pad)) calc(-1 * var(--foot)); background: radial-gradient(76% 88% at 50% 27%, rgb(255 186 84 / .5), rgb(255 156 60 / .19) 55%, transparent); mask-image: linear-gradient(transparent, #000 64px); }
 .g-hanabi .hb-zone--partner .hb-light { inset: -8px calc(-1 * var(--pad)) -60px; background: radial-gradient(70% 80% at 50% 16%, var(--partner, var(--p1)), transparent); mask-image: linear-gradient(#000 30%, transparent); }

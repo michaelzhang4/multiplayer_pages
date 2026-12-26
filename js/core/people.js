@@ -40,6 +40,6 @@ export function cleanPeople(raw, known) {
     if (!isObj(x) || !isStr(x.pid) || !x.pid || seen.has(x.pid)) return null;
     seen.add(x.pid);
     const { name, color, flag } = cleanProfile(x, known), { color: c, flag: f } = cleanProfile(x.wish, known);
-    return { pid: x.pid, name, color, flag, wish: { color: c, flag: f }, since: isInt(x.since) ? x.since : 0, born: isInt(x.born) ? x.born : 0, left: x.left === true, page: isStr(x.page, 32) ? x.page : null, here: x.here === true, taken: isInt(x.taken) ? x.taken : 0 };
+    return { pid: x.pid, name, color, flag, wish: { color: c, flag: f }, since: isInt(x.since) ? x.since : 0, born: isInt(x.born) ? x.born : 0, left: x.left === true, page: isStr(x.page, 32) ? x.page : null, here: x.here === true, taken: isInt(x.taken) ? x.taken : 0, asleep: isStr(x.asleep, 32) ? x.asleep : null };
   });
 }

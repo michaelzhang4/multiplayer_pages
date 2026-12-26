@@ -14,6 +14,7 @@
   main { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 0 6px 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   main[data-seats="4"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
   main[data-seats="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  main[data-seats="1"] { grid-template-columns: minmax(0, 1fr); }
   iframe { width: 100%; height: 100%; min-width: 0; border: 1px solid #3b4359; border-radius: 8px; background: #12151d; }
   body.phone { overflow: auto; }
   body.phone main { display: flex; flex-wrap: wrap; justify-content: center; }
@@ -24,22 +25,24 @@
 <nav>
   <strong>Harness</strong>
   <select id="game" title="Game"></select>
-  <label>players <select id="seats"><option>2</option><option>3</option><option>4</option></select></label>
+  <label>people <select id="seats"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+  <label>bots <select id="bots"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
   <label>lag <input id="lag" type="number" min="0" step="20"></label>
   <label>seed <input id="seed"></label>
   <button id="apply">New match</button>
   <span id="pages"></span>
   <button id="phone">Phone size</button>
-  <span><code>?game=&seats=2..4&lag=&seed=&opts={}&net=local|auto|p2p|relay&room=</code></span>
+  <span><code>?game=&seats=1..4&bots=0..3&lag=&seed=&opts={}&net=local|auto|p2p|relay&room=</code></span>
 </nav>
 <main></main>
 <script type="module">
   import { GAMES } from '../js/games/registry.js';
   const q = new URLSearchParams(location.search);
   const $ = (id) => document.getElementById(id), main = document.querySelector('main');
-  const game = q.get('game') ?? '_template', seats = Math.min(4, Math.max(2, Number(q.get('seats')) || 2));
+  const game = q.get('game') ?? '_template', seats = Math.min(4, Math.max(1, Number(q.get('seats')) || 2));
   for (const g of GAMES) $('game').append(new Option(g.name, g.id, false, g.id === game));
   $('seats').value = seats;
+  $('bots').value = q.get('bots') ?? '0';
   $('lag').value = q.get('lag') ?? '0';
   $('seed').value = q.get('seed') ?? '';
   // A fresh room per load, so an old copy of it never comes back. Pass &room= to keep one.
@@ -52,7 +55,7 @@
   main.dataset.seats = seats;
   PEOPLE.slice(0, seats).forEach(([cid, name], seat) => {
     const p = new URLSearchParams({ net: q.get('net') ?? 'local', role: seat ? 'guest' : 'host', cid, name, seat, seats, debug: '1', auto: game });
-    for (const k of ['lag', 'seed', 'opts']) if (q.get(k)) p.set(k, q.get(k));
+    for (const k of ['lag', 'seed', 'opts', 'bots']) if (q.get(k)) p.set(k, q.get(k));
     const frame = Object.assign(document.createElement('iframe'), { id: IDS[seat], name: IDS[seat], title: name, src: `../index.html?${p}#r=${room}` });
     main.append(frame);
     // ✕: that player is gone, like somebody who has closed the tab. ↻: refreshed, or back with the link if they had left.
@@ -63,7 +66,7 @@
   $('phone').onclick = () => document.body.classList.toggle('phone');
   if (q.get('phone')) document.body.classList.add('phone');
   $('apply').onclick = () => {
-    q.set('game', $('game').value); q.set('seats', $('seats').value); q.set('lag', $('lag').value); q.set('seed', $('seed').value);
+    q.set('game', $('game').value); q.set('seats', $('seats').value); q.set('bots', $('bots').value); q.set('lag', $('lag').value); q.set('seed', $('seed').value);
     if ($('game').value !== game) q.delete('opts');
     location.search = q;
   };

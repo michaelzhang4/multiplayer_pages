@@ -1,6 +1,7 @@
 // Lantern Rush table. Everybody looks at the same cards and clicks at the same time, so nothing may depend on whose page is
 // quicker: cards are turned up at an agreed moment, a click counts from when the finger came down, and a trio that is taken
 // leaves underneath the cards that stay. With three or four there is a box for each instead of the two sides, and one garland for all.
+// Alone you have the garland for yourself: a lantern for every trio there can be.
 import { clamp, el, render } from '../../core/dom.js';
 import { flagSVG } from '../../core/flags.js';
 import { names as listed } from '../../core/shell/words.js';
@@ -24,13 +25,13 @@ const ROPE = 14;                   // unlit lanterns on each cord. Every trio li
 const PLACE = ['first', 'second', 'third', 'last'];
 
 export function mount(root, api) {
-  const { seat: me } = api, count = api.players.length, many = count > 2, seats = Array.from({ length: count }, (_, seat) => seat), others = seats.filter((seat) => seat !== me);
+  const { seat: me } = api, count = api.players.length, many = count > 2, solo = count === 1, seats = Array.from({ length: count }, (_, seat) => seat), others = seats.filter((seat) => seat !== me);
   const calm = matchMedia('(prefers-reduced-motion: reduce)'), race = createRace(api);
   const name = (seat) => api.players[seat]?.name ?? 'Your partner', who = (seat) => (seat === me ? 'You' : name(seat));
   const names = (list) => listed([...list].sort((a, b) => (b === me) - (a === me)).map(who));
   const flag = (seat) => { const { flag, color } = api.players[seat] ?? {}; return el('i', { class: 'lr-flag', 'aria-hidden': 'true', html: flagSVG(flag, color) }); };
   /** Nobody else is there. Three or four go on without somebody, but one alone only if they want to. */
-  const alone = () => others.every((seat) => api.players[seat]?.connected === false) && !(many && others.every((seat) => state?.away[seat]));
+  const alone = () => !solo && others.every((seat) => api.players[seat]?.connected === false) && !(many && others.every((seat) => state?.away[seat]));
 
   let state = null, seen = null;       // seen: number of the last event that was shown
   let picked = [];                     // cards I have clicked, two at most
@@ -66,9 +67,9 @@ export function mount(root, api) {
   const sky = el('div', { class: 'lr-sky', 'aria-hidden': 'true' });
   const layout = el('div', { class: 'lr-layout' }, sky,
     many ? [el('div', { class: 'lr-seats' }, sides.map((side) => side.node), deck), el('div', { class: 'lr-ropes' }, cords.map((cord) => cord.node))]
-      : [sides[0].node, cords[0].node, deck, cords[1].node, sides[1].node],
+      : [sides[0].node, cords[0].node, deck, cords[1].node, sides[1]?.node],
     say, el('div', { class: 'lr-table' }, wells, fly, grid), el('div', { class: 'lr-dock', 'data-result-dock': '' }));
-  const wrap = el('div', { class: `g-lanterns lr${many ? ' is-many' : ''}`, style: many ? { '--seats': count } : {} }, layout, live);
+  const wrap = el('div', { class: `g-lanterns lr${many ? ' is-many' : solo ? ' is-solo' : ''}`, style: many ? { '--seats': count } : {} }, layout, live);
 
   const cells = Array.from({ length: PLACES }, (_, i) => {
     const front = el('span', { class: 'lr-card' }), well = el('i');
@@ -160,7 +161,7 @@ export function mount(root, api) {
     let text = '', tone = '', by = null, on = 0;
     if (state.phase === 'over') { /* the result says it */ }
     else if (away) text = `The cards wait for ${many ? 'the others' : name(others[0])}`;
-    else if (state.phase === 'ready') text = come(waitingSince + 900) ? `Waiting for ${many && state.missing.length ? names(state.missing) : name(others[0])}` : '';
+    else if (state.phase === 'ready') text = !solo && come(waitingSince + 900) ? `Waiting for ${many && state.missing.length ? names(state.missing) : name(others[0])}` : '';
     else if (opening) on = [START_MS, (START_MS * 2) / 3, START_MS / 3].filter((ms) => come(cells[0].due - ms)).length;
     else if (resting) { text = why ? `Not a trio: ${why}` : 'Not a trio'; tone = 'bad'; }
     else if (note && come(note.from) && !come(note.until)) ({ text, tone, by } = note);
@@ -187,7 +188,7 @@ export function mount(root, api) {
     wrap.style.setProperty(`--lit${seat}`, `${Math.min(score, ROPE) * 1.4}%`);
     [...side.pile.children].forEach((mini, k) => { mini.className = won ? `lr-mini ${looks(won[k])}` : 'lr-mini'; mini.innerHTML = won ? cardSVG(won[k]) : ''; });
     side.pile.setAttribute('aria-label', won ? `Last trio of ${seat === me ? 'yours' : name(seat)}: ${list(won)}` : 'No trio yet');
-    const lamp = many ? hang(taken) : light(cords[seat], score, seat === 1);
+    const lamp = count === 2 ? light(cords[seat], score, seat === 1) : hang(taken);
     if (landed && !calm.matches) {
       side.score.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.28)' }, { transform: 'scale(1)' }], { duration: 340, easing: 'ease-out' });
       lamp?.animate([{ scale: 1 }, { scale: 1.7 }, { scale: 1 }], { duration: 460, easing: 'ease-out' });
@@ -196,7 +197,7 @@ export function mount(root, api) {
   /** Name and flag, and whether they are there. */
   function dress(seat) {
     const { label, sign, node } = sides[seat], { flag: id, color, connected } = api.players[seat] ?? {};
-    label.textContent = who(seat);
+    label.textContent = solo ? 'Trios' : who(seat);
     if (!many) return;
     if (sign.dataset.flag !== `${id} ${color}`) { sign.dataset.flag = `${id} ${color}`; sign.innerHTML = flagSVG(id, color); }
     node.title = name(seat);
@@ -215,7 +216,7 @@ export function mount(root, api) {
     });
     return lamps[lit - 1];
   }
-  /** The garland of three or four: a lantern for every trio there can be. */
+  /** One garland for all, or for me alone: a lantern for every trio there can be. */
   function hang(taken) {
     const [first, second] = cords, rest = taken.slice(ROPE), one = light(first, Math.min(taken.length, ROPE), false, ROPE, taken), two = light(second, rest.length, false, CARDS / 3 - ROPE, rest);
     return rest.length ? two : one;
@@ -253,7 +254,7 @@ export function mount(root, api) {
     const got = { score: state.score[seat], won: state.won[seat], taken: state.taken };
     flights[seat]++;
     later(() => { flights[seat]--; paintSide(seat, flights[seat] ? got : undefined, true); }, glow + (calm.matches ? 0 : FLY_MS * pace));
-    live.textContent = `${who(seat)} took ${list(cards)}. ${many ? seats.map((s) => `${who(s)} ${state.score[s]}`).join(', ') : `${state.score[0]} to ${state.score[1]}`}.${more ? ` No trio was left, so ${more} more cards come.` : ''}`;
+    live.textContent = `${who(seat)} took ${list(cards)}. ${count === 2 ? `${state.score[0]} to ${state.score[1]}` : seats.map((s) => `${who(s)} ${state.score[s]}`).join(', ')}.${more ? ` No trio was left, so ${more} more cards come.` : ''}`;
   }
 
   // ---------------------------------------------------------------- my clicks
@@ -321,18 +322,22 @@ export function mount(root, api) {
 
   // ---------------------------------------------------------------- the end
 
+  /** ' in 6:12'. After an hour there was a break, and the time says nothing. */
+  const took = ({ began, last }) => { const s = Math.round((last.when - began) / 1000); return began !== null && s > 0 && s < 3600 ? ` in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : ''; };
+
   function finish(initial) {
     if (ended) return;
     ended = true;
     const show = () => {
       const { score, winner } = state, rest = state.table.filter((c) => c !== null).length + state.deck, end = rest ? `The last ${rest} cards hold no trio.` : 'Not a single card is left.';
-      const best = Math.max(...score), first = seats.filter((seat) => score[seat] === best), tone = many ? (first.includes(me) ? 'win' : 'lose') : winner === null ? 'neutral' : winner === me ? 'win' : 'lose';
+      const best = Math.max(...score), first = seats.filter((seat) => score[seat] === best), tone = many || solo ? (first.includes(me) ? 'win' : 'lose') : winner === null ? 'neutral' : winner === me ? 'win' : 'lose';
       const rows = rest > 6 ? 2 : 1, gather = () => { // what is left moves together below, and the night above it belongs to the lanterns
         wrap.dataset.over = '';
         for (const [name, value] of Object.entries({ '--flat': rest / rows, '--flat-rows': rows, '--tall': rest / (rows + 1), '--tall-rows': rows + 1 })) layout.style.setProperty(name, Math.max(1, Math.ceil(value)));
       };
       if (initial) gather(); else slide(gather, GATHER_MS);
-      if (many) api.result({
+      if (solo) api.result({ tone: 'win', title: `${score[me]} trios${took(state)}`, subtitle: end });
+      else if (many) api.result({
         tone, title: first.length > 1 ? `${names(first)} win with ${best} each` : first[0] === me ? `You win with ${best}` : `${name(first[0])} wins with ${best}`,
         subtitle: first.includes(me) ? end : `You are ${PLACE[score.filter((n) => n > score[me]).length]} with ${score[me]}. ${end}`,
       });
@@ -386,7 +391,7 @@ export function mount(root, api) {
         if (seat !== me && !beaten) api.sound('passer');
         if (beaten) api.sound('drain');
         if (lead !== null && lead >= 0 && lead < 3000) tell(`${seat === me ? 'You were' : `${name(seat)} was`} ${seconds(lead)} faster${many && seat === me && second !== null ? ` than ${name(second)}` : ''}`, seat === me ? 'good' : '', seat);
-        else tell(`${who(seat)} took a trio`, seat === me ? 'good' : '', seat);
+        else if (!solo) tell(`${who(seat)} took a trio`, seat === me ? 'good' : '', seat);
         if (last.more) later(() => { tell(`No trio here: ${last.more === 3 ? 'three' : last.more} more cards`); paint(); }, TURN_MS);
       }
       if (fresh && last.type === 'miss' && last.seat !== me) tell(`${name(last.seat)} picked a wrong three`, '', last.seat);

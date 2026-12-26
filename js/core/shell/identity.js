@@ -14,15 +14,18 @@ const write = (store, name, value) => { try { store.setItem(name, JSON.stringify
 const keepInPage = (name, pid) => { try { history.replaceState({ ...history.state, [name]: pid }, ''); } catch { /* it is only for this page */ } };
 const drop = (store, name) => { try { store.removeItem(name); } catch { /* storage blocked */ } };
 
-/** Remember that this browser made the room. */
-export const claimRoom = (room) => write(local, key(room), { pid: randomId(12), made: true, at: Date.now() });
+/** Remember that this browser made the room. `alone`: to play alone, until somebody comes in. */
+export function claimRoom(room, { alone = false } = {}) { madeNow = room; write(local, key(room), { pid: randomId(12), made: true, ...(alone && { alone }), at: Date.now() }); }
+let madeNow = null; // the room that this page has only just made: nobody else can know it yet
 
-/** @returns {{ pid: string, wanted: number }} who I am in this room, and the seat I would like */
+/** @returns {{ pid: string, wanted: number, alone: boolean, fresh: boolean }} who I am in this room, the seat I would like, was it made to play alone, and was that only just now */
 export function identify(room) {
   const mine = read(local, key(room)) ?? {}, other = read(tab, key(room)); // this tab plays as somebody else
   const pid = other?.pid ?? mine.pid ?? history.state?.[key(room)] ?? randomId(12);
   if (!other && !write(local, key(room), { ...mine, pid, at: Date.now() })) keepInPage(key(room), pid);
-  return { pid: env.cid ?? pid, wanted: env.seat ?? (env.role ? Number(env.role === 'guest') : Number(!(mine.made && !other))) };
+  const fresh = madeNow === room;
+  madeNow = null;
+  return { alone: mine.alone === true && !other && !env.cid, fresh, pid: env.cid ?? pid, wanted: env.seat ?? (env.role ? Number(env.role === 'guest') : Number(!(mine.made && !other))) };
 }
 
 /** The room knows this person by another id. */

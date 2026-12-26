@@ -1,5 +1,5 @@
-// Lantern Rush, pure rules, for two to four. 81 cards, one for every mix of number, shape, colour and light. Nobody has a turn:
-// whoever is first to click the third card of a trio gets it.
+// Lantern Rush, pure rules, for one to four. 81 cards, one for every mix of number, shape, colour and light. Nobody has a turn:
+// whoever is first to click the third card of a trio gets it. Alone you play until no trio is left, and your time counts.
 //
 // "First" is when the click was made, not when it was heard of. So a trio waits until every other page has said that whatever was clicked there before is
 // here: each is asked and answers by itself, and since messages keep their order, its earlier clicks have arrived once its answer has. The page that runs
@@ -59,11 +59,13 @@ const share = (a, b) => a.cards.some((card) => b.cards.includes(card));
 // ---------------------------------------------------------------- setup
 
 export function setup({ seed, startingSeat, seats } = {}) {
-  const count = seats === 3 || seats === 4 ? seats : 2, each = (value) => Array(count).fill(value);
+  const count = [1, 3, 4].includes(seats) ? seats : 2, each = (value) => Array(count).fill(value);
   return deal({
     phase: 'ready',              // until all pages show the game | 'play' | 'over'
     ready: each(false),
+    bots: each(false),           // a bot sits there: it has no page, so nobody ever waits for an answer from it
     start: null,                 // with more than two: from then on it goes without whoever is still missing
+    began: null,                 // when the first cards are turned up
     deck: createRng(`lanterns:${seed}`).shuffle(Array.from({ length: CARDS }, (_, card) => card)),
     table: [],                   // by place: a card, or null
     up: [],                      // when the card there is turned up, on the clock of the room
@@ -104,7 +106,7 @@ function deal(state, now, freed = []) {
 }
 
 // ---------------------------------------------------------------- actions
-// { type: 'ready' }              my page shows the game: at the start, and again whenever it is shown anew or another page runs the game
+// { type: 'ready', bot }         my page shows the game: at the start, and again whenever it is shown anew or another page runs the game. bot: there is no page
 // { type: 'claim', cards, at }   I clicked the third card, at this time on the clock of the room
 // { type: 'seen', id, sure }     my page answers a question. sure: my trio really was on its way for that long, so its time is right
 // { type: 'settle' }             the time is up
@@ -115,7 +117,7 @@ export function reduce(state, action, ctx) {
   if (!state || !action || typeof action !== 'object' || !Number.isInteger(seat) || seat < 0 || seat >= state.score.length || !Number.isFinite(now)) return state;
   if (state.phase === 'over') return state;
   switch (action.type) {
-    case 'ready': return ready(state, seat, now);
+    case 'ready': return ready(state, seat, now, action.bot === true);
     case 'settle': return state.phase === 'ready' ? begin(state, now) : settle(state, now);
     case 'claim': return state.phase === 'play' ? claim(state, action, seat, now) : state;
     case 'seen': return state.phase === 'play' ? seen(state, action, seat, now) : state;
@@ -139,21 +141,22 @@ const hear = (state, seat) => ({ ...state, silent: replace(state.silent, seat, f
 /** Nobody waits for the answers of these seats, to questions up to this one. */
 const excuse = (state, seats, id = Infinity) => ({ ...state, open: state.open.map((c) => (c.ask > id ? c : { ...c, wait: c.wait.filter((s) => !seats.includes(s)) })) });
 
-function ready(state, seat, now) {
-  const next = { ...hear(state, seat), ready: replace(state.ready, seat, true) };
+function ready(state, seat, now, bot) {
+  const next = { ...hear(state, seat), ready: replace(state.ready, seat, true), bots: replace(state.bots, seat, bot) };
   if (state.phase === 'play') return ask({ ...next, trip: replace(state.trip, seat, WAIT_MS), ...(many(state) && { calm: now + LONG_MS }) }, now); // the way to it may be another one now
   return state.ready[seat] ? state : begin({ ...next, start: state.start ?? (many(state) ? now + LATE_MS : null) }, now);
 }
 
 /** It starts when every page shows the game. With more than two, nobody waits for long. */
 function begin(state, now) {
-  const { ready, away, start, table } = state, here = ready.filter(Boolean).length;
-  if (!(here && ready.every((yes, s) => yes || away[s])) && !(here > 1 && start !== null && now >= start)) return state;
-  return ask({ ...state, phase: 'play', start: null, up: table.map(() => now + START_MS), silent: ready.map((yes) => !yes) }, now);
+  const { ready, bots, away, start, table } = state;
+  if (!ready.some((yes, s) => yes && !bots[s])) return state; // not before somebody can see it
+  if (!ready.every((yes, s) => yes || away[s]) && !(ready.filter(Boolean).length > 1 && start !== null && now >= start)) return state;
+  return ask({ ...state, phase: 'play', start: null, began: now + START_MS, up: table.map(() => now + START_MS), silent: ready.map((yes) => !yes) }, now);
 }
 
 function claim(state, { cards, at }, seat, now) {
-  const { table, up, open, rest, silent, away } = state;
+  const { table, up, open, rest, bots, silent, away } = state;
   if (!Array.isArray(cards) || cards.length !== 3 || !cards.every(Number.isInteger) || new Set(cards).size !== 3 || !Number.isFinite(at)) return state;
   if (open.some((c) => c.seat === seat)) return state; // one at a time
   const places = cards.map((card) => table.indexOf(card));
@@ -165,7 +168,7 @@ function claim(state, { cards, at }, seat, now) {
   // With more than two, a time that is not believed is a question to its own page as well: while no page ran the game, or a connection was gone for a moment,
   // a click can have been on its way for long. Until the answer comes, nobody knows who was earlier.
   const doubt = many(state) && mine > said, known = (s) => open.some((c) => c.seat === s && !c.wait.includes(s)); // whoever has a trio waiting clicks no other one
-  const wait = rest.flatMap((_, s) => ((s === seat ? doubt : !silent[s] && !away[s] && !known(s)) ? [s] : []));
+  const wait = rest.flatMap((_, s) => (!bots[s] && (s === seat ? doubt : !silent[s] && !away[s] && !known(s)) ? [s] : []));
   const heard = hear(state, seat), next = wait.length ? ask(heard, now) : heard, one = { seat, cards, at: mine, said, ask: next.asked.id, since: now, wait };
   // Whoever wants one of the same cards has said by that when they clicked. If their time is in doubt, only the answer to this question does.
   const others = open.map((c) => (!c.wait.includes(seat) || !share(c, one) ? c : doubt ? { ...c, ask: one.ask } : { ...c, wait: c.wait.filter((s) => s !== seat) }));
@@ -240,9 +243,10 @@ export const isOver = (state) => state?.phase === 'over';
 
 /** Never the deck, and never what somebody else has clicked: only that this page should answer, and when the time is up. */
 export function view(state, seat) {
-  const { phase, table, up, score, won, taken, rest, open, asked, away, winner, last } = state, mine = open.find((c) => c.seat === seat);
+  const { phase, began, table, up, score, won, taken, rest, open, asked, away, winner, last } = state, mine = open.find((c) => c.seat === seat);
   return {
     phase,
+    began,
     table: phase === 'ready' ? table.map(() => null) : table,
     up,
     deck: state.deck.length,

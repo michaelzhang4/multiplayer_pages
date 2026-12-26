@@ -311,6 +311,11 @@
   .g-landing .lp-group--axis { padding-top: 5px; } .g-landing .lp-group--coffee { padding: 5px 0 6px; } .g-landing .lp-tray { margin-top: 7px; padding-bottom: 6px; }
 }
 /* the cards stand beside the tray, so the dice are a little smaller */
+/* On a phone a name that does not fit beside the role is left out, not cut: it falls into a second line that nobody sees. It stands in the bar, and the colour says whose side this is. */
+@container landing (max-width: 559px) {
+  .g-landing .lp-plate { flex-flow: row-reverse wrap; justify-content: flex-end; align-content: flex-start; overflow: hidden; } .g-landing .lp-plate__dice { order: 1; }
+  .g-landing .lp-plate__role { order: 2; } .g-landing .lp-plate__name { order: 3; } .g-landing :is(.lp-plate__role, .lp-plate__name) { padding-block: 0; line-height: 22px; }
+}
 @container landing (max-width: 559px) { .g-landing .lp-panel.has-cards { --die: min(13.2cqw, 8.4cqh); } .g-landing .has-cards .lp-stand { left: clamp(0%, calc(var(--at, 0) * 25% - 9%), 57%); width: 43%; } .g-landing .lp-cards { height: 0; min-height: calc(100% - 3px); } } /* and they never make the tray higher */
 /* a low phone: a traffic die and the planes below it share 31 px */
 @container landing (max-width: 559px) and (max-height: 699px) { .g-landing .lp-panel { --fall: 12px; --legend: 25px; } .g-landing .lp-panel.has-dice { --strip: 35px; } .g-landing .has-dice .lp-plane { width: 15px; } }
