@@ -4,8 +4,9 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { advise } from '../../dev/packmates-bots.mjs';
 import { startServer } from '../../dev/serve.mjs';
+import { OLD } from '../../js/games/packmates/art/creatures.js';
 import { ROOM, canMatch, floorOf, heartsOf, reduce, setup } from '../../js/games/packmates/logic.js';
-import { CHILI, formOf } from '../../js/games/packmates/roster.js';
+import { CHILI, PETS, SOUP, STEPS, formOf } from '../../js/games/packmates/roster.js';
 
 const PORT = Number(process.env.PACKMATES_PORT ?? 5284);
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
@@ -168,11 +169,11 @@ async function act(g, s, seat, a) {
   return next;
 }
 
-/** Can it be done on the page? On one of its kind a pet does not stand, but matches, and an egg does not tell who is in it as long as there is room. */
+/** Can it be done on the page? On one of its kind a pet does not stand, but matches. */
 function clickable(s, a) {
   if (a.type !== 'buy' && a.type !== 'move') return true;
-  const x = [...s.teams.flatMap((t) => [...t.line, ...t.shop.pets, ...t.shop.eggs]), s.beach].find((y) => y?.u === a.u), egg = s.teams.some((t) => t.shop.eggs.includes(x));
-  if (a.onto) return !egg || linesOf(s).every((l) => l.length >= ROOM);
+  const x = [...s.teams.flatMap((t) => [...t.line, ...t.shop.pets, ...t.shop.eggs]), s.beach].find((y) => y?.u === a.u);
+  if (a.onto) return true;
   const there = linesOf(s)[a.seat][a.at];
   return !there || there.u === a.u || s.phase === 'half' || !canMatch(there, x);
 }
@@ -272,6 +273,15 @@ async function finger(page) {
   };
   return hand;
 }
+/** From now on the page itself writes down what it says at a thing: why something does not work, and why an egg has come. These words stand there only for a moment, and at the speed of a test for a blink. */
+const overhear = (page) => page.evaluate((r) => {
+  window.__ears?.disconnect();
+  window.__said = [];
+  window.__ears = new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.matches?.('.pm-pop:is(.is-no, .is-why)')) window.__said.push(n.textContent); });
+  window.__ears.observe(document.querySelector(`${r} .pm-pops`), { childList: true });
+}, ROOT);
+/** All that it has said since then, as soon as there are `n` of them. */
+const said = (page, n = 1) => page.waitForFunction((least) => window.__said.length >= least && window.__said, n, { timeout: 15000, polling: 50 }).then((x) => x.jsonValue());
 /** Nothing is on its way to its place any more. */
 async function settled(page) { await page.waitForFunction((r) => !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime) && document.querySelector(r)?.contains(a.effect.target)), ROOT, { timeout: 15000, polling: 60 }).catch(() => {}); await pause(120); }
 
@@ -364,9 +374,23 @@ const parts = {
       }
     }
     await snap(friend, 'next-level');
+    // Whoever reads the album goes on reading, and sees the next run when it is closed
+    await me.bringToFront();
+    await me.locator(at('pm-end-album')).click();
+    await me.waitForSelector('[data-testid="album"]');
+    await friend.bringToFront();
     await next(friend).click();
     for (const page of g.seats) await page.waitForFunction(() => window.__mp?.state?.phase === 'starter' && window.__mp.state.level === 2 && window.__mp.api.options.level === '2', null, { timeout: 10000 });
     assert.deepEqual(await stateOf(me), await stateOf(friend));
+    await me.bringToFront();
+    await pause(400);
+    assert.equal(await me.locator('[data-testid="album"]').isVisible(), true, 'it is still open');
+    await me.locator('[data-testid="album-close"]').click();
+    await me.waitForSelector('[data-testid="album"]', { state: 'detached' });
+    await shows(me, 'starter');
+    const { offer, last } = await stateOf(me);
+    await click(me, `pick-${offer[0]}`);
+    await both(g, last.n + 1);
   },
 
   'a reload of either page at any moment': async (t) => {
@@ -417,6 +441,20 @@ const parts = {
     const place = s.teams[1].line.length;
     await hand.drag(await here(`shop-mine-${at0}`), await here(`spot-theirs-${place}`));
     await next({ type: 'buy', u: pet.u, seat: 1, at: place });
+    // Whoever is put back where it has come from stays there, also beside its twin and on the pillow, and nobody says a word about it
+    const crowd = { ...s, teams: s.teams.map((t, i) => (i ? t : { ...t, line: Array.from({ length: ROOM }, (_, k) => ({ ...t.line[0], u: `z9.0.0.${k}`, steps: 0, sent: false })) })) };
+    for (const state of [crowd, s]) {
+      const now = JSON.stringify(await put(g, state));
+      await compare(g, state);
+      await me.bringToFront();
+      await overhear(me);
+      for (let i = 0; i < state.teams[0].line.length; i++) {
+        const at = await here(`pet-mine-${i}`);
+        await hand.down(at); await hand.move([at[0] + 30, at[1] - 90]); await hand.move(at); await pause(60); await hand.up(); await pause(80);
+        assert.deepEqual([JSON.stringify(await stateOf(me)), await said(me, 0)], [now, []], `number ${i} is back where it was`);
+        await settled(me);
+      }
+    }
     // Letting go of something where there is no place for it: it goes back
     const before = JSON.stringify(s), home = await here('pet-mine-0');
     await hand.drag(home, [195, 60]);
@@ -477,10 +515,11 @@ const parts = {
     // Over there with a relic. What has come over today stays, and says so
     const relic = s.teams[0].relics.find((r) => reduce(s, { type: 'give', id: r.id }, { seat: 0, now: 0 }) !== s);
     await hand.tap(await here(`relic-${relic.id}`)); await me.waitForSelector(`${at('spot-relic')}.is-target`); await hand.tap(await here('spot-relic')); await next({ type: 'give', id: relic.id });
-    const hers = s.teams[1].line.find((p) => p.sent), friend = await finger(g.seats[1]), says = (page) => page.waitForFunction((r) => document.querySelector(`${r} .pm-pop.is-no`)?.textContent, ROOT, { timeout: 4000 }).then((x) => x.jsonValue());
+    const hers = s.teams[1].line.find((p) => p.sent), friend = await finger(g.seats[1]);
     await g.seats[1].bringToFront();
+    await overhear(g.seats[1]);
     await friend.drag(await middle(g.seats[1], `[data-testid^="pet-mine"][data-u="${hers.u}"]`), await onGround(g.seats[1], 'lane-theirs'));
-    assert.match(await says(g.seats[1]), /over today/);
+    assert.match((await said(g.seats[1])).join(), /over today/);
     assert.deepEqual(await stateOf(me), s);
     await me.bringToFront();
     const mine = s.teams[0].shop.pets.find(Boolean);
@@ -503,6 +542,54 @@ const parts = {
     s = await both(g, s.last.n + 1);
     await compare(g, s);
     assert.deepEqual(await me.evaluate(() => [scrollX, scrollY, document.scrollingElement.scrollTop]), [0, 0, 0], 'nothing has scrolled');
+  },
+
+  'an egg says why it came, and works on its twin; soup promises what it gives': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true }), [me, friend] = g.seats, base = moment((x) => x.phase === 'camp' && x.day === 3, 5), one = (id, u, more = {}) => ({ ...PETS[id], u, id, steps: 0, chili: 0, nut: 0, as: null, sent: false, used: false, can: undefined, type: undefined, tier: undefined, ...more });
+    const like = (mine, theirs, shop = {}) => JSON.parse(JSON.stringify({ ...base, beach: null, teams: base.teams.map((team, i) => ({ ...team, relics: [], offer: null, wish: null, ready: false, gifted: true, line: [mine, theirs][i], shop: { ...team.shop, pets: team.shop.pets.map(() => null), foods: [], eggs: [], treats: [], ...(i ? {} : shop) } })) }));
+    await both(g);
+    const hand = await finger(me);
+    let s = null;
+    const next = async (a, seat = 0) => { const n = reduce(s, a, { seat, now: 0 }); assert.notEqual(n, s, JSON.stringify(a)); assert.deepEqual(await both(g, n.last.n), n, JSON.stringify(a)); s = n; for (const page of g.seats) { await page.bringToFront(); await settled(page); } await me.bringToFront(); }, begin = async (state) => { s = await put(g, state); await compare(g, s); for (const page of g.seats) await overhear(page); await me.bringToFront(); };
+    const five = ['finlet', 'sporling', 'cinderpaw', 'voltray', 'kilnling'], team = (n, letter) => five.slice(0, n).map((id, i) => one(id, `${letter}1.${i}`));
+    // It evolves over there, and the egg flies to me: both read why
+    await begin(like(team(2, 'p'), [one('snipkin', 'q1.0', { steps: STEPS[1] - 1 }), one('snipkin', 'q1.1')]));
+    await friend.evaluate((a) => window.__mp.api.dispatch(a), { type: 'move', u: 'q1.1', onto: 'q1.0' });
+    await next({ type: 'move', u: 'q1.1', onto: 'q1.0' }, 1);
+    const [egg] = s.teams[0].shop.eggs;
+    for (const [page, text] of [[me, 'From Maximiliana-Bern: Snipkin evolved.'], [friend, 'An egg for Ana']]) assert.deepEqual(await said(page), [text]);
+    await hand.tap(await middle(me, named(egg.u)));
+    assert.match(await me.locator(`${ROOT} .pm-tip`).innerText(), /A pet, for nothing\.\s+From Maximiliana-Bern: Snipkin evolved\./);
+    // Whoever guesses the twin of an egg is right, with room in that line and without. Nothing has told so before
+    for (const n of [3, ROOM]) {
+      await begin(like(team(n, 'p'), team(2, 'q'), { eggs: [{ u: 'x9.0', id: 'sporling', steps: 0, atk: 3, hp: 3 }] }));
+      const from = await middle(me, named('x9.0')), to = await middle(me, 'pet-mine-1');
+      await hand.down(from); await hand.move(to); await pause(80);
+      assert.deepEqual(await me.evaluate((r) => [...document.querySelectorAll(`${r} .pm-pets .pm-one__gift`)].map((x) => x.textContent).filter(Boolean), ROOT), [], 'it stays a secret');
+      await hand.up();
+      await next({ type: 'buy', u: 'x9.0', onto: 'p1.1' });
+      assert.equal(s.teams[0].line[1].steps, 1);
+    }
+    // And whoever is wrong reads why it does not work
+    await begin(like(team(ROOM, 'p'), team(2, 'q'), { eggs: [{ u: 'x9.0', id: 'snipkin', steps: 0, atk: 3, hp: 3 }] }));
+    await hand.drag(await middle(me, named('x9.0')), await middle(me, 'pet-mine-1'));
+    assert.equal((await said(me)).length, 1);
+    assert.equal(JSON.stringify(await stateOf(me)), JSON.stringify(s));
+    // The pillow is for a fifth one. It says so, instead of sending somebody to the end of the line
+    await begin(moment((x) => x.phase === 'half' && x.half.lines[0].length === 3, 3));
+    for (const [i, n] of [[2, 1], [0, 2]]) {
+      await hand.drag(await middle(me, `pet-mine-${i}`), await middle(me, 'spot-mine-4'));
+      assert.deepEqual([(await said(me, n)).at(-1), JSON.stringify(await stateOf(me))], ['Only a fifth pet rests here.', JSON.stringify(s)]);
+      await settled(me);
+    }
+    // Soup for a line in which somebody bakes: everybody gets as much as stands there, whoever is served
+    await begin(like(team(ROOM, 'p').reverse(), team(2, 'q'), { treats: [{ u: 't9.0', id: 'soup' }] }));
+    await hand.tap(await middle(me, named('t9.0')));
+    const promised = await me.evaluate((r) => Object.fromEntries([...document.querySelectorAll(`${r} .pm-pets .pm-one`)].map((x) => [x.dataset.u, Number(x.querySelector('.pm-one__gift').textContent)])), ROOT), fed = s.teams[0].line[2].u, was = s;
+    for (const team of s.teams) for (const p of team.line) assert.equal(promised[p.u], SOUP, p.u);
+    await hand.tap(await middle(me, named(fed)));
+    await next({ type: 'feed', u: 't9.0', to: fed });
+    s.teams[0].line.forEach((p, i) => assert.equal(p.hp - was.teams[0].line[i].hp, SOUP + (p.u === fed ? 2 : 0)));
   },
 
   'the keyboard alone': async (t) => {
@@ -769,10 +856,9 @@ const parts = {
     // Nobody goes over twice a day
     await friend.bringToFront();
     await settled(friend);
-    // The words stand there only for a moment, and here the playback is fast: the page itself writes down what it says
-    await friend.evaluate((r) => { window.__said = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('is-no')) window.__said.push(n.textContent); }).observe(document.querySelector(r), { childList: true, subtree: true }); }, ROOT);
+    await overhear(friend);
     await b.drag(await middle(friend, named(mine.u)), await middle(friend, named(s.teams[0].line[0].u)));
-    await friend.waitForFunction(() => window.__said.some((x) => /over today/.test(x)), null, { timeout: 15000 });
+    assert.match((await said(friend)).join(), /over today/);
     assert.deepEqual(await stateOf(friend), s);
   },
 
@@ -852,6 +938,51 @@ const parts = {
       await t.contexts.pop().close();
     }
     assert.deepEqual(wrong, []);
+  },
+
+  'a drawing that the server refuses is asked for again': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true }), [me, friend] = g.seats, run = record(1, 'starter:0', 'camp:1');
+    await both(g);
+    /** On my page the first requests for this file are refused, as GitHub's server does it now and then. Returns what was asked for. */
+    const refuse = async (file, times) => {
+      const asked = [];
+      await me.route((url) => url.pathname.endsWith(`/art/${file}.js`), (route) => { asked.push(new URL(route.request().url()).search.replace(/\d+/, 'n')); return asked.length > times ? route.continue() : route.fulfill({ status: 503 }); });
+      return asked;
+    };
+    const comes = async (what, look) => { for (const end = Date.now() + 20000; !(await look()); await pause(100)) assert.ok(Date.now() < end, `${what}: the drawing has come`); };
+    const fileOf = (id, form = 1) => (!PETS[id] ? `wild/${id}` : !OLD.has(id) ? `pets/${id}` : form > 1 ? `pets/${id}.${form}` : id);
+    // The starters. Whatever stands in for a drawing has no eyes
+    const [first] = run['starter:0'].offer, one = await refuse(fileOf(first), 1);
+    await put(g, run['starter:0']);
+    await comes(first, () => me.evaluate(([r, id]) => !!document.querySelector(`${r} [data-creature="${id}"][data-form="1"] [data-part="eyes"]`), [ROOT, first]));
+    assert.deepEqual(one, ['', '?again=n']);
+    // A wild one in the camp, and it is refused twice
+    const { id } = run['camp:1'].foes.boards[0][0], two = await refuse(fileOf(id), 2);
+    await put(g, run['camp:1']);
+    await comes(id, () => me.evaluate(async ([r, name]) => {
+      const [{ isDrawn }, { figure }] = await Promise.all(['creatures', 'picture'].map((f) => import(`/js/games/packmates/art/${f}.js`)));
+      if (!isDrawn(name)) return false;
+      const there = document.querySelector(`${r} .pm-foes [data-creature="${name}"]`), fresh = figure(name, 1, Math.min(there.clientWidth, there.clientHeight)), look = (n) => [...n.querySelectorAll('canvas')].map((c) => c.toDataURL()).join();
+      await fresh.ready;
+      return look(there) !== '' && look(there) === look(fresh);
+    }, [ROOT, id]));
+    assert.deepEqual(two, ['', '?again=n', '?again=n']);
+    // What an evolution and the album have read of it while it was not there: in the end both pages show the same
+    const three = await refuse('pets/fusling.3', 1), read = (page) => page.evaluate(async () => {
+      const [{ artFor }, { openBook }, { creature, loadCreature: load }] = await Promise.all(['moments/evolve.js', 'moments/book.js', 'art/creatures.js'].map((f) => import(`/js/games/packmates/${f}`)));
+      const draw = (name, form) => creature(name, form, 'test'), { b, young } = await artFor({ w: 390, h: 760, load, draw }, 'fusling', 3, 'fire');
+      window.__book ??= openBook({ album: { have: new Set(['fusling.3']), levels: {}, fresh: new Set() }, load, draw, sound() {} });
+      return [b.near.slice(0, 4000).join(), young(60).toDataURL(), document.querySelector('[data-word="fusling.3"] canvas')?.toDataURL() ?? ''];
+    });
+    let right = [''];
+    await comes('the album of the friend', async () => { await friend.bringToFront(); right = await read(friend); return right.every(Boolean); });
+    await me.bringToFront();
+    await comes('fusling', async () => JSON.stringify(await read(me)) === JSON.stringify(right));
+    assert.deepEqual(three, ['', '?again=n']);
+    // The browser itself complains about every refusal, and about nothing else
+    const refused = t.problems.filter((p) => /console: .*\b503\b/.test(p));
+    assert.equal(refused.length, 4);
+    t.problems.splice(0, t.problems.length, ...t.problems.filter((p) => !refused.includes(p)));
   },
 
   'without movement': async (t) => {

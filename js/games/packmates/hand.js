@@ -3,6 +3,7 @@
 // keyboard Enter picks up and puts down. What is possible is asked from the rules themselves: a place counts if reduce() would take it, and what it would bring
 // there is what reduce() says it brings.
 import { el, render } from '../../core/dom.js';
+import { REST_LINE } from './about.js';
 import { SIGNS } from './art/things.js';
 import { MORE_SIGNS } from './art/more.js';
 import { ROOM, canMatch } from './logic.js';
@@ -47,10 +48,10 @@ export function createHand(v) {
       line.forEach((p, i) => {
         const node = scene.get(p.u)?.node;
         if (p.u === u) return;
-        if (v.camp() && canMatch(p, f.x)) matches.push([node, 'match', { type, u, onto: p.u }]);
+        if (v.camp() && canMatch(p, f.x)) { matches.push([node, 'match', { type, u, onto: p.u }]); if (f.place === 'egg' && !tap && line.length < ROOM) add(node, 'place', { type, u, onto: p.u }); } // whoever puts an egg there has guessed right
         else if (!tap && !add(node, 'place', { type, u, seat, at: i }) && type === 'move' && seat !== f.seat) add(node, 'offer', { type: 'offer', u, for: p.u }); // no room over there: one for the other
       });
-      for (const spot of spots.slice(line.length)) add(spot, 'place', { type, u, seat, at: end });
+      spots.forEach((spot, i) => { if (i >= line.length && (i < ROOM - 1 || end === i)) add(spot, 'place', { type, u, seat, at: end }); }); // on the pillow only somebody who will rest there
     }
     if (f.place !== 'egg' || !list.length) for (const m of matches) add(...m); // an egg does not tell who is in it, unless there is no other place for it
     // An egg lies in the shop already, so letting go of it there must not sell it: only the button does
@@ -101,12 +102,12 @@ export function createHand(v) {
   }
   /** Food says at once what it would do for everybody. */
   function showFood(u) {
-    const f = v.find(u);
+    const f = v.find(u), places = placesFor(u, how), whats = places.map(({ action }) => outcome(action)), soup = f.x.id === 'soup';
     clearGifts();
-    for (const { node, action } of placesFor(u, how)) {
-      const what = outcome(action), to = node.dataset.u, g = what?.gains.get(to), { x } = v.find(to);
-      if (what) scene.get(to).gift(...meal(f.x.id, x, g));
-    }
+    places.forEach(({ node }, i) => {
+      const to = node.dataset.u, { x } = v.find(to), g = soup ? whats.map((w) => w?.gains.get(to)).filter(Boolean).sort((a, b) => a[1] - b[1])[0] : whats[i]?.gains.get(to); // soup is for the whole line: what everybody gets, whoever of them is served
+      if (whats[i]) scene.get(to).gift(...meal(f.x.id, x, g));
+    });
     if (FOODS[f.x.id].as) marks({ as: FOODS[f.x.id].as });
   }
 
@@ -189,7 +190,7 @@ export function createHand(v) {
     aimed = x;
     if (!chosen) return;
     v.tell(chosen, x?.action ?? null, !!drag?.on);
-    const food = v.find(chosen)?.place === 'food', what = x && outcome(x.action);
+    const { place } = v.find(chosen) ?? {}, food = place === 'food', what = x && !(place === 'egg' && x.kind === 'place' && x.action.onto) && outcome(x.action); // that would tell who is in the egg
     if (food && !what?.gains.size) showFood(chosen); else { clearGifts(); showGifts(what); }
     x?.node.classList.add('is-aimed');
     if (drag?.on) carry(x, what);
@@ -278,23 +279,27 @@ export function createHand(v) {
     const u = node.classList.contains('pm-purse') ? 'coin' : node.dataset.u, f = u === 'coin' ? { place: 'coin', seat: node === markets[me].purse ? me : other } : v.find(u);
     if (f && f.place !== 'foe' && v.usable(f)) drag = { u, node, id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false, coin: null, seen: -Infinity };
   });
-  /** Where everything is right now: the page, the place that the dragged one has come from, and those it could go to. */
+  const inside = (r, { x, y }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom, far = (r, { x, y }) => Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y);
+  /** Where everything is right now: the page, the place that the dragged one has come from, those it could go to, and those that take nothing: where it has come from, and a pillow on which it would not rest. */
   function survey() {
-    const { node, coin } = drag, { translate } = node.style;
+    const { node, coin } = drag, { translate } = node.style, none = [node, ...lanes.map((l) => l.spots[ROOM - 1]).filter((n) => n.isConnected && n.classList.contains('is-wanted') && !targets.some((x) => x.node === n))];
     node.style.translate = '';
-    Object.assign(drag, { page: stage.getBoundingClientRect(), home: coin ? null : scene.middle(node), boxes: targets.map((x) => x.node.getBoundingClientRect()), seen: performance.now() });
+    Object.assign(drag, { page: stage.getBoundingClientRect(), home: coin ? null : scene.middle(node), boxes: targets.map((x) => x.node.getBoundingClientRect()), none: none.map((n) => n.getBoundingClientRect()), seen: performance.now() });
     node.style.translate = translate;
   }
+  const within = (n, at) => inside(n.getBoundingClientRect(), at);
+  /** The place of a pillow under the finger, though there is still room in front of it, so nobody would rest there. As long as none is seen there is only ground, and that is the end of the line. */
+  const early = (at) => lanes.find(({ seat, spots }) => v.lineOf(seat).length < ROOM && within(spots[ROOM - 1], at))?.spots[ROOM - 1], lies = (spot) => !!spot?.classList.contains('is-wanted');
   /** What was meant by letting go here, though nobody takes it: only the rules can say why. */
-  function meant(u, { x, y }) {
-    const f = u === 'coin' ? { place: 'coin' } : v.find(u), inside = (n) => { const r = n.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
-    const seat = lanes.findIndex((l) => inside(l.node)), line = seat < 0 ? [] : v.lineOf(seat), p = line.find((q) => q.u !== u && inside(scene.get(q.u).node)), over = seat === other;
+  function meant(u, at) {
+    const f = u === 'coin' ? { place: 'coin' } : v.find(u);
+    const seat = lanes.findIndex((l) => within(l.node, at)), line = seat < 0 ? [] : v.lineOf(seat), p = line.find((q) => q.u !== u && within(scene.get(q.u).node, at)), over = seat === other;
     if (!f || seat < 0) return null;
     if (f.place === 'coin') return over ? { type: 'coin', morning: v.state().morning } : null;
     if (f.place === 'relic') return over ? { type: 'give', id: u } : null;
     if (f.place === 'food') return p ? { type: 'feed', u, to: p.u } : null;
     if (p && canMatch(p, f.x)) return { type: f.place === 'line' ? 'move' : 'buy', u, onto: p.u };
-    return p && f.place === 'line' && seat !== f.seat && line.length >= ROOM ? { type: 'offer', u, for: p.u } : { type: f.place === 'line' ? 'move' : 'buy', u, seat, at: Math.min(line.length, ROOM - 1) };
+    return p && f.place === 'line' && seat !== f.seat && line.length >= ROOM ? { type: 'offer', u, for: p.u } : { type: f.place === 'line' ? 'move' : 'buy', u, seat, at: Math.min(line.filter((q) => q.u !== u).length, ROOM - 1) };
   }
   /** It cannot be taken at all: what is the matter with the first thing one would do with it? */
   function stuck(u) {
@@ -305,12 +310,12 @@ export function createHand(v) {
   /** What is under the finger stays there, even if its own place has moved in the meantime. */
   function follow() {
     if (!(performance.now() - drag.seen < SURVEY_MS)) survey();
-    const { node, coin, at, grab, page, home, boxes } = drag;
+    const { node, coin, at, grab, page, home, boxes, none } = drag;
     bring.style.transform = `translate(${at.x - page.left}px, ${at.y - page.top}px)`;
     if (coin) coin.style.translate = `${at.x - page.left}px ${at.y - page.top}px`; else node.style.translate = `${at.x - grab.x - home.x}px ${at.y - grab.y - home.y}px`;
-    let best = null, least = REACH_PX;
-    for (const [i, r] of boxes.entries()) { const d = Math.hypot(Math.max(r.left - at.x, 0, at.x - r.right), Math.max(r.top - at.y, 0, at.y - r.bottom)); if (d < least) { least = d; best = targets[i]; } }
-    aim(best);
+    let best = null, least = REACH_PX, box = null;
+    for (const [i, r] of boxes.entries()) { const d = Math.hypot(Math.max(r.left - at.x, 0, at.x - r.right), Math.max(r.top - at.y, 0, at.y - r.bottom)); if (d < least) { least = d; best = targets[i]; box = r; } }
+    aim(best && none.some((r) => inside(r, at) && far(r, at) < far(box, at)) ? null : best);
   }
   /** The drag is over, and nothing comes of it. */
   function letGo() { if (!drag) return; const { node, coin } = drag; drag = null; bring.remove(); grip.hidden = true; node.classList.remove('is-dragged', 'is-over'); node.style.translate = ''; coin?.remove(); choose(null); }
@@ -334,16 +339,17 @@ export function createHand(v) {
   };
   const onUp = (ev) => {
     if (!drag || (ev.pointerId !== drag.id && ev.type !== 'blur')) return;
-    const { u, node, on, coin, at } = drag, x = ev.type === 'pointerup' ? aimed : null;
+    const { u, node, on, coin, at, none } = drag, up = ev.type === 'pointerup', wish = up && on && !aimed && !inside(none[0], at) ? meant(u, at) : null, pillow = wish?.at === undefined ? null : early(at); // back where it has come from, nothing else was meant
+    const x = !up ? null : aimed ?? (wish && ((wish.onto && v.find(u).place === 'egg') || (pillow && !lies(pillow))) && v.after(wish) ? { kind: wish.onto ? 'match' : 'place', action: wish } : null); // an egg on its twin: nothing there has told so, but it works
     drag = null;
     if (!on) return;
     ended();
-    const why = !x && ev.type === 'pointerup' && v.refusal(meant(u, at));
+    const why = !x && up && (lies(pillow) ? REST_LINE : wish && v.refusal(wish));
     const away = () => { bring.remove(); grip.hidden = true; node.classList.remove('is-dragged', 'is-over'); coin?.remove(); };
     const unsure = x?.kind === 'sell' && grown(u);
     if (x && !unsure) perform(x, false, away); else { away(); choose(null); }
     if (node.style.translate) { const from = node.style.translate; node.style.translate = ''; pace.run(node, [{ translate: from }, { translate: '0 0' }], { duration: 220, easing: 'ease-out' }); } // it did not go anywhere: back
-    if (why) v.no(nodeOf(u), why);
+    if (why) v.no(lies(pillow) ? pillow : nodeOf(u), why);
     if (unsure) { how = 'tap'; ask(u); }
   };
   /** A press beside the whole game lets go as well. */

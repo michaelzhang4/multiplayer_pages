@@ -97,7 +97,7 @@ export const RELIC = {
   mirror: ['Obsidian mirror', (friend, owner) => `The first hit on ${whose(owner)} pets goes back to whoever did it.`],
   sauce: ['Hot sauce', (friend, owner) => `Chili eaten ${side(owner)} lasts for good.`],
   anvil: ['Anvil', (friend, owner) => `Each match ${side(owner)} gives both neighbours +${R.anvil}/+${R.anvil} for good.`],
-  dragonegg: ['Dragon egg', (friend, owner) => `After ${R.dragonegg} matches ${side(owner)} it hatches at night: a pet in its last form.`],
+  dragonegg: ['Dragon egg', (friend, owner) => `After ${R.dragonegg} matches ${side(owner)} it leaves an egg: a pet in its last form.`],
   jar: ['Storm jar', (friend, owner) => `Every 3rd strong hit of ${owner === 'you' ? 'yours' : `${owner}'s`} brings ${R.jar} damage to the strongest wild one.`],
   chime: ['Wind chime', (friend, owner) => `Each pet that ${owner} ${owner === 'you' ? 'send' : 'sends'} over gets +${R.chime}/+${R.chime} for good.`],
   pillow: ['Cloud pillow', (friend, owner) => `The pet that rests ${side(owner)} gets +${R.pillow}/+${R.pillow} every night, for good.`],
@@ -180,6 +180,7 @@ export const purseCard = (line) => {
 /** Three eggs lie in the shop already, and one more has come. */
 export const NO_ROOM_LINE = `No room: +${NO_ROOM} coins.`;
 export const starLine = (n) => `Star of the fight: +${n}/+${n} for good.`;
+export const REST_LINE = 'Only a fifth pet rests here.';
 export const PIN_LINE = 'Stays in the shop until you take the pin off.';
 const stronger = (level) => Math.round((HARDER[level - 1] - 1) * 100);
 /** What each level adds to the ones before it. */
@@ -206,13 +207,19 @@ export function petCard(pet, friend, { shop = false, half = false } = {}) {
 }
 const CAME = 'It has come over today. It can go back tomorrow.';
 const IN_EGG = ['A pet, for nothing.', 'A pet in its second form, for nothing.', 'A pet in its last form, for nothing.'];
-/** Who is in it stays a secret until somebody takes it. */
-export const eggCard = (item) => ({ title: 'Egg', type: PETS[item.id].type, tier: PETS[item.id].tier, note: tierName(item.id), lines: [IN_EGG[formOf(item.steps ?? 0) - 1]] });
+/** Who is in it stays a secret until somebody takes it. `from`: why it lies there. */
+export const eggCard = (item, from = '') => ({ title: 'Egg', type: PETS[item.id].type, tier: PETS[item.id].tier, note: tierName(item.id), lines: [IN_EGG[formOf(item.steps ?? 0) - 1], from].filter(Boolean) });
+/** Why an egg lies there: its own name tells it (see `lay` in logic.js). Out of an evolution on the other side, out of the spoils, or out of a relic. `pets`: everybody on both sides. `friend`: whose pet has evolved. */
+export function eggFrom(u, pets, friend) {
+  const [, parent, form] = /^(.+)e([23])$/.exec(u) ?? [], pet = pets.find((p) => p.u === parent);
+  if (parent) return `From ${friend}: ${pet ? nameOf(pet.id, form - 1) : 'a pet'} evolved.`;
+  return u.startsWith('d') ? 'From the relic Dragon egg.' : u.startsWith('x') ? 'Won in a fight.' : '';
+}
 /** `cost`: what it costs right here. Nothing for a treat, and for what lies on the beach. `floor`: 0 to 2, only for the apple. */
 export const foodCard = (id, cost = FOODS[id].cost, floor = 0) => ({ title: FOOD[id][0], note: cost ? many(cost, 'coin') : '', lines: [foodLine(id, floor)] });
 export const relicCard = (relic, friend, owner) => ({
   title: RELIC[relic.id][0],
-  lines: [relicLine(relic.id, friend, owner), relic.id === 'dragonegg' && relic.n > 0 && (relic.n < R.dragonegg ? `${relic.n} of ${R.dragonegg} matches so far.` : 'It hatches tonight.'), relic.sent && CAME, !relic.sent && relic.used && 'Used today.'].filter(Boolean),
+  lines: [relicLine(relic.id, friend, owner), relic.id === 'dragonegg' && relic.n > 0 && (relic.n < R.dragonegg ? `${relic.n} of ${R.dragonegg} matches so far.` : 'Tomorrow its egg lies in the shop.'), relic.sent && CAME, !relic.sent && relic.used && 'Used today.'].filter(Boolean),
 });
 /** A wild one. A boss tells its rule, an elite its trick. */
 export function foeCard(foe) {

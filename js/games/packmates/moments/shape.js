@@ -56,11 +56,12 @@ export async function shapeOf(svg) {
 }
 
 const kept = new Map();
-/** The shape of a creature stays for the next time: on a slow phone it takes a tenth of a second to read it. `svg`: a function that gives the drawing. */
-export function shapeFor(key, svg) {
+/** The shape of a creature stays for the next time: on a slow phone it takes a tenth of a second to read it. `svg`: a function that gives the drawing. `real`: not one that only stands in for it. */
+export function shapeFor(key, svg, real = true) {
   const had = kept.get(key);
   if (had) return had;
   const now = shapeOf(svg());
+  if (!real) return now;
   now.catch(() => kept.delete(key));
   kept.set(key, now);
   if (kept.size > 24) kept.delete(kept.keys().next().value);

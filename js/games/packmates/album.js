@@ -21,6 +21,7 @@ export function readAlbum(text) {
   const have = words(v.have), run = typeof v.run === 'string' ? v.run.slice(0, 24) : '';
   return { have, levels, run, fresh: new Set([...words(v.fresh)].filter((w) => have.has(w))), told: typeof v.told === 'string' ? v.told.slice(0, 24) : '' };
 }
+let open = false; // the book lies over everything, also over the next run
 let memory = null; // for a browser that keeps nothing: as long as the page lives, over many runs
 const read = () => { let text = memory; try { text = localStorage.getItem(KEY) ?? memory; } catch { /* no storage here */ } return readAlbum(text); };
 const written = ({ have, levels, run, fresh, told }) => JSON.stringify({ v: 1, have: [...have], levels, run, fresh: [...fresh], told });
@@ -52,7 +53,7 @@ export function unmet() {
 
 /** @param {{ draw, load, sound }} o   the same as for `createMoments` */
 export function createAlbum({ draw, load, sound = () => {} }) {
-  let last = null, book = null, dead = false;
+  let last = null, dead = false;
   const buttons = new Set();
   const write = (a) => { memory = written(a); try { localStorage.setItem(KEY, memory); } catch { /* full, or not allowed: the memory has it */ } for (const b of buttons) paint(b); };
   const paint = (b) => { const a = read(); b.lastChild.textContent = `${a.have.size} / ${ALL}`; };
@@ -75,18 +76,17 @@ export function createAlbum({ draw, load, sound = () => {} }) {
     freshIn(state) { const a = read(); return a.run === runOf(state) ? a.fresh.size : 0; },
     /** The furthest this browser has come on a level before: a fight from 1 to 9, 0 when it has never been tried. */
     best: (level) => read().levels[level]?.best ?? 0,
-    /** The book, over everything. Nothing happens when it is open already, or cannot be loaded. The promise: it is closed again. */
+    /** The book, over everything. Nothing happens when it is open already, or cannot be loaded. The promise: it is closed again. Only the reader closes it, even if a new run has begun in the meantime. */
     async open() {
-      if (book || dead) return;
-      book = 'coming';
+      if (open || dead) return;
+      open = true;
       try {
         const { openBook } = await import('./moments/book.js');
         if (dead) return;
-        const it = openBook({ album: read(), draw, load, sound });
-        book = it;
-        await it.closed;
-        const a = read(); a.fresh.clear(); write(a); // whoever has looked at it has seen what is new
-      } catch (e) { console.error('album', e); } finally { book = null; }
+        const shown = read();
+        await openBook({ album: shown, draw, load, sound }).closed;
+        const a = read(); for (const w of shown.fresh) a.fresh.delete(w); write(a); // whoever has looked at it has seen what is new
+      } catch (e) { console.error('album', e); } finally { open = false; }
     },
     /** A button that opens it and says how full it is. Put it wherever you like. */
     button() {
@@ -95,7 +95,7 @@ export function createAlbum({ draw, load, sound = () => {} }) {
       buttons.add(b); paint(b);
       return b;
     },
-    stop() { dead = true; buttons.clear(); if (book?.close) book.close(); },
+    stop() { dead = true; buttons.clear(); },
   };
   return album;
 }

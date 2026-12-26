@@ -70,13 +70,14 @@ export function awards({ tally, teams, won }, names) {
   return out;
 }
 
-/** After a lost run: how close it was. '' when it was not close. It tells what happened and gives no advice. */
+/** After a lost run: who was still standing in that fight, '' when there were many. It tells what happened and gives no advice. */
 export function nearly({ battle }) {
   if (battle?.won !== false) return '';
   try {
     const { won, foes } = fight(battle, false), left = foes.filter((f) => f.hp > 0), [last] = left;
     if (won || left.length > 3) return '';
-    return left.length > 1 ? `Only ${left.length} wild ones were left.` : `Only ${nameOf(last.id)} was left${last.hp < last.full * 0.45 ? `, with ${last.hp} health` : ''}.`;
+    if (left.length > 1) return `${left.length} wild ones were still standing.`;
+    return last.hp < last.full * 0.45 ? `${nameOf(last.id)} had ${last.hp} health left.` : `${nameOf(last.id)} was too strong.`;
   } catch { return ''; } // a state that no fight can come from
 }
 /** A short name for a run, the same on both pages: its route is drawn anew for each. (The seed is not in what the pages know.) */

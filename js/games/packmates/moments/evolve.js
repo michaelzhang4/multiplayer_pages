@@ -4,7 +4,7 @@
 // One clock tells everything: every position follows from the time `t`, for the creature as for the light around it, so they never part. The creatures are
 // sheets of pixels. The browser itself moves them, so they go on smoothly when the page has something else to do.
 import { el } from '../../../core/dom.js';
-import { fit } from '../art/creatures.js';
+import { fit, isDrawn } from '../art/creatures.js';
 import { face, figure, FOOT, padOf, picture, sharp, sheetOf, stood } from '../art/picture.js';
 import { typeBadge } from '../art/things.js';
 import { eggSVG } from './egg.js';
@@ -37,6 +37,7 @@ const read = (svg, px, pad) => picture(svg, px * (1 + 2 * pad), px * (1 + 2 * pa
  * What has to be read for an evolution. That takes a slow phone half a second, so `prepare` in moments.js asks for it while nobody waits, and then the page
  * may breathe after every step. `now`: somebody waits, and will use it up. Only images are kept: a sheet of pixels is made quickly, but it is ten megabytes,
  * and a phone has room for few of them. `old(px)`, `young(px)`: make one, so many pixels wide. `shell`: it comes out of an egg, not out of its last form.
+ * What stands in for a drawing that has not come is used this once and not kept.
  */
 export function artFor({ w, h, load, draw }, id, form, type, now = false, shell = false) {
   const key = `${id}.${form}${shell ? '.egg' : ''}`, big = form > 2, { R } = layout(w, h, big), [S1, S2] = sizes(R, big), pads = [shell ? 0.16 : padOf(id, form - 1), padOf(id, form)];
@@ -45,8 +46,10 @@ export function artFor({ w, h, load, draw }, id, form, type, now = false, shell 
     it = { now, go: null };
     const breathe = () => (it.now ? null : new Promise((ok) => { it.go = ok; soon(ok); })), before = () => (shell ? eggSVG(type, 'pmm-in') : draw(id, form - 1)), after = () => draw(id, form);
     it.art = Promise.all([shell || load(id, form - 1), load(id, form)]).then(async () => {
-      const a = await shapeFor(shell ? `egg.${type}` : `${id}.${form - 1}`, before); await breathe();
-      const b = await shapeFor(`${id}.${form}`, after); await breathe();
+      const had = shell || isDrawn(id, form - 1), has = isDrawn(id, form);
+      if (!had || !has) ready.delete(key);
+      const a = await shapeFor(shell ? `egg.${type}` : `${id}.${form - 1}`, before, had); await breathe();
+      const b = await shapeFor(`${id}.${form}`, after, has); await breathe();
       const first = await read(before(), sharp(S1), pads[0]); await breathe();
       const next = await read(after(), sharp(S2), pads[1]); await breathe();
       warm(type);
@@ -275,9 +278,9 @@ export async function hatchGreat(s, { id, form = 1, type, name, words, at, swap,
   s.run(dim, [{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
   const back = s.light();
   await s.until(s.load(id, form), 1500);
-  const pad = padOf(id, form), svg = s.draw(id, form), { eyes } = face(svg), breathe = () => s.wait(16);
+  const pad = padOf(id, form), real = isDrawn(id, form), svg = s.draw(id, form), { eyes } = face(svg), breathe = () => s.wait(16);
   await breathe();
-  const shape = await s.until(shapeFor(`${id}.${form}`, () => svg), 1500); await breathe();
+  const shape = await s.until(shapeFor(`${id}.${form}`, () => svg, real), 1500); await breathe();
   const read = shape && await s.until(picture(svg, sharp(S) * (1 + 2 * pad), sharp(S) * (1 + 2 * pad), pad), 1500); await breathe();
   if (!read) return; // the drawings do not come: then it simply stands there
   const pet = sheetOf(read, sharp(S), pad, { under: edges(shape, c) }), round = await pixels(frame(type), Math.round(3.6 * R)), text = caption(s, L, { type, name, words, form }), whose = credit && banner(s, credit, L.how === 'low' ? L.x : 0);

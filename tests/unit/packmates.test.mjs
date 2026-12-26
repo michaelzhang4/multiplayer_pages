@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
 import * as about from '../../js/games/packmates/about.js';
 import { fight } from '../../js/games/packmates/fight.js';
+import { nearly } from '../../js/games/packmates/moments/awards.js';
 import { CAST, DAYS, LEVELS, NEST, NO_ROOM, OFFER, PLACES, PRICE, PURSE, ROLL, ROOM, STAR, STOCK, canMatch, floorOf, foesOf, goldOf, heartsOf, isOver, kindsOf, reduce, setup, stock, view } from '../../js/games/packmates/logic.js';
 import {
   APPLE, BEATS, CHILI, EVOLVE, FIGHTS, FIGHT_IDS, FINDS, FOODS, FOOD_IDS, FORGE, GIFTS, GROW, HARDER, IDS, MAX, PETS, REGIONS, RELICS, RELIC_IDS, RIPE, RULES, RULE_IDS, SIMPLE, SLOW, SNACKS, SOUP, SPOILS, STARTERS, STEPS, STRONG, TAILWIND, TIERS, TYPES, WILD, WILD_IDS,
@@ -301,6 +302,7 @@ test('when a pet evolves, the partner gets an egg: one tier above the floor, and
     let s = ok(base, 0, { type: 'move', u: b.u, onto: a.u });
     assert.deepEqual([s.teams[0].shop.eggs.length, s.teams[1].shop.eggs.length], [0, 1], 'it is for the partner');
     const [egg] = s.teams[1].shop.eggs;
+    assert.equal(about.eggFrom(egg.u, [...line(s, 0), ...line(s, 1)], 'Mia'), `From Mia: ${about.nameOf('finlet', form - 1)} evolved.`);
     assert.equal(PETS[egg.id].tier, Math.min(3, floor + 2));
     assert.ok(s.cast[PETS[egg.id].tier - 1].includes(egg.id));
     assert.deepEqual([egg.u, egg.steps, egg.atk, egg.hp], [`${a.u}e${form}`, form === 3 ? STEPS[1] : 0, ...body(born(egg.id, floor, form === 3 ? STEPS[1] : 0))]);
@@ -1502,6 +1504,19 @@ test('view hides nothing, because there is nothing to hide', () => { const s = s
 test('an egg says which form is in it', () => {
   const [id] = IDS, says = (steps) => about.eggCard({ id, steps }).lines.join(' ');
   assert.deepEqual([undefined, 0, STEPS[1], STEPS[2], MAX].map(says), ['A pet, for nothing.', 'A pet, for nothing.', 'A pet in its second form, for nothing.', 'A pet in its last form, for nothing.', 'A pet in its last form, for nothing.']);
+});
+test('an egg says why it lies there, also when nobody is left who could tell', () => {
+  const says = (u) => about.eggFrom(u, [pet('finlet', 1, 1, { u: 's1', steps: STEPS[2] }), pet('voltray', 1, 1, { u: 's1e2' })], 'Mia');
+  assert.deepEqual(['s1e2', 's1e3', 's1e2e2', 'p3.0.1.2e2', 'x4.0', 'x4.0e2', 'd7', 'q1'].map(says), [`From Mia: ${about.nameOf('finlet', 1)} evolved.`, `From Mia: ${about.nameOf('finlet', 2)} evolved.`, `From Mia: ${about.nameOf('voltray')} evolved.`, 'From Mia: a pet evolved.', 'Won in a fight.', 'From Mia: a pet evolved.', 'From the relic Dragon egg.', '']);
+  assert.equal(about.eggCard({ id: IDS[0], steps: 0 }, says('d7')).lines.length, 2);
+});
+test('after a lost run the last page says who was still standing', () => {
+  const says = (...foes) => nearly({ battle: { ...lost, foes: { together: false, boards: [foes, []] } } }), lost = { lines: [[plain(10, 1)], [plain(10, 1)]], evening: [[], []], relics: [[], []], rules: [], day: 0, half: null, won: false }, name = about.nameOf('hogsidian');
+  assert.equal(says(rock(5, 500)), `${name} was too strong.`);
+  assert.equal(says(rock(5, 22)), `${name} had 2 health left.`);
+  assert.equal(says(rock(5, 500), rock(5, 500)), '2 wild ones were still standing.');
+  assert.equal(says(...Array.from({ length: 4 }, () => rock(5, 500))), '');
+  assert.equal(nearly({ battle: { won: true } }), '');
 });
 test('every pet says one short sentence, the same in every form with other numbers', () => {
   const short = (text, most, what) => { assert.ok(text.split(/\s+/).length <= most, `${what}: ${text}`); assert.doesNotMatch(text, /undefined|NaN|null|!|\u2013|\u2014/); };

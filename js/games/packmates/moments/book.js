@@ -4,6 +4,7 @@ import { el, render } from '../../../core/dom.js';
 import { openDialog } from '../../../core/ui.js';
 import { LEVEL, RELIC, TYPE, ability, foeCard, nameOf, regionName, relicLine } from '../about.js';
 import { IDS, PETS, REGIONS, WILD, WILD_IDS } from '../roster.js';
+import { drawnLater, isDrawn } from '../art/creatures.js';
 import { edged, padOf, picture, sheetOf, tinted } from '../art/picture.js';
 import { badge, landSign, trophy, typeBadge } from '../art/things.js';
 
@@ -56,19 +57,19 @@ export function openBook({ album, draw, load, sound }) {
 
   // ---------------------------------------------------------------- stickers
 
-  /** A creature or a trophy, ready to be stuck in: with a white edge and a little shadow, or as a dark shape. */
+  /** A creature or a trophy, ready to be stuck in: with a white edge and a little shadow, or as a dark shape. `there`: not one that only stands in for a drawing that has not come. That is not kept. */
   async function sticker(it, has, px) {
     const key = `${it.word}.${has}.${px}`;
     if (kept.has(key)) return kept.get(key);
     if (!it.trophy) await load(it.id, it.form);
-    const pad = it.trophy ? 0.14 : Math.max(0.12, padOf(it.id, it.form)), frame = px / (1 + 2 * pad), svg = it.trophy ? trophy(it.trophy, `${prefix}${++copies}`) : draw(it.id, it.form, `${prefix}${++copies}`);
-    const plain = sheetOf(await picture(svg, px, px, pad), frame, pad), c = document.createElement('canvas'), g = c.getContext('2d');
+    const there = !!it.trophy || isDrawn(it.id, it.form), pad = it.trophy ? 0.14 : Math.max(0.12, padOf(it.id, it.form)), frame = px / (1 + 2 * pad), svg = it.trophy ? trophy(it.trophy, `${prefix}${++copies}`) : draw(it.id, it.form, `${prefix}${++copies}`);
+    const plain = sheetOf(await picture(svg, px, px, pad), frame, pad), c = Object.assign(document.createElement('canvas'), { there }), g = c.getContext('2d');
     c.width = plain.width; c.height = plain.height;
     if (has) {
       const cut = edged(plain, [[Math.max(2, px * 0.024), EDGE]]);
       g.globalAlpha = 0.26; g.drawImage(tinted(cut, '#2a1b3d'), px * 0.008, px * 0.02); g.globalAlpha = 1; g.drawImage(cut, 0, 0);
     } else { g.globalAlpha = 0.92; g.drawImage(tinted(plain, DARK), 0, 0); }
-    kept.set(key, c);
+    if (there) kept.set(key, c);
     if (kept.size > KEPT) kept.delete(kept.keys().next().value);
     return c;
   }
@@ -109,6 +110,7 @@ export function openBook({ album, draw, load, sound }) {
       const c = await sticker(it, has, px).catch(() => null);
       if (gone || mine !== turn) return;
       if (c) n.firstChild.replaceChildren(own(c));
+      if (c && !c.there) drawnLater(it.id, it.form, async () => { const real = await sticker(it, has || stuck.has(it.word), px).catch(() => null); if (real && !gone && mine === turn) n.firstChild.replaceChildren(own(real)); });
       await frame();
       if (gone || mine !== turn) return;
     }

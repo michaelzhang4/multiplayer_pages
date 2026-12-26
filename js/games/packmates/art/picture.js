@@ -6,7 +6,7 @@
 //   paintAhead([{ id, form, wide }, …])   who will be needed soon: they are painted one by one, while nobody waits for them
 //   painted(svg, px, pad)        any drawing as a sheet (a canvas) of one's own, and with it what can be done: tinted, edged, smaller, cut, stood …
 //   sketch(g, markup, colours)   a small drawing out of simple shapes, straight onto a canvas and without any waiting
-import { CREATURES, creature, fit, isDrawn, loadCreature } from './creatures.js';
+import { CREATURES, creature, drawnLater, fit, isDrawn, loadCreature } from './creatures.js';
 import { FILL } from './fill.js';
 
 const sheet = (w, h = w) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
@@ -188,11 +188,11 @@ const speck = globalThis.document ? sheet(1) : null;
 /** A browser may paint a sheet only when it is needed. This makes it do that now. */
 export const settle = (c) => { speck.getContext('2d').drawImage(c, 0, 0, 1, 1); return c; };
 
-/** Paints one creature: { layers }, each as large as what is on it. Between its steps the page can do something else. */
+/** Paints one creature: { layers }, each as large as what is on it. `there`: this is really it, not what stands in for a drawing that has not come. Between its steps the page can do something else. */
 async function paint(id, form, px, head, breathe) {
   const { kind, type } = CREATURES[id], pad = padOf(id, form), all = 1 + 2 * pad, flip = kind !== 'pet', m = 0.03;
   await loadCreature(id, form);
-  const open = creature(id, form, 'p'), svg = head === 'shut' ? face(open).shut : open, parts = (head && layersOf(svg)) || [{ text: svg, eyes: true }], layers = [], seen = ([l, t, r, b]) => (flip ? [1 - r, t, 1 - l, b] : [l, t, r, b]);
+  const there = isDrawn(id, form), open = creature(id, form, 'p'), svg = head === 'shut' ? face(open).shut : open, parts = (head && layersOf(svg)) || [{ text: svg, eyes: true }], layers = [], seen = ([l, t, r, b]) => (flip ? [1 - r, t, 1 - l, b] : [l, t, r, b]);
   for (const [i, { text, eyes }] of parts.entries()) {
     if (head === 'shut' && !eyes) continue;
     await breathe();
@@ -207,7 +207,7 @@ async function paint(id, form, px, head, breathe) {
     g.drawImage(img, -pad * px, -pad * px, px * all, px * all);
     layers.push({ all: [{ c: settle(c) }], box, nr: i, body: [l, t, r, b], turn: i === 1 ? [((flip ? 0.75 : 0.25) * (r - l) + l - box[0]) / (box[2] - box[0]), (0.8 * (b - t) + t - box[1]) / (box[3] - box[1])] : null });
   }
-  return { layers };
+  return { layers, there };
 }
 
 /** Something small for a moment when nobody waits: `run` is called once, `name` keeps the same thing from standing in the queue twice. Returns a promise. What goes wrong in it is reported, and the queue goes on. */
@@ -247,7 +247,7 @@ function sheets(want, waits) {
   let it = coming.get(name);
   if (!it) {
     const job = { name, want, now: false };
-    it = { ...want, job, ready: new Promise((ok, fail) => { job.run = async (breathe) => { try { const made = { ...want, ...(await paint(id, form, side, head, breathe)) }; if (isDrawn(id, form)) { kept.set(name, made); tidy(made); } ok(made); } catch (e) { fail(e); } coming.delete(name); }; }) };
+    it = { ...want, job, ready: new Promise((ok, fail) => { job.run = async (breathe) => { try { const made = { ...want, ...(await paint(id, form, side, head, breathe)) }; if (made.there) { kept.set(name, made); tidy(made); } ok(made); } catch (e) { fail(e); } coming.delete(name); }; }) };
     it.ready.catch(() => {});
     coming.set(name, it);
     soon.push(job);
@@ -332,7 +332,8 @@ export function figure(id, form = 1, wide = 0, { head = false, cls = '' } = {}) 
     name = next.name;
     if (!told) wait();
     const got = sheets(next, true);
-    if (got instanceof Promise) got.then((it) => { if (name === next.name) put(it); }, () => {}); else put(got);
+    if (!(got instanceof Promise)) return put(got);
+    got.then((it) => { if (name !== next.name) return; put(it); if (!it.there) drawnLater(id, form, () => { if (name === next.name) { name = ''; ask(); } }); }, () => {});
   }
   Object.assign(node, {
     resize(to) { size = to; ask(); return node.ready; },

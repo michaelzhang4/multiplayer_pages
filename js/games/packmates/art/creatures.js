@@ -44,7 +44,7 @@ export const fit = (id, form = 1) => (id === 'sprout' ? 0.62 : CREATURES[id].kin
 /** The older ones, see above. */
 export const OLD = new Set(['beatkin', 'cinderpaw', 'coilbit', 'embercrow', 'finlet', 'fusling', 'inkpip', 'kilnling', 'narlet', 'nebkit', 'prismite', 'snaplet', 'snipkin', 'sporling', 'tockling', 'twigator', 'voidling', 'voltray']);
 const FORM = ['base', 'evolved', 'final'];
-const drawn = new Map(), asked = new Map(); // `${id}.${form}` -> (u) => svg,  file -> promise
+const drawn = new Map(), asked = new Map(); // `${id}.${form}` -> (u) => svg,  file -> { first, last }, see fetched
 
 /** Stands in while a drawing is on its way, and if it never comes. */
 function placeholder(id, form) {
@@ -58,19 +58,31 @@ export const creature = (id, form, u) => (drawn.get(`${id}.${known(id, form)}`) 
 export const isDrawn = (id, form = 1) => drawn.has(`${id}.${known(id, form)}`);
 
 const FILES = { // written out, so that nothing but these three folders can ever be asked for
-  old: (id) => import(`../../monsters/art/${id}.js`), pets: (id) => import(`./pets/${id}.js`), wild: (id) => import(`./wild/${id}.js`),
+  old: (id, more) => import(`../../monsters/art/${id}.js${more}`), pets: (id, more) => import(`./pets/${id}.js${more}`), wild: (id, more) => import(`./wild/${id}.js${more}`),
 };
+const AGAIN_MS = [1000, 4000]; // a server refuses a file now and then: so long after each failure it is asked for again
+let again = 0;
+/** Two promises, and neither ever fails. `first`: the file is there, or it was refused. `last`: it is there, or it was refused every time. */
 function fetched(folder, file, take) {
-  const key = `${folder}/${file}`;
-  if (!asked.has(key)) asked.set(key, FILES[folder](file).then((m) => take(m.default)).catch(() => { asked.delete(key); })); // the next one who needs it tries again
+  const key = `${folder}/${file}`, get = (more = '') => FILES[folder](file, more).then((m) => { take(m.default); return true; }).catch(() => false);
+  if (!asked.has(key)) {
+    const first = get(), last = first.then(async (there) => {
+      for (const ms of AGAIN_MS) if (!there) { await new Promise((ok) => { setTimeout(ok, ms); }); there = await get(`?again=${again += 1}`); } // another address each time: a browser may remember that one has failed
+      if (!there) asked.delete(key); // the next one who needs it begins anew
+    });
+    asked.set(key, { first, last });
+  }
   return asked.get(key);
 }
 const keep = (id, forms, from) => (m) => forms.forEach((form, i) => { if (typeof m[from[i]] === 'function') drawn.set(`${id}.${form}`, m[from[i]]); });
-/** Fetches the drawing of one form. The promise never fails: without the file there is the placeholder. */
-export function loadCreature(id, form = 1) {
-  if (!isCreature(id) || isDrawn(id, form)) return Promise.resolve();
+function fileOf(id, form) {
+  if (!isCreature(id) || isDrawn(id, form)) return null;
   const n = known(id, form);
   if (CREATURES[id].kind !== 'pet') return fetched('wild', id, keep(id, [1], ['draw']));
   if (!OLD.has(id)) return fetched('pets', id, keep(id, [1, 2, 3], FORM));
   return n === 1 ? fetched('old', id, keep(id, [1], FORM)) : fetched('pets', `${id}.${n}`, keep(id, [n], [FORM[n - 1]]));
 }
+/** Fetches the drawing of one form. The promise never fails and nobody waits long for it: if the server refuses the file, there is the placeholder. */
+export const loadCreature = (id, form = 1) => fileOf(id, form)?.first ?? Promise.resolve();
+/** For whoever stays on the page with a placeholder: `then` once the drawing has come after all. If it never does, nothing happens. */
+export const drawnLater = (id, form, then) => { if (isCreature(id)) (fileOf(id, form)?.last ?? Promise.resolve()).then(() => { if (isDrawn(id, form)) then(); }); };

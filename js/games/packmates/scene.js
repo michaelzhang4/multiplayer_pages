@@ -2,7 +2,7 @@
 // moves from place to place, so you can always follow what goes where. How it looks in a place (shop, line, strip) is up to style.css.
 import { arrange, el, render } from '../../core/dom.js';
 import { FOOD, RELIC, TYPE, nameOf } from './about.js';
-import { CREATURES, creature, fit, isDrawn, loadCreature } from './art/creatures.js';
+import { CREATURES, creature, drawnLater, fit, isDrawn } from './art/creatures.js';
 import { figure } from './art/picture.js';
 import { MORE_SIGNS, PILLOW } from './art/more.js';
 import { SIGNS, THINGS, egg, tierBadge, typeBadge } from './art/things.js';
@@ -47,7 +47,7 @@ export function createScene({ pace, prefix, onPress, room }) {
       node.style.setProperty('--fit', fit(id, now).toFixed(3));
       node.innerHTML = creature(id, now, `${prefix}-${++drawings}`);
       node.firstElementChild?.setAttribute('preserveAspectRatio', 'xMidYMax meet'); // feet on the ground, whatever shape the box has
-      if (!isDrawn(id, now)) loadCreature(id, now).then(() => { if (!dead && isDrawn(id, now) && Number(node.dataset.form) === now) draw(now); });
+      if (!isDrawn(id, now)) drawnLater(id, now, () => { if (!dead && Number(node.dataset.form) === now) draw(now); });
     };
     draw(form);
     return Object.assign(node, { draw });

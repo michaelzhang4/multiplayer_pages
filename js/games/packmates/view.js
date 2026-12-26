@@ -5,7 +5,7 @@
 //   after   what is left of it. If it was won, the spoils lie on top of it. The next morning waits for nobody
 // The big moments (moments.js) lie over all of it: a new floor, an evolution, a trophy. They only tell what has happened already, so the state never waits.
 import { el, render } from '../../core/dom.js';
-import { FOOD, GIFT, NO_ROOM_LINE, RULE, SPOIL, TYPE, ability, eggCard, evolves, foeCard, foodCard, foodLine, nameOf, petCard, purseCard, refusal, regionName, relicCard, ruleLine, swapLine, trickLine, LEVEL } from './about.js';
+import { FOOD, GIFT, NO_ROOM_LINE, RULE, SPOIL, TYPE, ability, eggCard, eggFrom, evolves, foeCard, foodCard, foodLine, nameOf, petCard, purseCard, refusal, regionName, relicCard, ruleLine, swapLine, trickLine, LEVEL } from './about.js';
 import { createAlbum } from './album.js';
 import { counter } from './art/counter.js';
 import { creature, isCreature, loadCreature } from './art/creatures.js';
@@ -181,10 +181,11 @@ export function mount(root, api) {
     if (!f) return null;
     if (f.place === 'line') { const card = petCard(f.x, friendOf(f.seat), { half: half() }); if (!f.i) card.lines.push(...duelLines(f.x, foesNow().boards[f.seat][0])); if (turnOf(f.seat, f.i)) card.lines.push(turnOf(f.seat, f.i) === 1 ? 'Hits first.' : 'Hits second.'); if (f.i === ROOM - 1) card.lines.push('Rests here and does not fight.'); card.lines.push(...deals(u)); return card; }
     if (f.place === 'shop') return petCard(f.x, friendOf(f.seat === other ? other : me), { shop: true });
-    if (f.place === 'egg') return crowded() ? { ...petCard(petOf(f.x), friendOf(me), { shop: true }), note: 'in this egg', face: f.x } : eggCard(f.x);
+    if (f.place === 'egg') { const from = whyEgg(u, f.seat), card = crowded() && petCard(petOf(f.x), friendOf(me), { shop: true }); return card ? { ...card, note: 'in this egg', face: f.x, lines: [...card.lines, from].filter(Boolean) } : eggCard(f.x, from); }
     if (f.place === 'food') return half() && f.seat === me ? null : foodCard(f.x.id, costOf(f), floorOf(state.day));
     return f.place === 'relic' ? relicCard(f.x, friendOf(f.seat), ownerOf(f.seat)) : foeCard(f.x);
   }
+  const whyEgg = (u, seat) => eggFrom(u, [...lineOf(0), ...lineOf(1)], friendOf(seat));
   /** Nobody has a place left. Then one has to know who is in an egg: whom would one give up for it? */
   const crowded = () => [0, 1].every((seat) => lineOf(seat).length >= ROOM);
   /** Who offers what for this one, or it for what. */
@@ -469,10 +470,11 @@ export function mount(root, api) {
     pace.wait(ms).then(() => copy.remove());
   }
   function rise(node, text, cls = 'is-more', sign = '') {
-    const at = spotOf(node), p = el('b', { class: `pm-pop ${cls}`, style: { top: `${at.y}px`, fontSize: `${Math.max(16, Math.min(32, at.w * 0.3))}px` } }, sign && el('i', { html: SIGNS[sign] }), text), ms = { 'is-name': 1700, 'is-no': 2100 }[cls] ?? 1150;
+    const at = spotOf(node), words = cls === 'is-no' || cls === 'is-why', p = el('b', { class: `pm-pop ${cls}`, style: { top: `${at.y}px`, fontSize: `${words ? Math.max(15, Math.min(19, at.w * 0.2)) : Math.max(16, Math.min(32, at.w * 0.3))}px` } }, sign && el('i', { html: SIGNS[sign] }), text), ms = { 'is-name': 1700, 'is-no': 2100, 'is-why': 2800 }[cls] ?? 1150;
     pops.append(p);
     const wide = p.offsetWidth * 0.6 + 1;
     p.style.left = `${Math.max(wide, Math.min(stage.clientWidth - wide, at.x))}px`;
+    if (cls === 'is-why') p.style.top = `${Math.max(p.offsetHeight + 4, at.y - at.w / 2 - 8)}px`; // above what it speaks about, not over it
     pace.run(p, [{ transform: 'translate(-50%, 0) scale(.5)', opacity: 0 }, { transform: 'translate(-50%, -70%) scale(1.15)', opacity: 1, offset: 0.16 }, { transform: 'translate(-50%, -80%) scale(1)', opacity: 1, offset: 0.78 }, { transform: 'translate(-50%, -120%) scale(1)', opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'both' });
     pace.wait(ms).then(() => p.remove());
   }
@@ -525,6 +527,15 @@ export function mount(root, api) {
     }
   }
 
+  /** An egg has come, and the best thing about it is why. */
+  function laidThere({ egg, seat }) {
+    const t = scene.get(egg);
+    if (!t) return;
+    t.node.classList.remove('is-coming');
+    const words = seat === me ? whyEgg(egg, seat) : `An egg for ${nameFor(seat)}`;
+    if (words && camp() && t.node.isConnected) rise(t.art, words, 'is-why');
+  }
+
   /** Somebody gets something, and whoever gave it lights up. `grows`: it is about to evolve, so it does not show its steps yet. */
   function got(g, grows) {
     const by = scene.get(g.by);
@@ -532,7 +543,7 @@ export function mount(root, api) {
     if (g.gold) { rise(markets[g.seat].purse, g.full ? NO_ROOM_LINE : `+${g.gold}`, 'is-more', g.full ? '' : 'coin'); return api.sound('coin'); }
     if (g.egg) {
       const token = scene.get(g.egg), there = () => scene.get(g.egg)?.node ?? null;
-      if (token) moments.egg({ type: token.type, from: by?.art ?? null, to: there, landed: () => there()?.classList.remove('is-coming') });
+      if (token) moments.egg({ type: token.type, from: by?.art ?? null, to: there, landed: () => laidThere(g) });
       return;
     }
     const t = scene.get(g.to);
@@ -552,7 +563,7 @@ export function mount(root, api) {
     return moments.evolve({
       ...about(seat, g.from), id: t.id, form: g.form, type: t.type, name: nameOf(t.id, g.form), words: ability({ id: t.id, steps: STEPS[g.form - 1] }, friendOf(seat)), at: () => scene.get(g.to)?.art ?? null,
       swap() { const now = scene.get(g.to); if (now) { now.hold = grows ? STEPS[g.form - 1] : null; now.arrive(g.atk, g.hp); } },
-      egg: laid && scene.get(laid.egg) ? { type: scene.get(laid.egg).type, to: there, landed: () => there()?.classList.remove('is-coming') } : null,
+      egg: laid && scene.get(laid.egg) ? { type: scene.get(laid.egg).type, to: there, landed: () => laidThere(laid) } : null,
     });
   }
 
