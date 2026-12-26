@@ -287,6 +287,21 @@ const EFFECTS = {
   award() { tone(392, { type: 'triangle', dur: .12, gain: .17, attack: .006 }); tone(196, { dur: .12, gain: .12, attack: .006 }); [523.25, 659.25, 783.99].forEach((f, i) => tone(f, { type: 'triangle', at: .13 + i * .008, dur: .62, gain: .12, attack: .008 })); tone(261.63, { at: .13, dur: .6, gain: .13, attack: .01 }); strike(1046.5, { at: .15, gain: .08, dur: .8 }); },
   /** In, and out again with a little whistle. */
   snore() { noise({ type: 'lowpass', from: 150, to: 420, q: 1.6, dur: .62, gain: .42, attack: .4 }); tone(68, { to: 92, type: 'triangle', dur: .6, gain: .16, attack: .3, wobble: 16 }); noise({ type: 'lowpass', from: 620, to: 260, q: .6, at: .82, dur: .6, gain: .16, attack: .14 }); tone(560, { to: 430, at: .84, dur: .5, gain: .05, attack: .12 }); },
+  // ---- Seven or Bust: breath, rubber and a bang
+  /** Rubber under tension while everybody waits for the card. There are three, for a short wait and for a long one. */
+  ...Object.fromEntries([9, 14, 20].map((n, k) => [`creak${k + 1}`, () => { for (let i = 0, at = 0; i < n; at += vary(.036 - i * .0004, .12), i++) { const f = vary(560, .1), loud = .5 + .5 * i / n; noise({ from: f, q: 5, at, dur: .026, gain: .4 * loud, attack: .003 }); tone(f / 2, { to: f * .42, type: 'triangle', at, dur: .03, gain: .15 * loud, attack: .003 }); } }])),
+  /** One more breath into the balloon. The fuller it is, the higher it sounds. */
+  ...Object.fromEntries([.11, .1, .075, .058, .054, .054].map((gain, i) => [`puff${i + 1}`, () => { const f = vary(261.63 * 2 ** (SCALE[i] / 12), .004); noise({ type: 'lowpass', from: 950, to: 340, q: .5, dur: .2, gain: .14, attack: .05 }); tone(f, { type: 'triangle', at: .05, dur: .26, gain, attack: .02 }); tone(f * 2, { at: .06, dur: .18, gain: gain * .22, attack: .02 }); }])),
+  /** It bursts, and the shreds flutter down. */
+  bust() { noise({ type: 'lowpass', from: 6000, to: 320, q: .4, dur: .13, gain: .78, attack: .001 }); tone(vary(230), { to: 58, dur: .2, gain: .75, attack: .001 }); noise({ type: 'lowpass', from: 900, to: 160, q: .5, at: .05, dur: .3, gain: .3, attack: .01 }); for (let i = 0; i < 5; i++) noise({ from: vary(620 - i * 60, .1), q: 2.5, at: .22 + i * vary(.055, .2), dur: .035, gain: .3 * (1 - i * .16), attack: .004 }); },
+  /** A bow is tied: pulled once, pulled twice, and it holds. */
+  knot() { for (const [at, loud] of [[0, .7], [.12, 1]]) noise({ type: 'lowpass', from: 760, to: 380, q: .7, at, dur: .1, gain: .2 * loud, attack: .045 }); tone(vary(262, .01), { to: 196, type: 'triangle', at: .21, dur: .18, gain: .11, attack: .006 }); tone(392, { at: .24, dur: .3, gain: .028, attack: .02 }); },
+  /** Three strokes with the pump. */
+  pump() { for (const at of [0, .21, .42]) { noise({ type: 'lowpass', from: 480, to: 1000, q: .8, at, dur: .15, gain: .3, attack: .09 }); tone(vary(175, .02), { to: 128, at: at + .13, dur: .07, gain: .4, attack: .004 }); } },
+  /** A plaster: smoothed down, patted twice, and all is well. */
+  patched() { noise({ type: 'lowpass', from: 1500, to: 500, q: .6, dur: .09, gain: .16, attack: .03 }); for (const at of [.1, .2]) { tone(vary(210), { to: 140, at, dur: .07, gain: .2, attack: .003 }); noise({ type: 'lowpass', from: 700, to: 260, at, dur: .05, gain: .14, attack: .003 }); } [392, 523.25].forEach((f, i) => tone(f, { type: 'triangle', at: .28 + i * .09, dur: .36, gain: .055, attack: .012 })); },
+  /** The seventh number: it takes off. The six breaths were the scale, this is the chord. */
+  liftoff() { [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => tone(f, { type: 'triangle', at: i * .07, dur: i === 4 ? 1.1 : .34, gain: .042, attack: .006 })); [523.25, 783.99].forEach((f) => tone(f, { type: 'triangle', at: .28, dur: 1, gain: .026, attack: .02 })); tone(130.8, { dur: .5, gain: .17, attack: .006 }); noise({ type: 'lowpass', from: 300, to: 1500, q: .5, dur: .9, gain: .1, attack: .5 }); strike(1568, { at: .36, gain: .042, dur: 1.2 }); },
 };
 
 /** How much each effect is turned up so that all sit well next to each other. Measured: node tests/e2e/sound.mjs --levels prints this line. */

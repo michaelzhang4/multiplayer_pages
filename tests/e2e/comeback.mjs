@@ -89,6 +89,28 @@ const MIDDLE = {
     };
   },
 
+  async seven({ pages, guest }) {
+    let s = await stateOf(guest);
+    while (s.phase !== 'play' || s.ask || s.turn !== 1) { // until it is my turn
+      await act(pages[s.phase === 'pause' ? 0 : s.ask?.seat ?? s.turn], { type: s.phase === 'pause' ? 'next' : s.ask ? 'give' : 'card', to: s.ask?.to[0], n: s.last.n });
+      await reached(pages, s.last.n + 1);
+      s = await stateOf(guest);
+    }
+    await until(guest, () => document.querySelector('.g-seven [data-testid="more"]').getAttribute('aria-disabled') === 'false');
+    await id(guest, 'pile').click();
+    const open = () => guest.locator('.g-seven .sb-tip').innerText();
+    const before = await open(), left = s.left.reduce((a, b) => a + b, 0);
+    assert.match(before, new RegExp(`^${left} cards in the pile`));
+    return async () => {
+      assert.equal(await open(), before, 'what I was looking at is still open');
+      await guest.waitForTimeout(400);
+      await id(guest, 'more').click();
+      await reached(pages, s.last.n + 1);
+      const { last } = await stateOf(guest);
+      assert.deepEqual([last.type, last.seat], ['card', 1], 'and it is still my turn');
+    };
+  },
+
   async hanabi({ guest }) {
     await id(guest, 'history-button').or(id(guest, 'history')).first().click();
     const open = () => guest.evaluate(() => document.querySelector('.g-hanabi .hb-history:not([hidden])') !== null);

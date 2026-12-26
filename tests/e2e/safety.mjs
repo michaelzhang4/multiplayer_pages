@@ -418,6 +418,58 @@ const checks = {
     assert.deepEqual(r.errors.host, []);
     await r.close();
   },
+  async 'a host that sends every kind of wrong table (Seven or Bust)'() {
+    const r = await room('seven'), said = [], resting = () => !!document.querySelector('.g-seven .sb-slot:not(.is-empty), .g-seven .sb-extra') && !document.querySelector('.g-seven .sb-fx > *, .g-seven .is-coming');
+    r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
+    for (const p of [r.host, r.guest]) await p.waitForFunction(resting, null, { timeout: 15000 });
+    await r.host.evaluate((EVIL) => {
+      const { transport, session, state: { seed: _a, shuffles: _b, pile: _c, used: _d, todo: _e, ...good } } = window.__mp, many = (v, n = 900) => Array(n).fill(v), now = Date.now(), step = { k: 'card', seat: 0, card: 5, as: 'new' };
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL), hand = { cards: many(EVIL), extras: many(18), kept: many(20), got: many(19), patch: EVIL, saved: 1e9, double: EVIL, out: EVIL };
+      const kinds = [(s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s) => leaves(s), () => EVIL, () => [], () => ({}), () => null, (s, n) => ({ ...s, hands: many(hand), last: { ...s.last, n } }), (s, n) => ({ ...s, hands: { length: 1e9 }, left: { length: 1e9 }, last: { ...s.last, n } }),
+        (s, n) => ({ ...s, score: [1e9, EVIL], won: [EVIL, -7], goal: EVIL, round: 1e300, last: { ...s.last, n } }), (s, n) => ({ ...s, left: many(1e9), away: EVIL, turn: EVIL, last: { ...s.last, n } }), (s, n) => ({ ...s, turn: 1, ask: { seat: 1, card: 20, to: many(1) }, last: { ...s.last, n } }),
+        (s, n) => ({ ...s, ask: { seat: 1, card: EVIL, to: [EVIL] }, last: { ...s.last, n } }), (s, n) => ({ ...s, last: { n, type: '__proto__', seat: EVIL, at: 1e300, steps: many(step, 9000) } }), (s, n) => ({ ...s, last: { n, type: EVIL, seat: 1, at: now, steps: [leaves(step), { k: EVIL }, { k: '__proto__' }, { ...step, seat: 9 }, { ...step, as: 'constructor' }, EVIL, null] } }),
+        (s, n) => ({ ...s, phase: 'pause', turn: null, won: many(EVIL), last: { n, type: 'card', seat: 0, at: now, steps: [{ k: 'end', won: EVIL, seven: 7 }, { k: 'shuffle', left: EVIL }, { k: 'give', by: 5, seat: 1, card: 5 }, { k: 'round', round: EVIL, first: EVIL }, { k: 'back', seat: 0 }, { k: 'leave', seat: 1 }] } })];
+      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'seven', options: {}, round: 1, startingSeat: 0, v, n: 0, over: false, state });
+      window.forge = (k, t) => { if (!kinds[k]) return false; send(t, (t === 'view' ? 1e6 : 2e6) + k, kinds[k](structuredClone(good), 1000 + k)); return true; };
+      window.goodAgain = () => send('match', 3e6, good);
+      window.theEnd = () => send('view', 4e6, { ...good, phase: 'over', turn: null, ask: null, winner: 0, score: [204, EVIL], last: { n: 5000, type: 'card', seat: 0, at: now, steps: [{ k: 'win', seat: 0 }] } });
+    }, EVIL);
+    for (const way of ['view', 'match']) for (let k = 0; await r.host.evaluate(([k, way]) => window.forge(k, way), [k, way]); k++) {
+      await r.guest.waitForTimeout(200);
+      await r.guest.evaluate(() => document.querySelectorAll('.g-seven button').forEach((b) => b.click()));
+      assert.deepEqual(await damage(r.guest), none, `${way} ${k}`);
+    }
+    await r.host.evaluate(() => window.goodAgain());
+    await r.guest.waitForFunction(() => { const { left } = window.__mp.state; return Array.isArray(left) && document.querySelector('.g-seven [data-testid="left"]').textContent === String(left.reduce((a, b) => a + b, 0)); }, null, { timeout: 8000 });
+    assert.ok(await r.guest.evaluate(() => document.querySelectorAll('.g-seven *').length) < 3000, 'no list was endless');
+    await r.host.evaluate(() => window.theEnd());
+    await r.guest.locator('[data-testid="result"]').waitFor({ timeout: 8000 });
+    assert.deepEqual(await damage(r.guest), none);
+    assert.deepEqual([r.errors.guest, said], [[], []]);
+    await r.close();
+  },
+  async 'a guest that sends junk, and moves that are not theirs (Seven or Bust)'() {
+    await junk('seven');
+    const r = await room('seven'), stateOf = () => r.host.evaluate(() => window.__mp.state);
+    let s = await stateOf();
+    for (let i = 0; i < 40 && !(s.phase === 'play' && !s.ask && s.turn === 0); i++) { // until it is the host's turn
+      const seat = s.ask?.seat ?? s.turn ?? 0, { n } = s.last;
+      await [r.host, r.guest][seat].evaluate((a) => window.__mp.api.dispatch(a), s.phase === 'pause' ? { type: 'next', n } : s.ask ? { type: 'give', to: s.ask.to[0], n } : { type: 'card', n });
+      await r.host.waitForFunction((n) => window.__mp.state.last.n > n, n);
+      s = await stateOf();
+    }
+    assert.equal(s.turn, 0);
+    await r.guest.evaluate(([EVIL, n]) => {
+      const { api } = window.__mp;
+      for (const type of ['card', 'stay', 'give', 'next', 'deal', 'leave', 'away', '__proto__', EVIL, null, 5]) for (const to of [undefined, 0, 1, -1, 9, .5, EVIL, null, [0], {}]) for (const at of [n, n + 1, n - 1, String(n), EVIL, null, undefined]) api.dispatch({ type, to, n: at, seat: 0 });
+      for (const a of [EVIL, null, 5, [], {}, { type: { toString: 1 }, n }]) api.dispatch(a);
+    }, [EVIL, s.last.n]);
+    await r.host.waitForTimeout(1500);
+    assert.deepEqual(await stateOf(), s, 'none of it counts');
+    assert.deepEqual(await damage(r.host), none);
+    assert.deepEqual(r.errors.host, []);
+    await r.close();
+  },
   async 'a host that sends every kind of wrong state (Packmates)'() {
     const r = await room('packmates'), run = await packmatesRun();
     for (const p of [r.host, r.guest]) await p.waitForSelector('.g-packmates.pm');

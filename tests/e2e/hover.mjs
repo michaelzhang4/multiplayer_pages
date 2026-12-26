@@ -118,6 +118,16 @@ const LATER = {
     assert.equal((await stateOf(ben)).phase, 'guess');
     await ben.waitForTimeout(1200);
   },
+  async seven(pages) { // until somebody has to choose: then the names and the boxes of the others can be clicked
+    for (let i = 0; i < 300; i++) {
+      const s = await stateOf(pages[0]), { n } = s.last;
+      if (s.ask) break;
+      await act(pages[s.turn ?? 0], { type: s.phase === 'pause' ? 'next' : 'card', n });
+      for (const page of pages) await page.waitForFunction((n) => window.__mp.state.last.n > n, n);
+    }
+    assert.ok((await stateOf(pages[0])).ask);
+    await pages[0].waitForTimeout(6000); // everything that has happened is shown
+  },
   async monsters(pages) {
     for (let s = await stateOf(pages[0]); s.phase === 'pick'; s = await stateOf(pages[0])) {
       const taken = s.players.flatMap((p) => p.team.map((m) => m.id));

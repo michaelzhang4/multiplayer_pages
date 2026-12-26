@@ -8,6 +8,7 @@ import { botMove } from '../unit/metals-bot.mjs';
 import { createCrew } from '../unit/landing-bot.mjs';
 import { decide } from '../../dev/monsters-balance.mjs';
 import { findTrio } from '../../js/games/lanterns/logic.js';
+import { canStay, points } from '../../js/games/seven/logic.js';
 import { canMatch } from '../../js/games/packmates/logic.js';
 import { PLACES } from '../../js/games/packmates/fight.js';
 
@@ -551,6 +552,46 @@ const scenarios = {
     s = await table();
     assert.deepEqual(s.score, [0, 0]);
     assert.notEqual(s.table.join(), first, 'a new deal');
+  },
+
+  async 'main path: a whole Seven or Bust with real clicks and a reload on each side, and a second one'(t) {
+    const g = await twoPlayers(t);
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await g.guest.click('game-seven');
+    await g.guest.click('opt-goal-100');
+    for (const p of g.both) await p.until(() => ['game-seven', 'opt-goal-100'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await startGame(g, 'seven', g.guest);
+    const table = async (atLeast = 0, timeout = 20000) => {
+      for (const end = Date.now() + timeout; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state().catch(() => null))); // while a page loads, there is nothing to look at
+        if (a?.hands && b?.hands && a.last.n >= atLeast && JSON.stringify([a.last, a.hands, a.score]) === JSON.stringify([b.last, b.hands, b.score])) return b; // what the guest sees: nothing about the order of the pile
+        if (Date.now() > end) assert.fail(`the seats never agreed on event ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    let s = await table(), clicks = 0;
+    const { first } = s;
+    assert.deepEqual([s.goal, s.score], [100, [0, 0]]);
+    while (s.phase !== 'over') {
+      const seat = s.phase === 'pause' ? clicks % 2 : s.ask?.seat ?? s.turn, me = g.both[seat];
+      const wish = s.phase === 'pause' ? 'next' : s.ask ? `give-${s.ask.to.find((x) => x !== seat) ?? seat}` : canStay(s, seat) && points(s.hands[seat]) >= 25 ? 'stay' : 'more';
+      await me.until((id) => document.querySelector(`.g-seven [data-testid="${id}"]`)?.getAttribute('aria-disabled') === 'false', wish);
+      await sleep(330); // a click right after a card was meant for the moment before it, and does not count
+      await me.click(wish);
+      s = await table(s.last.n + 1);
+      clicks++;
+      if (clicks === 5 || clicks === 11) {
+        await g.both[clicks === 5 ? 1 : 0].page.reload();
+        const now = await table(s.last.n, 40000); // a slow relay can take half a minute
+        assert.deepEqual([now.hands, now.score, now.left, now.turn], [s.hands, s.score, s.left, s.turn], 'the same table after a reload');
+      }
+    }
+    t.note(`${s.score.join(' to ')} after ${s.round} rounds and ${clicks} clicks`);
+    assert.ok(clicks > 11 && Math.max(...s.score) >= 100);
+    for (const [seat, p] of g.both.entries()) { await p.see('result'); assert.equal(/^You win/.test(await p.text('result')), s.winner === seat); }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.round === 1 && window.__mp.state.phase !== 'over')));
+    s = await table();
+    assert.deepEqual([s.goal, s.score, s.first], [100, [0, 0], 1 - first], 'from the beginning, and the other player starts');
   },
 
   async 'main path: Packmates up to the second land with real clicks and a reload on each side'(t) {
