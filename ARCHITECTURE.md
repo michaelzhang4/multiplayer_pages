@@ -44,7 +44,8 @@ tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mj
                            guide.mjs reads every guide, sound.mjs measures how loud every effect is, hover.mjs and comeback.mjs check
                            what is said about hovering and about a partner who comes back below, in every game, talk.mjs is about
                            reactions, stickers and chat, also through a relay with a packet limit, iphone.mjs imitates an iPhone: the clock and
-                           the camera over the page, and Safari's rules for sound
+                           the camera over the page, and Safari's rules for sound,
+                           loading.mjs refuses files, as the server does it now and then
 tests/fixtures/*           pictures with a place, a camera or a text hidden in them, and a writer of moving GIFs
 ```
 
