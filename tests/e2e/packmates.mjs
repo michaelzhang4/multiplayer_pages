@@ -5,11 +5,11 @@ import { chromium } from 'playwright';
 import { advise } from '../../dev/packmates-bots.mjs';
 import { startServer } from '../../dev/serve.mjs';
 import { onlyNamed } from './named.mjs';
-import { OLD } from '../../js/games/packmates/art/creatures.js';
+import { OLD, placeOf } from '../../js/games/packmates/art/creatures.js';
 import { angryLine, nameOf } from '../../js/games/packmates/about.js';
 import { fight } from '../../js/games/packmates/fight.js';
-import { DAYS, ROOM, canMatch, floorOf, heartsOf, reduce, setup } from '../../js/games/packmates/logic.js';
-import { CHILI, PETS, REGIONS, SOUP, STEPS, WILD, WILD_IDS, formOf } from '../../js/games/packmates/roster.js';
+import { DAYS, ROOM, canMatch, floorOf, foesOf, heartsOf, reduce, setup } from '../../js/games/packmates/logic.js';
+import { CHILI, PETS, REGIONS, SOUP, STEPS, TIERS, WILD, WILD_IDS, formOf } from '../../js/games/packmates/roster.js';
 
 const PORT = Number(process.env.PACKMATES_PORT ?? 5284);
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
@@ -148,6 +148,8 @@ async function drag(page, from, to) {
   await page.waitForTimeout(60); // the finger rests a moment
   await page.mouse.up();
 }
+/** Whoever brings a berry over to the other side is put onto the one who eats it, and stands behind them. */
+const feeds = (s, seat, a) => a.seat === 1 - seat && !a.onto && [...s.teams[seat].line, ...s.teams[seat].shop.pets, s.beach].some((p) => p?.u === a.u && PETS[p.id]?.can.fruit);
 /** One action, done the way a player does it: a free place is pressed, onto somebody it is dragged. */
 async function perform(g, s, seat, a) {
   const page = g.seats[seat], side = (i) => (i === seat ? 'mine' : 'theirs');
@@ -156,12 +158,13 @@ async function perform(g, s, seat, a) {
   if (['roll', 'ready'].includes(a.type)) return click(page, a.type);
   if (a.type === 'coin') { await click(page, 'gold-mine'); await page.mouse.click(...await onGround(page, 'lane-theirs')); return page.keyboard.press('Escape'); }
   if (a.type === 'give') { await page.locator(at(`relic-${a.id}`)).waitFor(); return drag(page, at(`relic-${a.id}`), await onGround(page, 'lane-theirs')); }
-  const line = a.seat === undefined ? [] : linesOf(s)[a.seat], onto = a.type === 'feed' ? a.to : a.type === 'offer' ? a.for : a.onto ?? line[a.at]?.u;
+  const line = a.seat === undefined ? [] : linesOf(s)[a.seat], onto = a.type === 'feed' ? a.to : a.type === 'offer' ? a.for : a.onto ?? line[feeds(s, seat, a) ? a.at - 1 : a.at]?.u;
   if (onto && a.type !== 'swap') return drag(page, named(a.u), named(onto));
   await click(page, named(a.u));
   if (a.type === 'sell') { await click(page, 'sell'); return isGrown(s, a.u) ? click(page, 'sell') : null; } // whoever has evolved is sold with a second press
   if (['pin', 'please', 'swap'].includes(a.type)) return click(page, a.type);
-  return page.mouse.click(...await ring(page, `spot-${side(a.seat)}-${line.length}`));
+  const spot = await ring(page, `spot-${side(a.seat)}-${line.length}`).catch(() => null); // null: the page took nothing just then, so nothing is chosen, and `act` presses again
+  if (spot) await page.mouse.click(...spot);
 }
 let again = 0; // how often a click had to be repeated
 /** The same in the rules. The pages must end up there, too. */
@@ -182,20 +185,21 @@ async function act(g, s, seat, a) {
 }
 
 /** Can it be done on the page? On one of its kind a pet does not stand, but matches. */
-function clickable(s, a) {
+function clickable(s, a, seat) {
   if (a.type !== 'buy' && a.type !== 'move') return true;
   const x = [...s.teams.flatMap((t) => [...t.line, ...t.shop.pets, ...t.shop.eggs]), s.beach].find((y) => y?.u === a.u);
   if (a.onto) return true;
   const there = linesOf(s)[a.seat][a.at];
+  if (feeds(s, seat, a)) return a.at > 0 || !there;
   return !there || there.u === a.u || !canMatch(there, x);
 }
 /** What a good player would do in this phase, up to the moment before both are ready. */
 async function advised(g, s) {
   const { acts, lines } = advise(s);
-  for (const [seat, a] of acts) if (reduce(s, a, { seat, now: 0 }) !== s && clickable(s, a)) s = await act(g, s, seat, a);
+  for (const [seat, a] of acts) if (reduce(s, a, { seat, now: 0 }) !== s && clickable(s, a, seat)) s = await act(g, s, seat, a);
   if (lines) for (const seat of [0, 1]) for (const [i, u] of lines[seat].entries()) {
     const { line } = s.teams[seat], a = { type: 'move', u, seat, at: i };
-    if (line[i] && line[i].u !== u && line.some((p) => p.u === u) && clickable(s, a)) s = await act(g, s, seat, a);
+    if (line[i] && line[i].u !== u && line.some((p) => p.u === u) && clickable(s, a, seat)) s = await act(g, s, seat, a);
   }
   return s;
 }
@@ -273,6 +277,37 @@ const follow = (page) => page.evaluate((root) => {
   new MutationObserver(() => { const w = word(); if (w && !there) window.__word.came = performance.now(); if (!w && there) window.__word.gone = performance.now(); there = w; }).observe(q('.pmb-shout'), { childList: true });
 }, ROOT);
 
+/** This state with other lines: 'sprunk.2.9.60 …' is id.steps.attack.health, one text for each of us. */
+const lined = (s, lines) => ({ ...s, teams: s.teams.map((t, seat) => ({ ...t, relics: [], line: lines[seat].split(' ').map((x, i) => { const [id, ...n] = x.split('.'), [steps, atk, hp] = n.map(Number); return { ...t.line[0], u: `k${seat}.${i}`, id, steps, atk, hp, chili: 0, nut: 0, as: null, sent: false }; }) })) });
+/**
+ * Writes down on whose attack or health something lies while it stands still, in which beat and for how long: whatever flies over the numbers is painted on
+ * one sheet, so it is enough to count its points on each of them. And whose picture a chameleon wears.
+ */
+const uncovered = (page) => page.evaluate((root) => {
+  const sheet = document.createElement('canvas'), g = sheet.getContext('2d', { willReadFrequently: true }), open = new Map(), last = new Map();
+  let beat = '';
+  window.__covered = []; window.__worn = {};
+  window.__mp.beat = (step) => { beat = [step.t, step.key ?? step.rule].filter(Boolean).join(':'); for (const n of document.querySelectorAll(`${root} .pmb-mark.is-like .pm-figure`)) window.__worn[n.closest('.pmb-one').dataset.who] = n.dataset.creature; };
+  const look = () => {
+    const top = document.querySelector(`${root} .pmb > .pmb-fx > canvas`), now = performance.now() * window.__mp.speed;
+    if (top?.width > 1) {
+      if (sheet.width !== top.width || sheet.height !== top.height) Object.assign(sheet, { width: top.width, height: top.height });
+      g.clearRect(0, 0, sheet.width, sheet.height); g.drawImage(top, 0, 0);
+      const room = top.getBoundingClientRect(), k = top.width / room.width;
+      for (const n of document.querySelectorAll(`${root} .pmb-num > span`)) {
+        const b = n.getBoundingClientRect(), [x, y, w, h] = [b.x - room.x, b.y - room.y, b.width, b.height].map((v) => Math.round(v * k)), row = n.closest('.pmb-nums'), was = last.get(n), still = was && Math.hypot(b.x - was[0], b.y - was[1]) < 2;
+        let on = 0;
+        last.set(n, [b.x, b.y]);
+        if (still && beat !== 'end' && w > 2 && h > 2 && x >= 0 && y >= 0 && x + w <= sheet.width && y + h <= sheet.height && Number(getComputedStyle(row).opacity) > 0.6) { const { data } = g.getImageData(x, y, w, h); for (let i = 3; i < data.length; i += 4) if (data[i] > 110) on++; on /= data.length / 4; }
+        if (on > 0.3) { if (open.has(n)) open.get(n).seen++; else open.set(n, { beat, from: now, seen: 1, what: `${n.parentElement.className} ${n.textContent} at ${Math.round(b.x)},${Math.round(b.y)}` }); }
+        else if (open.has(n)) { const { from, seen, ...o } = open.get(n); open.delete(n); if (seen > 1 && now - from > 250) window.__covered.push(`${o.what} for ${Math.round(now - from)} ms in ${o.beat}`); }
+      }
+    }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}, ROOT);
+
 /** The same teams, but so few that the fight is lost. With the last heart it was the last one. */
 const weak = (s, hearts) => ({ ...s, hearts, teams: s.teams.map((t) => ({ ...t, line: t.line.slice(-1).map((p) => ({ ...p, atk: 1, hp: 1 })) })) });
 
@@ -280,8 +315,9 @@ const weak = (s, hearts) => ({ ...s, hearts, teams: s.teams.map((t) => ({ ...t, 
 async function put(g, state) {
   const [host] = g.seats;
   await host.evaluate((s) => localStorage.setItem('test:state', s), JSON.stringify(state));
+  await host.bringToFront(); // it paints only what somebody can see
   await host.reload();
-  await ready(host);
+  await host.waitForSelector(`${ROOT}[data-awake="true"]`, { timeout: 60000 }); // everybody stands there, and it takes clicks
   for (const end = Date.now() + 20000; Date.now() < end; await pause(20)) { const s = await stateOf(g.seats[1]).catch(() => null); if (s && s.last.n === state.last.n && s.phase === state.phase && s.day === state.day) break; }
   return both(g, state.last.n);
 }
@@ -631,6 +667,125 @@ const parts = {
     s.teams[0].line.forEach((p, i) => assert.equal(p.hp - was.teams[0].line[i].hp, SOUP + (p.u === fed ? 2 : 0)));
   },
 
+  'the youngest pets: bought, matched by my friend, sent over and sold, and both see it': async (t) => {
+    const g = await pair(t, { width: 1280, height: 800 }), run = record(1, 'camp:0', 'camp:3', 'bought:3', 'spoils:3', 'camp:6'), young = TIERS.map((ids) => ids.filter((id) => !OLD.has(id)));
+    assert.deepEqual(young.map((ids) => ids.length), [4, 5, 5]);
+    await both(g);
+    /** From now on both pages write down what flies over them, and what shines. */
+    const watched = () => Promise.all(g.seats.map((page) => page.evaluate((r) => {
+      window.__flown = [];
+      new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.matches?.('.is-flying, .pm-shine')) window.__flown.push(n.matches('.pm-shine') ? 'light' : n.matches('.is-coin') ? 'coin' : 'food'); }).observe(document.querySelector(`${r} .pm-pops`), { childList: true });
+    }, ROOT)));
+    const bothSee = async (what, name) => { for (const page of g.seats) await page.waitForFunction((x) => window.__flown.includes(x), what, { timeout: 8000, polling: 50 }).catch(() => assert.fail(`${name}: no ${what} on one of the pages`)); };
+    const drawn = async (name) => { for (const page of g.seats) await page.waitForFunction(async (r) => { const { isDrawn } = await import('/js/games/packmates/art/creatures.js'); return [...document.querySelectorAll(`${r} [data-creature]`)].every((n) => isDrawn(n.dataset.creature, Number(n.dataset.form) || 1)); }, ROOT, { timeout: 8000, polling: 100 }).catch(() => assert.fail(`${name}: somebody has no drawing`)); };
+    const SEEN = { nuggoink: ['sold', 'coin'], berribat: ['sent', 'food'], bulbug: ['matched', 'light'] };
+    let s = null;
+    for (const [floor, ids] of young.entries()) {
+      const n = structuredClone(run[`camp:${floor * 3}`]);
+      n.last.n += 1; n.beach = null;
+      for (const [seat, team] of n.teams.entries()) Object.assign(team, { gold: 60, relics: [], line: team.line.slice(0, 2), shop: { ...team.shop, eggs: [], treats: [], pets: ids.map((id, i) => ({ u: `y${seat}.${i}`, id, atk: PETS[id].atk, hp: PETS[id].hp, steps: seat, pinned: false })) } });
+      s = await put(g, n);
+      await compare(g, s);
+      await watched();
+      for (const [i, id] of ids.entries()) {
+        const u = `y0.${i}`, pet = () => s.teams.flatMap((team) => team.line).find((p) => p.u === u), does = async (what, seat, a) => { s = await act(g, s, seat, a); await compare(g, s); if (SEEN[id]?.[0] === what) await bothSee(SEEN[id][1], id); };
+        await does('bought', 0, { type: 'buy', u, seat: 0, at: s.teams[0].line.length });
+        await drawn(id);
+        await does('matched', 1, { type: 'buy', u: `y1.${i}`, onto: u }); // out of the other shop, and it has been matched before: so it evolves
+        assert.equal(formOf(pet().steps), 2, id);
+        await drawn(nameOf(id, 2));
+        await does('sent', 0, { type: 'move', u, seat: 1, at: s.teams[1].line.length });
+        await does('sold', 1, { type: 'sell', u });
+        assert.equal(pet(), undefined, id);
+      }
+      await snap(g.seats[0], `young-${floor}`);
+    }
+    // Berribat, put onto the only pet over there, stands behind it. So that one eats, and as long as it is held one can read that
+    const lone = structuredClone(run['camp:0']), berry = (u) => s.log.at(-1).did.filter((x) => x.to === u && x.atk).map((x) => [x.atk, x.hp]);
+    lone.last.n += 1; lone.beach = null;
+    for (const [seat, x] of lone.teams.entries()) Object.assign(x, { gold: 60, relics: [], line: x.line.slice(0, 1), shop: { ...x.shop, eggs: [], treats: [], foods: [], pets: [{ u: `b${seat}`, id: 'berribat', atk: PETS.berribat.atk, hp: PETS.berribat.hp, steps: 0, pinned: false }] } });
+    s = await put(g, lone);
+    await compare(g, s);
+    const eater = s.teams[1].line[0].u, [page] = g.seats;
+    await page.bringToFront();
+    await page.locator(named('b0')).hover();
+    await page.mouse.down();
+    await page.mouse.move(...await middle(page, named(eater)), { steps: 6 });
+    assert.equal(await page.locator(`${ROOT} .pm-bring`).innerText(), '+1/+1', 'what it brings');
+    await page.mouse.up();
+    for (const seat of g.seats) await seat.waitForFunction((n) => window.__mp.state.last.n >= n, s.last.n + 1, { timeout: 8000 });
+    s = await both(g);
+    assert.deepEqual([s.teams[1].line.map((x) => x.u), berry(eater)], [[eater, 'b0'], [[1, 1]]]);
+    // In the morning a coin flies over from Dawnling
+    const evening = structuredClone(run['bought:3']), team = evening.teams[0];
+    evening.last.n += 1;
+    if (team.line.length === ROOM) team.line.pop();
+    team.line.push({ ...team.line[0], u: 'y0.9', id: 'dawnling', atk: PETS.dawnling.atk, hp: PETS.dawnling.hp, steps: 0, chili: 0, nut: 0, as: null, sent: false });
+    s = await battle(g, await put(g, evening));
+    assert.equal(s.phase, 'spoils');
+    await watched();
+    for (const [seat, a] of advise(s).acts) s = await act(g, s, seat, a);
+    assert.deepEqual([s.phase, s.log.at(-1).did.filter((x) => x.by === 'y0.9')], ['camp', [{ by: 'y0.9', gold: 1, seat: 1 }]]);
+    await bothSee('coin', 'dawnling');
+    await compare(g, s);
+  },
+
+  'the drawings of a land are there before anybody gets to it, and no others': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true }), [me, friend] = g.seats, run = record(1, 'camp:0', 'camp:2', 'bought:2', 'spoils:2', 'camp:3', 'camp:7', 'bought:7');
+    const there = () => friend.evaluate(async () => { const [{ isDrawn }, { IDS, WILD_IDS: wild }] = await Promise.all(['art/creatures', 'roster'].map((f) => import(`/js/games/packmates/${f}.js`))); return [...IDS.flatMap((id) => [1, 2, 3].filter((form) => isDrawn(id, form)).map((form) => `${id}.${form}`)), ...wild.filter((id) => isDrawn(id))]; });
+    const comes = async (what, list) => { for (const end = Date.now() + 20000; ; await pause(80)) { const has = await there(), late = list.filter((x) => !has.includes(x)); if (!late.length) return; assert.ok(Date.now() < end, `${what}: ${late} did not come`); } };
+    const land = (s, floor) => [...TIERS[floor].map((id) => `${id}.1`), ...[0, 1, 2].flatMap((day) => foesOf(s, floor * 3 + day).boards.flat().map((m) => m.id))], tiers = async () => [...new Set((await there()).map((x) => PETS[x.split('.')[0]]?.tier ?? 0))].sort();
+    // The first land while we choose our starters, the second one on the last day of the first, and nothing of the third
+    let s = await both(g);
+    await friend.bringToFront();
+    await comes('the first land', land(s, 0));
+    for (const name of ['camp:0', 'camp:2']) {
+      await pause(800);
+      assert.deepEqual(await tiers(), [0, 1], `before ${name}`);
+      s = await put(g, run[name]); // only the page of the host is loaded again
+      await friend.bringToFront();
+      await comes(name, land(s, 0));
+    }
+    await comes('the second land', land(s, 1));
+    await pause(800);
+    assert.deepEqual(await tiers(), [0, 1, 2]);
+    // So nobody ever sees a shop there with somebody who is not drawn yet
+    s = await battle(g, await put(g, run['bought:2']));
+    for (const [seat, a] of advise(s).acts) s = await act(g, s, seat, a);
+    assert.deepEqual([s.phase, s.day], ['camp', 3]);
+    for (const page of g.seats) { await shows(page, 'camp'); assert.deepEqual(await page.evaluate(async (r) => { const { isDrawn } = await import('/js/games/packmates/art/creatures.js'); return [...document.querySelectorAll(`${r} [data-creature]`)].filter((n) => !isDrawn(n.dataset.creature, Number(n.dataset.form) || 1)).map((n) => n.dataset.creature); }, ROOT), []); }
+    // They are asked for side by side. One after the other, each would cost a phone that is far away a whole journey
+    let now = 0, most = 0;
+    for (const page of g.seats) await page.route(/\/(art\/pets|art\/wild|monsters\/art)\/[\w.]+\.js/, async (route) => { most = Math.max(most, now += 1); await pause(400); now -= 1; await route.continue(); });
+    s = await put(g, run['camp:7']);
+    await compare(g, s);
+    assert.ok(most > 4, `${most} at a time`);
+    // Whoever comes into the middle of the last land without a single drawing: nobody stands there before all of them can be seen, in the camp and in a fight
+    await friend.addInitScript((r) => {
+      window.__bare = []; window.__stood = new Set();
+      (async function look() {
+        const root = document.querySelector(r), all = root && !root.classList.contains('is-gathering') ? [...root.querySelectorAll('.pm-one [data-creature], .pmb-one [data-creature]')].filter((n) => n.getClientRects().length) : [];
+        const { isDrawn } = all.length ? await import('/js/games/packmates/art/creatures.js') : {};
+        for (const n of all) { window.__stood.add(root.dataset.mode); if (!isDrawn(n.dataset.creature, Number(n.dataset.form)) || (root.dataset.mode === 'now' && !n.querySelector('canvas'))) window.__bare.push(`${root.dataset.mode}: ${n.dataset.creature}.${n.dataset.form}`); }
+        requestAnimationFrame(look);
+      }());
+    }, ROOT);
+    const comesBack = async (mode) => {
+      await friend.reload();
+      await ready(friend);
+      await friend.waitForFunction((m) => window.__stood.has(m), mode, { timeout: 20000 });
+      assert.deepEqual(await friend.evaluate(() => [...new Set(window.__bare)]), [], mode);
+    };
+    await friend.bringToFront();
+    await comesBack('now');
+    await compare(g, s);
+    s = await put(g, run['bought:7']);
+    for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+    await friend.bringToFront();
+    await friend.evaluate(() => sessionStorage.clear()); // it has not seen how this one ends
+    await comesBack('fight');
+  },
+
   'the keyboard alone': async (t) => {
     const g = await pair(t, { width: 1280, height: 800 }), run = record(5, 'bought:3', 'spoils:3'), [me] = g.seats, key = async (...keys) => { for (const k of keys) { await me.keyboard.press(k); await pause(20); } };
     const morning = (there) => moment((x) => x.phase === 'camp' && x.day === 3 && there(x.teams[1].line.length) && x.teams[0].line.length > 0 && x.teams[0].line.length < ROOM && x.teams[0].gold > 3 && x.teams[0].shop.pets.some(Boolean), 5);
@@ -840,6 +995,31 @@ const parts = {
     }
   },
 
+  'ten abilities of a fight: one sees whom a chameleon copies, and nothing lies on attack and health': async (t) => {
+    const plain = moment((x) => x.phase === 'camp' && x.day === 0), wild = (atk, hp) => ({ ...plain, foes: { together: false, boards: [0, 1].map((b) => [0, 1].map((i) => ({ u: `w0.${b}.${i}`, id: b ? 'lullamp' : 'grumbuoy', atk, hp }))) } });
+    const fights = [
+      lined(wild(4, 40), ['sprunk.2.9.60 fuzzap.2.6.20 dambino.0.5.12', 'kilnling.0.9.50 brrdling.2.6.20 flamselfly.2.6.20']),
+      lined(wild(14, 40), ['dambino.2.8.24 flickeleon.2.7.30 peaglow.2.6.20', 'emberant.2.9.8 pinecurl.2.6.30 hearthpup.2.8.40']),
+      lined(facing(plain, 'beamouth', { atk: 12, hp: 420 }), ['sprunk.2.12.60 fuzzap.2.12.40 brrdling.2.10.40 flamselfly.2.10.40', 'emberant.2.12.20 pinecurl.2.10.40 flickeleon.2.10.40 hearthpup.2.12.60']),
+    ];
+    const seen = new Set();
+    for (const size of [{ width: 360, height: 640, touch: true }, { width: 640, height: 360, touch: true }]) {
+      const g = await pair(t, { ...size, speed: 2.5 });
+      await both(g);
+      for (const [i, state] of fights.entries()) {
+        let s = await put(g, state);
+        for (const page of g.seats) await uncovered(page);
+        for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+        for (const page of g.seats) await page.waitForSelector(`${ROOT}[data-phase]:not([data-mode="fight"])[data-awake="true"]`, { timeout: 60000 });
+        const { steps } = fight(s.battle), copies = Object.fromEntries(steps.filter((e) => e.key === 'mimic').map((e) => [e.by, e.like]));
+        for (const e of steps) { seen.add(e.key); for (const h of e.hits ?? []) for (const x of h.how ?? []) seen.add(x); }
+        for (const [seat, page] of g.seats.entries()) assert.deepEqual(await page.evaluate(() => [window.__worn, window.__covered]), [copies, []], `fight ${i} on ${size.width}x${size.height}, seat ${seat}`);
+      }
+      await t.contexts.pop().close();
+    }
+    for (const key of ['dam', 'dazzle', 'mimic', 'huddle', 'rev', 'shade', 'dive', 'rally', 'curl', 'guard']) assert.ok(seen.has(key), `${key} happened`);
+  },
+
   'after the roar: whoever comes back, and whoever watches it again': async (t) => {
     const g = await pair(t, { width: 390, height: 844, touch: true, speed: 1 }), [me, friend] = g.seats, roared = (page) => page.waitForFunction(() => window.__beats?.some((b) => b.t === 'roar'), null, { timeout: 60000, polling: 30 });
     await both(g);
@@ -1042,7 +1222,7 @@ const parts = {
       return asked;
     };
     const comes = async (what, look) => { for (const end = Date.now() + 20000; !(await look()); await pause(100)) assert.ok(Date.now() < end, `${what}: the drawing has come`); };
-    const fileOf = (id, form = 1) => (!PETS[id] ? `wild/${id}` : !OLD.has(id) ? `pets/${id}` : form > 1 ? `pets/${id}.${form}` : id);
+    const fileOf = (id, form = 1) => { const [folder, file] = placeOf(id, form); return folder === 'old' ? file : `${folder}/${file}`; };
     // The starters. Whatever stands in for a drawing has no eyes
     const [first] = run['starter:0'].offer, one = await refuse(fileOf(first), 1);
     await put(g, run['starter:0']);

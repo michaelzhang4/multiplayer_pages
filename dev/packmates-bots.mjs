@@ -82,6 +82,7 @@ const BOTS = { good: {}, casual: { eye: 0.25, blur: 0.8 }, best: { eye: 1, caref
 const FRONT = {
   finlet: 9, nebkit: 8, voidling: 7, prismite: 6.5, cinderpaw: 6, inkpip: 6, voltray: 5.5, tindino: 5.2, twigator: 5, rosebuddy: 5, snaplet: 4.8, narlet: 4.5, squoak: 4.3, fusling: 4.2, sporling: 4,
   snipkin: 3, kilnling: 3.2, embercrow: 2.5, fizzlet: 2, lapup: 2, coilbit: 1.5, beatkin: 1, foalm: 0.8, tockling: 0.9,
+  sprunk: 8.5, emberant: 7.5, hearthpup: 5.4, dambino: 4.6, nuggoink: 4.4, peaglow: 4.1, pinecurl: 3.8, brrdling: 3.6, fuzzap: 3.5, flickeleon: 3.4, bulbug: 2.8, dawnling: 2.4, berribat: 2.2, flamselfly: 1.2,
 }, front = (id) => FRONT[id] ?? 4; // whoever is not in this list yet stands in the middle
 /** What a relic will still bring that does not show in a battle, in coins. `left`: fights to come. */
 const COINS = { piggy: (left) => left, dice: (left) => left * 0.7, mat: (left) => left * 1.5, cocoon: (left) => left * 0.8, bottle: (left) => left * 1.5, phone: (left) => left * 1.5, anvil: (left) => left * 1.5, sauce: (left) => left * 0.5, dragonegg: (left) => (left > 3 ? 12 : left > 2 ? 8 : 0), chime: (left) => left * 2, chart: (left) => left, pillow: (left) => left * 1.5 };

@@ -10,8 +10,8 @@ export const STRONG = 1;           // so much more
 export const isType = (id) => typeof id === 'string' && Object.hasOwn(BEATS, id);
 /** The type of a pet or a wild one. Obscuram gets another one in the middle of its fight, and carries it with it. */
 export const typeOf = (x) => x.type ?? PETS[x.id]?.type ?? WILD[x.id]?.type ?? SPROUT.type;
-/** Would a hit of `by` on `to` be a strong one? Pets and wild ones, in either direction. */
-export const isStrong = (by, to) => { const type = typeOf(to); return BEATS[typeOf(by)].includes(type) || (isType(by.as) && BEATS[by.as].includes(type)) || !!PETS[by.id]?.can.prism; };
+/** Would a hit of `by` on `to` be a strong one? Pets and wild ones, in either direction. `by.prism`: it has copied what Prismite can. */
+export const isStrong = (by, to) => { const type = typeOf(to); return BEATS[typeOf(by)].includes(type) || (isType(by.as) && BEATS[by.as].includes(type)) || !!(PETS[by.id]?.can.prism || by.prism); };
 
 // ---------------------------------------------------------------- the pets
 
@@ -27,11 +27,18 @@ export const isStrong = (by, to) => { const type = typeOf(to); return BEATS[type
  *   coins   the first guest here each day brings this much gold
  *   bake    whoever eats here first each day gains this much health more
  *   gourmet its first food each day gives it so many times more attack and health
+ *   sold    whoever sells it gets so many coins more, and the partner as many
+ *   fruit   when it comes over, the pet ahead of it there eats so many berries
+ *   glow    when it evolves, every other pet on both sides gains this much attack and health. A last form does it with each further match, but only by one
+ *   dawn    every morning the partner gets so many coins more
  *           When a battle begins, until it is over:
  *   howl    its whole line gains this much attack
  *   charge  the partner's whole line gains this much attack
  *   rocket  every wild one on its board takes this much damage
  *   freeze  battle begins: damage to the first wild one on its board, which misses its first hit. One hit, in every form: a ruler shall never stand still for long
+ *   dam     the first pet on both sides gains this much health
+ *   dazzle  every wild one on both boards loses this much attack, but nobody goes below one
+ *   mimic   it can do what the pet ahead of it can, so many times as well. In a battle only: what counts in the camp it cannot copy
  *           In every clash:
  *   warm    a hit gives it this much attack
  *   jab     hits a second time for this much
@@ -41,12 +48,19 @@ export const isStrong = (by, to) => { const type = typeOf(to); return BEATS[type
  *   scales  every hit on it does this much less
  *   mend    the partner's first gains this much health
  *   drum    the partner's first gains this much attack
+ *   huddle  every hit on the pet ahead of it does this much less
+ *   rev     when the pet ahead of it hits, it gains this much attack and health
+ *   shade   when it is hit, the pet behind it gains this much attack and health
+ *   dive    while it waits in line, it hits the last wild one on its board for this much
  *           Sometimes:
  *   ambush  its first hit does this much more
  *   feast   when it beats a wild one, it gains this much attack and health
  *   lives   so many times it stays with 1 health instead of falling
  *   boom    when it falls, the first wild one on both boards takes this much damage
  *   spore   when it falls, a sprout with this much attack and health stands up
+ *   rally   when it falls, everybody else in its line gains this much attack and health
+ *   curl    when the pet ahead of it falls, it gains this much attack, and the next hit on it does nothing
+ *   guard   so many times a pet of the partner stays with 1 health instead of falling, as long as this one stands
  */
 export const PETS = {
   cinderpaw: { type: 'fire', tier: 0, atk: 3, hp: 5, can: { warm: 2 } },
@@ -63,16 +77,30 @@ export const PETS = {
   twigator: { type: 'leaf', tier: 1, atk: 3, hp: 5, can: { ambush: 3 } },
   fusling: { type: 'fire', tier: 1, atk: 4, hp: 3, can: { boom: 3 } },
   embercrow: { type: 'sky', tier: 1, atk: 3, hp: 4, can: { visit: 1 } },
+  nuggoink: { type: 'stone', tier: 1, atk: 4, hp: 4, can: { sold: 1 } },
+  berribat: { type: 'dark', tier: 1, atk: 2, hp: 5, can: { fruit: 1 } },
+  bulbug: { type: 'spark', tier: 1, atk: 2, hp: 5, can: { glow: 1 } },
+  dambino: { type: 'water', tier: 1, atk: 2, hp: 6, can: { dam: 3 } },
   inkpip: { type: 'water', tier: 2, atk: 4, hp: 8, can: { ink: 1 } },
   snaplet: { type: 'leaf', tier: 2, atk: 5, hp: 8, can: { gourmet: 1 } },
   kilnling: { type: 'stone', tier: 2, atk: 4, hp: 8, can: { bake: 2 } },
   nebkit: { type: 'dark', tier: 2, atk: 8, hp: 4, can: { lives: 1 } },
   voltray: { type: 'sky', tier: 2, atk: 7, hp: 7, can: { arc: 4 } },
+  emberant: { type: 'fire', tier: 2, atk: 6, hp: 5, can: { rally: 2 } },
+  pinecurl: { type: 'leaf', tier: 2, atk: 4, hp: 8, can: { curl: 3 } },
+  brrdling: { type: 'water', tier: 2, atk: 4, hp: 9, can: { huddle: 2 } },
+  fuzzap: { type: 'spark', tier: 2, atk: 5, hp: 6, can: { rev: 2 } },
+  dawnling: { type: 'sky', tier: 2, atk: 4, hp: 7, can: { dawn: 1 } },
   narlet: { type: 'water', tier: 3, atk: 5, hp: 8, can: { freeze: 8 } },
   coilbit: { type: 'spark', tier: 3, atk: 7, hp: 10, can: { charge: 2 } },
   tockling: { type: 'dark', tier: 3, atk: 6, hp: 9, can: { evening: 2 } },
   voidling: { type: 'dark', tier: 3, atk: 12, hp: 12, can: { feast: 4 } },
   prismite: { type: 'stone', tier: 3, atk: 6, hp: 9, can: { prism: 1 } },
+  peaglow: { type: 'sky', tier: 3, atk: 6, hp: 9, can: { dazzle: 2 } },
+  flickeleon: { type: 'spark', tier: 3, atk: 7, hp: 9, can: { mimic: 1 } },
+  sprunk: { type: 'leaf', tier: 3, atk: 5, hp: 14, can: { shade: 3 } },
+  hearthpup: { type: 'fire', tier: 3, atk: 8, hp: 10, can: { guard: 1 } },
+  flamselfly: { type: 'fire', tier: 3, atk: 7, hp: 7, can: { dive: 5 } },
 };
 export const IDS = Object.keys(PETS);
 export const isPet = (id) => typeof id === 'string' && Object.hasOwn(PETS, id);
@@ -88,8 +116,8 @@ export const MAX = STEPS[2];
 export const RIPE = 2;              // so much attack and health does a last form gain with every further match. Any other match gives one of each
 export const formOf = (steps) => (steps >= STEPS[2] ? 3 : steps >= STEPS[1] ? 2 : 1);
 /** What a pet can do counts so many times in each form. What it gives every evening counts more: whoever has looked after it for so long wants to see a giant. */
-export const TIMES = [0, 1, 2, 3], LATE = [0, 1, 3, 5];
-export const timesOf = (key, form) => (['bloom', 'hoard', 'evening'].includes(key) ? LATE : TIMES)[form];
+export const TIMES = [0, 1, 2, 3], LATE = [0, 1, 3, 5], GLOW = [0, 1, 2, 1];
+export const timesOf = (key, form) => (['bloom', 'hoard', 'evening'].includes(key) ? LATE : key === 'glow' ? GLOW : TIMES)[form];
 /** What an evolution gives on top, in attack and in health: into the second form, into the last one. */
 export const EVOLVE = [0, 0, 2, 5];
 /** The steps of a pet from an egg that somebody's second or last form has brought. */

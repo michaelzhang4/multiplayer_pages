@@ -18,45 +18,53 @@ import { DAYS } from './logic.js';
 import { BEATS, PETS, RELICS, RULES, WILD, formOf } from './roster.js';
 import { between, timed } from './tween.js';
 
-const KINDS = ['jab', 'arc', 'spear', 'rocket', 'freeze', 'boom', 'pierce', 'twice'];  // not the hit of whoever stands in front
+const KINDS = ['jab', 'arc', 'spear', 'dive', 'rocket', 'freeze', 'boom', 'pierce', 'twice'];  // not the hit of whoever stands in front
 const BLOCKS = ['shell', 'lid', 'mirror', 'fireproof'];                     // nothing comes through
 const SOUND = { fire: 'flame', water: 'splash', leaf: 'slash', spark: 'zap', stone: 'crunch', sky: 'whoosh', dark: 'crunch' };
 // What made a hit larger or smaller, as a small picture beside the number: the most surprising one first
-const WHY = [['duck', ['duck']], ['triple', ['hoof', 'stone']], ['kite', ['kite']], ['ambush', ['bush']], ['cap', ['shield', 'stone']], ['anchor', ['anchor']], ['scales', ['shield', 'water']]];
+const WHY = [['duck', ['duck']], ['triple', ['hoof', 'stone']], ['kite', ['kite']], ['ambush', ['bush']], ['cap', ['shield', 'stone']], ['anchor', ['anchor']], ['huddle', ['floe']], ['scales', ['shield', 'water']]];
 const TYPE_OF = { quake: 'stone', rockdrum: 'stone', lightning: 'spark', jar: 'spark', lavalamp: 'fire' };
-const AFTER = new Set(['gain:feast', 'rule:hunt', 'boom', 'rise', 'stays', 'fall']); // what comes of a fall
+const AFTER = new Set(['gain:feast', 'gain:rally', 'gain:curl', 'rule:hunt', 'boom', 'rise', 'stays', 'fall']); // what comes of a fall
 const MEANWHILE = new Set(['relic:torch', 'relic:kite', 'rule:rain']);               // small things that happen while the next one jumps to the front
+const ECHO = ['rev', 'shade'];                                              // what the one behind gets out of a hit: shown with the clash itself
 const STILL = { x: 0, y: 0, r: 0, sx: 1, sy: 1 };
+const keyOf = (s) => [s.t, s.key ?? s.rule ?? s.relic ?? s.why].filter(Boolean).join(':');
+const afterFall = (s) => AFTER.has(s.t) || AFTER.has(keyOf(s));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const pc = (v) => `${(v * 100).toFixed(2)}%`;
 const posed = (k) => `translate(${pc(k.x)}, ${pc(k.y)}) rotate(${k.r.toFixed(2)}deg) scale(${k.sx.toFixed(3)}, ${k.sy.toFixed(3)})`;
 const cast = (k) => `translate(${pc(k.x / 0.72)}) scale(${clamp(1 + k.y * 0.9, 0.35, 1.2).toFixed(3)})`; // the shadow stays on the ground
 
-const petOf = (p, seat) => ({ u: p.u, id: p.id, kind: 'pet', form: formOf(p.steps), type: PETS[p.id].type, as: p.as ?? null, seat, atk: p.atk, hp: p.hp, most: p.hp, nut: p.nut ?? 0, shell: 0 });
+const petOf = (p, seat) => ({ u: p.u, id: p.id, kind: 'pet', form: formOf(p.steps), type: PETS[p.id].type, as: p.as ?? null, seat, atk: p.atk, hp: p.hp, most: p.hp, nut: p.nut ?? 0, shell: 0, pearl: 0, like: null });
 /** The truth, as the log tells it. */
 function openBook(battle) {
   const all = new Map(), at = { pets: [[], []], foes: [[], []] }, { together, boards } = battle.foes;
   battle.lines.forEach((line, seat) => line.slice(0, PLACES).forEach((p) => { all.set(p.u, petOf(p, seat)); at.pets[seat].push(p.u); }));
-  boards.forEach((board, b) => board.forEach((m) => { if (!all.has(m.u)) all.set(m.u, { u: m.u, id: m.id, kind: 'wild', form: 1, type: WILD[m.id].type, as: null, seat: -1, atk: m.atk, hp: m.hp, most: m.hp, nut: 0, shell: 0, big: together }); if (!together) at.foes[b].push(m.u); }));
+  boards.forEach((board, b) => board.forEach((m) => { if (!all.has(m.u)) all.set(m.u, { u: m.u, id: m.id, kind: 'wild', form: 1, type: WILD[m.id].type, as: null, seat: -1, atk: m.atk, hp: m.hp, most: m.hp, nut: 0, shell: 0, pearl: 0, like: null, big: together }); if (!together) at.foes[b].push(m.u); }));
   const used = new Map(), use = (seat, id) => used.set(`${seat}.${id}`, (used.get(`${seat}.${id}`) ?? 0) + 1);
   return {
     all, at, big: together ? boards[0][0].u : null,
     /** Which relics have done what they can do once or twice in each battle. */
     get spent() { return [...used].filter(([key, n]) => n >= RELICS[key.slice(2)]).map(([key]) => key); },
+    /** Somebody copies the pet ahead of it. That one may be a copy itself, so: from whom it really comes, { id, form }. */
+    model({ by, like }) { const line = at.pets.find((us) => us.includes(by)) ?? [], from = line.slice(0, line.indexOf(by)).findLast((u) => all.get(u).id === like); return { id: like, form: all.get(from)?.form ?? 1 }; },
     apply(step) {
       for (const { to, n, how = [] } of step.hits ?? []) {
         const x = all.get(to);
         if (!x) continue;
         x.hp -= n;
-        if (how.includes('shell') || how.includes('pearl')) x.shell--;
+        if (how.includes('shell')) x.shell--;
+        if (how.includes('pearl')) x.pearl--;
         if (how.includes('nut')) x.nut--;
         if (how.includes('lid')) use(x.seat, 'lid');
         if (how.includes('mirror') && x.seat >= 0) use(x.seat, 'mirror');
       }
       for (const g of step.gives ?? []) { const x = all.get(g.to); if (x) { x.atk += g.atk; x.hp += g.hp; x.most = Math.max(x.most, x.hp); } }
-      for (const n of step.units ?? []) all.set(n.u, { as: null, nut: 0, shell: 0, big: false, most: n.hp, kind: step.seat < 0 ? 'wild' : 'pet', seat: step.seat, ...all.get(n.u), ...n });
-      if (step.rule === 'shell') for (const u of step.who) all.get(u).shell = 1;
-      if (step.relic === 'pearl') for (const u of step.who) all.get(u).shell += RELICS.pearl;
+      for (const n of step.units ?? []) all.set(n.u, { as: null, nut: 0, shell: 0, pearl: 0, like: null, big: false, most: n.hp, kind: step.seat < 0 ? 'wild' : 'pet', seat: step.seat, ...all.get(n.u), ...n });
+      if (step.rule === 'shell') for (const u of step.who) all.get(u).shell = Math.max(1, all.get(u).shell);
+      if (step.key === 'curl') for (const u of step.who) all.get(u).shell++;
+      if (step.relic === 'pearl') for (const u of step.who) all.get(u).pearl += RELICS.pearl;
+      if (step.key === 'mimic') all.get(step.by).like = this.model(step);
       if (step.why === 'feather') use(step.seat, 'feather');
       if (step.t === 'stays') for (const u of step.who) all.get(u).hp = 1;
       if (step.t === 'fall') { for (const side of ['pets', 'foes']) at[side] = at[side].map((line) => line.filter((u) => !step.who.includes(u))); if (step.who.includes(this.big)) this.big = null; }
@@ -68,12 +76,21 @@ function openBook(battle) {
   };
 }
 
-/** What will come: where the blow falls that ends the fight, and which rules act after which clash. */
+/**
+ * What will come: where the blow falls that ends the fight, which rules act after which clash, what a clash brings to those behind (`echo`), and after which
+ * fall nobody stands up any more, so that whoever rolls itself up can roll on to its new place at once (`rolls`).
+ */
 function foresee(steps) {
-  const over = steps.at(-1)?.t === 'end', fall = over ? steps.findLastIndex((s) => s.t === 'fall') : -1, omens = new Map();
+  const over = steps.at(-1)?.t === 'end', fall = over ? steps.findLastIndex((s) => s.t === 'fall') : -1, omens = new Map(), echo = new Map(), rolls = new Set(), saves = new Map(), saved = new Map(), more = (map, s) => map.set(clash, [...(map.get(clash) ?? []), s]);
   let clash = -1;
-  steps.forEach((s, i) => { if (s.t === 'clash') clash = i; else if (s.t === 'rule' && !s.angry && clash >= 0) omens.set(clash, [...(omens.get(clash) ?? []), s.rule]); });
-  return { won: !!steps.at(-1)?.won, fall, blow: steps.slice(0, Math.max(0, fall)).findLastIndex((s) => s.hits?.length), omens, hero: steps[fall]?.by?.findLast((u) => u) ?? null, fallen: steps.flatMap((s) => (s.t === 'fall' ? s.who : [])) };
+  steps.forEach((s, i) => {
+    if (s.t === 'clash') clash = i;
+    else if (s.t === 'rule' && !s.angry && clash >= 0) more(omens, s.rule);
+    else if (s.t === 'gain' && ECHO.includes(s.key)) more(echo, s);
+    else if (s.key === 'guard') saves.set(s, s.by.map((u) => { const n = saved.get(u) ?? 0; saved.set(u, n + 1); return n; }));
+    else if (s.key === 'curl') { const next = steps.findIndex((x, k) => k > i && x.t === 'clash'); if (!steps.slice(i + 1, next < 0 ? undefined : next).some(afterFall)) rolls.add(i); }
+  });
+  return { won: !!steps.at(-1)?.won, fall, blow: steps.slice(0, Math.max(0, fall)).findLastIndex((s) => s.hits?.length), omens, echo, rolls, saves, hero: steps[fall]?.by?.findLast((u) => u) ?? null, fallen: steps.flatMap((s) => (s.t === 'fall' ? s.who : [])) };
 }
 
 let views = 0;
@@ -92,7 +109,7 @@ let views = 0;
 export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell = () => {}, onPace = () => {}, prefix = `pmb${++views}` }) {
   const arena = createArena({ stage, pace, me, nameFor, onUnit, prefix }), fx = createFx({ pace, layers: arena.layers, size: () => [arena.W, arena.H] });
   const { lines } = arena, { wait, run } = pace, U = (u) => arena.cast.get(u) ?? null, spot = arena.spot;
-  let book = null, ahead = null, battle = null, seen = new Map(), roared = false, done = false, asked = 0, stopped = false; // roared: the boss has, and its rule is stronger now. done: the whole fight has been shown
+  let book = null, ahead = null, battle = null, seen = new Map(), roared = false, done = false, asked = 0, stopped = false, shown = new Set(); // shown: steps of the log that have been seen together with the one before. roared: the boss has, and its rule is stronger now. done: the whole fight has been shown
 
   // ---------------------------------------------------------------- the two of us
 
@@ -192,7 +209,9 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     return h.strong && by.as && !BEATS[by.type].includes(to.type) && BEATS[by.as].includes(to.type) ? by.as : by.type;
   }
   const strongSize = (size, w) => clamp(size * 0.17, w < arena.m.one * 0.6 ? 13 : 18, 44);
-  const above = (s, size) => ({ x: clamp(s.x, size * 0.3, arena.W - size * 0.3), y: Math.max(22, s.y - s.w * 0.3) });
+  const sizeFor = (s) => Math.max(s.w, arena.m.one * 0.55);
+  /** Where its numbers begin to rise: so low that they cover the attack and health of nobody who stands above. `rise`: so high they come. */
+  const above = (unit, s, size, rise = size * 0.34) => ({ x: clamp(s.x, size * 0.3, arena.W - size * 0.3), y: Math.max(22, s.y - s.w * 0.3, unit.big ? 0 : arena.roof(unit) + rise) });
 
   const blockOf = ({ how = [], n }) => BLOCKS.find((x) => how.includes(x) && !(x === 'mirror' && n)), sizeOfHit = (to, s) => (to.big ? arena.m.one * 1.2 : Math.max(s.w, arena.m.one * 0.6));
   function number(h, to, s, top, weight, tilt = 0) {
@@ -222,17 +241,22 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       fx.hit(type, here, { size: size * (small ? 0.75 : 1), weight: w, dir, strong: !!h.strong });
       if (how.includes('nut')) { to.nut--; acts.crack(to, here, size, dir); }
       if (how.includes('pearl')) acts.pearl(to, here, size, dir);
+      if (h.aid) acts.floe(h, here, size, dir);
       if (!quiet) { sound(w > 0.72 ? 'wham' : w > 0.42 ? 'thump' : 'hit'); sound(SOUND[type]); }
     }
-    const top = to.big ? { x: here.x, y: here.y - size * 0.34 } : above(s, size), more = to.pops = (to.pops ?? 0) + 1;
+    const said = h.strong && !block && (to.big || !to.called), weight = small ? Math.min(w, 0.35) : w, em = strongSize(size, s.w), gap = size * (0.36 + 0.21 * w);
+    const top = to.big ? { x: here.x, y: here.y - size * 0.34 } : above(to, s, size, said ? em + gap : size * (0.31 + 0.26 * weight)), more = to.pops = (to.pops ?? 0) + 1;
     later(700, () => { to.pops--; });
     if (more > 1) { top.x += (more % 2 ? -1 : 1) * dir * size * 0.36; top.y += size * 0.2; } // the next number beside the one that is still there
-    number(h, to, s, top, small ? Math.min(w, 0.35) : w, dir * 4 * w);
+    number(h, to, s, top, weight, dir * 4 * w);
     if (how.includes('duck') && !block) acts.duck(here, size, dir);
     if (how.includes('cap')) sound('clink');
     if (how.includes('anchor') && !quiet) sound('wham');
-    if (h.strong && !block) fx.word('Strong!', { x: clamp(top.x + dir * size * 0.04, 60, arena.W - 60), y: Math.max(20, top.y - size * (0.3 + 0.2 * w)) }, { size: strongSize(size, s.w), tone: type });
-    if (h.strong && !block) why(by, to);
+    if (said) { // once is enough for two hits in a row: the second word would cover the first number
+      to.called = true; later(700, () => { to.called = false; });
+      fx.word('Strong!', { x: clamp(top.x + dir * size * 0.04, 60, arena.W - 60), y: Math.max(20, top.y - gap) }, { size: em, tone: type });
+      why(by, to);
+    }
     bump(to.heart, 1.2 + 0.4 * w);
     if (!still) flinch(to, w, dir);
     angry(to);
@@ -248,20 +272,41 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       later(1200, () => { if (unit.told === n) unit.nums.classList.remove('is-told'); });
     }
   }
-  /** Somebody gains attack or health, or loses attack. */
-  function gain(g, { delay = 0 } = {}) {
+  /** What somebody gains or loses, in numbers above `at`. */
+  function amounts({ atk, hp }, at, size) {
+    const em = Math.max(17, size * 0.21), long = `${Math.max(Math.abs(atk), hp)}`.length, apart = atk && hp ? Math.max(size * 0.29, em * (0.86 + 0.21 * long)) : 0, edge = Math.max(size * 0.55, apart + em * 1.5), x = apart ? clamp(at.x, edge, arena.W - edge) : at.x;
+    if (atk) fx.pop(`${atk > 0 ? '+' : ''}${atk}`, { x: x - apart, y: at.y }, { kind: atk > 0 ? 'more' : 'less', size, weight: 0.12 });
+    if (hp) fx.pop(`+${hp}`, { x: x + apart, y: at.y + (apart ? size * 0.07 : 0) }, { kind: 'heal', size, weight: 0.12 });
+  }
+  /** Somebody gains attack or health, or loses attack. `mute`: its number is told elsewhere, see `gainAll`. */
+  function gain(g, { delay = 0, mute = false } = {}) {
     const to = U(g.to);
     if (!to) return;
     const go = () => {
-      const s = spot(to), size = Math.max(s.w, arena.m.one * 0.55), both = g.atk && g.hp, apart = both ? size * 0.26 : 0, top = above(s, size);
-      if (both) top.x = clamp(top.x, size * 0.52, arena.W - size * 0.52);
+      const s = spot(to), size = sizeFor(s);
       to.atk += g.atk; to.hp += g.hp;
       if (g.hp > 0) to.most = Math.max(to.most, to.hp);
       to.show();
-      if (g.atk) { fx.pop(`${g.atk > 0 ? '+' : ''}${g.atk}`, { x: top.x - apart, y: top.y }, { kind: g.atk > 0 ? 'more' : 'less', size, weight: 0.12 }); bump(to.sword); }
-      if (g.hp) { fx.pop(`+${g.hp}`, { x: top.x + apart, y: top.y + (both ? size * 0.07 : 0) }, { kind: 'heal', size, weight: 0.12 }); bump(to.heart); }
+      if (!mute) amounts(g, above(to, s, size), size);
+      if (g.atk) bump(to.sword);
+      if (g.hp) bump(to.heart);
     };
     due(delay, go);
+  }
+  /** Several gain the same at once. Neighbours who stand so close that their numbers would lie on each other are told once, all together. */
+  function gainAll(gives, { delay = 0, gap = 0 } = {}) {
+    const rows = [];
+    for (const [i, g] of gives.entries()) {
+      const s = spot(U(g.to)), row = rows.at(-1), last = row?.at(-1);
+      if (!s) continue;
+      if (last && last.g.atk === g.atk && last.g.hp === g.hp && Math.hypot(s.x - last.s.x, s.y - last.s.y) < sizeFor(s) * 1.15) row.push({ g, s, i }); else rows.push([{ g, s, i }]);
+    }
+    for (const row of rows) {
+      for (const { g, i } of row) gain(g, { delay: delay + i * gap, mute: row.length > 1 });
+      if (row.length < 2) continue;
+      const size = sizeFor(row[0].s) * 1.25, tops = row.map(({ g, s }) => above(U(g.to), s, size));
+      later(delay + row[row.length >> 1].i * gap, () => amounts(row[0].g, { x: (tops[0].x + tops.at(-1).x) / 2, y: Math.min(...tops.map((t) => t.y)) }, size));
+    }
   }
   /** The big one has lost half of its health: from now on it is angry, whatever heals it. */
   function angry(unit) {
@@ -275,7 +320,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   /** One board: the two first ones run into each other. What else belongs to it comes after it, one by one. */
   async function meet(b, hits, { miss, last = false }) {
     const own = (h) => U(h.by)?.kind === 'pet', plain = (h) => !KINDS.includes(h.how?.[0]) && !(own(h) && h.how?.[0] === 'mirror');
-    const strike = hits.find((h) => own(h) && plain(h)), answer = hits.find((h) => !own(h) && plain(h)), rest = hits.filter((h) => h !== strike && h !== answer);
+    const strike = hits.find((h) => own(h) && plain(h)), answer = hits.find((h) => !own(h) && plain(h)), others = hits.filter((h) => h !== strike && h !== answer), dives = others.filter((h) => h.how?.[0] === 'dive'), rest = others.filter((h) => !dives.includes(h));
     const p = U(strike?.by), e = U(strike?.to);
     if (!p || !e) { for (const h of hits) hurt(h); await wait(300); return; }
     const straight = answer?.to === p.u, awake = !miss.includes(e.u), w = Math.max(weigh(strike.n, e), straight ? weigh(answer.n, p) : 0), dash = e.big ? 150 : 110;
@@ -283,6 +328,8 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     const sp = spot(p), se = spot(e), side = e.big ? (b === me ? 1 : -1) : 0; // the big one looks up or down
     if (last) { mood('focus'); sound('drain'); }
     foretell(hits);
+    for (const h of dives) acts.soar(h, up + dash);
+    if (straight && !e.big) acts.brace(answer, up + dash);
     pose(p, [{ x: -0.1 - 0.09 * w, r: -4 - 6 * w, sx: 1.07, sy: 0.9 }], up);
     if (awake && straight) pose(e, [e.big ? { x: 0.05, r: side * 2, sx: 1.02, sy: 0.98 } : { x: 0.1 + 0.09 * w, r: 4 + 6 * w, sx: 1.07, sy: 0.9 }], up);
     if (e.big) e.art.look(side);
@@ -309,6 +356,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     if (e.big) {
       flinch(e, 0.12 + 0.3 * weigh(strike.n, e), 1);
       if (straight) {
+        acts.brace(answer, 200);
         await wait(110);
         pose(e, [{ x: -0.1, r: side * -5, sx: 1.05, sy: 0.97, at: 0.3, e: 'ease-in-out' }, {}], 420, { e: EASE.IN });
         await wait(90);
@@ -323,6 +371,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       if (awake && straight) back(e, strike.n, 1); else flinch(e, weigh(strike.n, e), 1);
     }
     if (!awake) acts.missed(e);
+    await acts.dive(dives);
     for (const h of rest) if (!(h.how[0] === 'twice' || h.how[0] === 'pierce')) await acts.follow(h, { p, e, reach, rise });
     if (answer && !straight && awake) await acts.leap(e, answer);
     for (const h of rest) if (h.how[0] === 'twice' || h.how[0] === 'pierce') await acts.follow(h, { p, e, reach, rise });
@@ -332,14 +381,15 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   // A fight that would take too long goes by faster after its first two clashes (by then one knows who does what), and so does a long beginning. The clash
   // after the roar takes its time again: one is still reading what is different now. What everything takes at normal speed, in ms: more than one hit on each
   // side and a jump to somebody else cost extra
-  const COST = { clash: 1500, extra: 360, leap: 620, fall: 850, walk: 2300, start: 1050, rule: 1000, help: 650, relic: 650, rise: 700, stays: 900, gain: 300, trick: 600, evening: 900, boom: 1500, roar: 900, end: 1600 }, LONG = 23000;
+  const COST = { clash: 1500, extra: 360, leap: 620, fall: 850, walk: 2300, start: 1050, rule: 1000, help: 650, relic: 650, rise: 700, stays: 900, gain: 300, trick: 600, evening: 900, boom: 1500, roar: 900, end: 1600, dive: 170 }, LONG = 23000;
+  const OWN = { 'rule:rain': 300, 'start:mimic': 800, 'gain:rev': 0, 'gain:shade': 0, 'gain:curl': 60, 'gain:rally': 560 }; // whatever takes another time than the others of its kind
   let tempo = 1, pressed = 1, opening = 1, early = 1, gentle = () => true; // gentle: does this beat take its time? For those `early` counts, for the others `pressed`
   const grind = new Map(); // a clash that is exactly like the one before -> how much faster it goes by, until something changes
   function cost(s) {
-    if (s.rule === 'rain' && !s.angry) return 300;
+    if (!s.angry && keyOf(s) in OWN) return OWN[keyOf(s)];
     if (s.t !== 'clash') return (COST[s.t] ?? 500) + (s.t === 'fall' && s.who.some((u) => book.all.get(u)?.big) ? 850 : 0);
     const wild = (h) => book.all.get(h.by)?.kind === 'wild';
-    return (COST.clash + s.hits.reduce((n, h) => n + (KINDS.includes(h.how?.[0]) ? COST.extra : wild(h) && !s.hits.some((x) => x.by === h.to && x.to === h.by) ? COST.leap : 0), 0)) / grind.get(s);
+    return (COST.clash + s.hits.reduce((n, h) => n + (h.how?.[0] === 'dive' ? COST.dive : KINDS.includes(h.how?.[0]) ? COST.extra : wild(h) && !s.hits.some((x) => x.by === h.to && x.to === h.by) ? COST.leap : 0), 0)) / grind.get(s);
   }
   function measure(steps, start) {
     const clashes = steps.flatMap((s, i) => (i >= start && s.t === 'clash' ? [i] : [])), before = Math.max(0, (clashes[0] ?? start) - start), third = clashes[2] ?? steps.length;
@@ -359,13 +409,13 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   const SHOW = {
     async clash(step, i) {
       say(`Clash ${step.n}`);
-      const omens = ahead.omens.get(i) ?? [], sides = [[], []], boards = [0, 1], final = ahead.blow === i;
+      const omens = ahead.omens.get(i) ?? [], echo = ahead.echo.get(i) ?? [], sides = [[], []], boards = [0, 1], final = ahead.blow === i;
       count(step.n);
       for (const rule of arena.rules.keys()) if (omens.includes(rule) && ruled(rule).every) acts.omen(rule);
       for (const h of step.hits) { const by = U(h.by), pet = by?.kind === 'pet' ? by : U(h.to), b = pet ? arena.boardOf(pet) : 0; sides[b ?? 0].push(h); }
       const last = boards.filter((b) => sides[b].length);
       // The very last blow is the last thing that is hit in it
-      for (const b of last) { await meet(b, sides[b], { miss: step.miss ?? [], last: final && b === last.at(-1) }); await wait(b === last.at(-1) ? (final ? 420 : 330) : 60); }
+      for (const b of last) { await meet(b, sides[b], { miss: step.miss ?? [], last: final && b === last.at(-1) }); acts.stir(echo, lines.pets[b]); await wait(b === last.at(-1) ? (final ? 420 : 330) : 60); }
       if (final) mood(lasting);
     },
     async fall({ who, by }, i) {
@@ -396,10 +446,11 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       if (later.has(u)) continue;
       if (had?.fresh && (had.id !== x.id || had.form !== x.form || had.big !== x.big)) arena.drop(had);
       const unit = U(u) ?? arena.make(x);
-      Object.assign(unit, { atk: x.atk, hp: x.hp, most: x.most, nut: x.nut, shell: x.shell, seat: x.seat, as: x.as, fresh: false });
+      Object.assign(unit, { atk: x.atk, hp: x.hp, most: x.most, nut: x.nut, shell: x.shell, pearl: x.pearl, seat: x.seat, as: x.as, fresh: false });
       unit.typed(x.type);
       unit.show();
       unit.cover();
+      unit.wear(x.like);
     }
     for (const side of ['pets', 'foes']) lines[side] = book.at[side].map((line) => line.map(U).filter(Boolean));
     lines.big = book.big ? U(book.big) : null;
@@ -407,7 +458,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   }
   /** After every beat: whatever its picture has left out. Places are taken when the next beat begins. */
   function settle() {
-    const wrong = book.here.find((u) => { const x = book.all.get(u), unit = U(u); return !unit || ['atk', 'hp', 'type', 'nut', 'shell'].some((k) => unit[k] !== x[k]); })
+    const wrong = book.here.find((u) => { const x = book.all.get(u), unit = U(u); return !unit || ['atk', 'hp', 'type', 'nut', 'shell', 'pearl'].some((k) => unit[k] !== x[k]) || unit.like?.id !== x.like?.id; })
       ?? (['pets', 'foes'].some((side) => book.at[side].some((line, b) => line.join() !== lines[side][b].map((x) => x.u).join())) || (book.big ?? null) !== (lines.big?.u ?? null) ? 'line' : null);
     if (!wrong) return;
     globalThis.__mp?.missed?.(wrong); // for the tests
@@ -435,7 +486,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       if (!here.has(unit)) {
         if (!ours.has(x.u)) continue; // a sprout
         if (unit) arena.drop(unit);
-        unit = arena.make({ ...x, hp: x.most, shell: 0, nut: 0 });
+        unit = arena.make({ ...x, hp: x.most, shell: 0, pearl: 0, nut: 0 });
         back.push(unit);
       }
       teams[x.seat].push(unit);
@@ -461,6 +512,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     for (const step of upTo) book.apply(step);
     fx.clear();
     owed.clear();
+    shown.clear();
     pace.hurry = tempo = 1;
     done = false;
     lasting = null;
@@ -488,14 +540,14 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   const banner = (cls, ms, ...inside) => { plate(cls, ms, arena.m.say, ...inside); return wait(ms); };
 
   const kit = {
-    arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, weigh, banner, plate, say, known, ruled,
+    arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, gainAll, weigh, banner, plate, say, known, ruled,
     get battle() { return battle; }, get ahead() { return ahead; }, get tempo() { return tempo; }, get lasting() { return lasting; },
     /** The light stays like this until the fight is over. */
     stay(name) { lasting = name; mood(name); },
     /** The boss has roared: its sign, its dots and the land change. */
     roared() { furnish(true); count(clashes, true); },
     /** What the log says about somebody, also when it is not on the stage right now. */
-    truth: (u) => book.all.get(u),
+    truth: (u) => book.all.get(u), model: (step) => book.model(step),
     reunite, regroup, story,
     ruleSign, RULE,
   };
@@ -504,15 +556,16 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   async function beat(step, i) {
     globalThis.__mp?.beat?.(step, i);
     both.step(i);
+    if (shown.has(step)) return;
     pace.hurry = tempo = step.t === 'roar' || step.angry ? 1 : (ahead.blow >= 0 && i >= ahead.blow) || gentle(i) ? early * (step.t === 'start' || step.t === 'evening' ? opening : 1) : Math.min(2.1, pressed * (grind.get(step) ?? 1));
-    const key = [step.t, step.key ?? step.rule ?? step.relic ?? step.why].filter(Boolean).join(':');
-    const closing = AFTER.has(key) || AFTER.has(step.t) || step.t === 'end' ? null : close();
-    if (!MEANWHILE.has(key)) await closing;
+    const rolls = ahead.rolls.has(i), closing = (afterFall(step) && !rolls) || step.t === 'end' ? null : close();
+    if (!rolls && !MEANWHILE.has(keyOf(step))) await closing;
     await (SHOW[step.t] ?? acts[step.t] ?? acts.other)(step, i);
     await closing;
     while (owed.size) await Promise.all(owed);
     pace.hurry = tempo;
     book.apply(step);
+    for (const s of ahead.echo.get(i) ?? []) { book.apply(s); shown.add(s); }
     for (const key of book.spent) arena.spend(key);
     settle();
   }
@@ -527,6 +580,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     await both.ask();
     const there = both.leap(0), start = there ?? 0;
     open(next, steps.slice(0, start));
+    acts.heads([...book.all.values()]).catch(() => {});
     ahead = foresee(steps);
     measure(steps, start);
     rested();
@@ -586,6 +640,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
         });
       }
       for (const unit of [...arena.cast.values()]) if (unit.fresh && !then.all.has(unit.u)) arena.drop(unit);
+      await inSpareTime(`${prefix} heads`, () => (over() ? null : acts.heads(who)));
       // And the bursts of everybody's type, as heavy as they may come
       const at = { x: arena.W / 2, y: arena.H / 2 }, sizes = [arena.m.one, ...(draft.foes.together ? [arena.m.one * 1.2] : [])];
       const jobs = fx.rehearse(() => {
@@ -624,8 +679,8 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     /** What is playing ends where it is. */
     cancel() { finish = null; both.over(); pace.drop(); pace.fight = false; fx.clear(); arena.shout.replaceChildren(); mood(null); rested(); },
     clear() { this.cancel(); arena.clear(); book = null; done = false; },
-    /** Somebody on the stage as it is right now, for its card: { u, id, form, type, as, seat, atk, hp, kind, angry }. angry: a boss that has roared. */
-    look(u) { const x = U(u); return x && { u: x.u, id: x.id, kind: x.kind, form: x.form, type: x.type, as: x.as, seat: x.seat, atk: x.atk, hp: Math.max(0, x.hp), angry: !!x.big && roared }; },
+    /** Somebody on the stage as it is right now, for its card: { u, id, form, type, as, seat, atk, hp, kind, angry, like }. angry: a boss that has roared. like: { id, form } of the pet that it has copied, or null. */
+    look(u) { const x = U(u); return x && { u: x.u, id: x.id, kind: x.kind, form: x.form, type: x.type, as: x.as, seat: x.seat, atk: x.atk, hp: Math.max(0, x.hp), angry: !!x.big && roared, like: x.like }; },
     /** So many things are in the air (for the tests). */
     get air() { return fx.out; },
     /** Where it is on the page: the square in which it is drawn. A beaten boss is there until `clear`. */

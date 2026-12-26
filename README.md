@@ -19,7 +19,7 @@ For two:
 - **Land the Plane**: two pilots, eight dice and 21 flights, and no talking once you have rolled.
 - **Metal Market**: collect six metals and sell them before the price drops.
 - **Monster Match**: match gems to power your two monsters, evolve each of them up to twice and win the battle. Each of the six arenas has a race of its own and asks for another plan.
-- **Packmates**: raise two teams of little creatures side by side, trade pets and relics, and win nine fights together, through the sea, the volcano and the sky. Three hearts for both.
+- **Packmates**: raise two teams side by side, out of 38 kinds of pets, trade pets and relics, and win nine fights together, through the sea, the volcano and the sky. Three hearts for both.
 
 With three or four people in the room, the games for two are closed until two are left.
 

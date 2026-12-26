@@ -34,6 +34,9 @@
 /* Marks that stay on somebody for a while */
 .g-packmates .pmb-mark { position: absolute; pointer-events: none; } .g-packmates .pmb-mark.is-ice { inset: -11% -8% -4%; } .g-packmates .pmb-mark.is-dizzy { left: 12%; right: 12%; top: -10%; height: 30%; } .g-packmates .pmb-mark.is-dizzy b { position: absolute; left: 36%; top: 50%; width: 28%; aspect-ratio: 1; margin-top: -14%; transform: translate(-125%, 5%); } .g-packmates .pmb-mark.is-dizzy b:nth-child(2) { transform: translate(0, -45%) scale(.75); } .g-packmates .pmb-mark.is-dizzy b:nth-child(3) { transform: translate(125%, 5%); }
 .g-packmates .pmb-mark.is-plaster { width: 24%; height: 24%; } .g-packmates .pmb-mark.is-kite { width: 40%; height: 40%; left: -4%; top: -28%; } .g-packmates .pmb-one.is-wild .pmb-mark.is-kite { left: auto; right: -4%; } .g-packmates .pmb-mark.is-anger { width: 24%; height: 24%; left: 10%; top: 4%; }
+/* Whom it has copied. While it waits, all of it is small, so this is larger */
+.g-packmates .pmb-mark.is-like { left: max(-8%, var(--edge, -99px)); top: 0; width: 38%; height: 38%; border: 3px solid var(--ink); border-radius: 50%; background: #fff8e6; } .g-packmates .pmb-one:not(.is-first) .pmb-mark.is-like { left: max(-20%, var(--edge, -999px)); top: -14%; width: 58%; height: 58%; border-width: 6px; }
+.g-packmates .pmb-mark.is-ball { inset: 2%; --a: #b7f28a; --b: #4fc562; --c: #1d7f58; }
 
 /* ---------------------------------------------------------------- numbers: the most important thing about everybody */
 .g-packmates .pmb-numbers { transition: opacity .2s; } .g-packmates .pmb.is-party .pmb-numbers { opacity: 0; }

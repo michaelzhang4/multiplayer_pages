@@ -1,6 +1,7 @@
 // Takes drawings into Packmates and checks them:   node dev/packmates-art.mjs <folder> [--dry]
 // Then it measures in a browser how much of its frame each one fills, and writes art/fill.js, so that everybody can be shown in the right size.
 // <folder>/pets/<id>.js   { base, evolved, final }  the six younger starters       ->  art/pets/<id>.js
+//                                                   the 14 youngest pets           ->  art/pets/<id>.1.js, <id>.2.js, <id>.3.js
 // <folder>/teens/<id>.js  { evolved }               the 18 older pets, second form  ->  art/pets/<id>.2.js
 // <folder>/forms/<id>.js  { final }                 the same, last form             ->  art/pets/<id>.3.js      (their first form is in Monster Match)
 // <folder>/wild/<id>.js   { draw }                                                 ->  art/wild/<id>.js
@@ -10,7 +11,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { CREATURES, OLD } from '../js/games/packmates/art/creatures.js';
+import { CREATURES, OLD, placeOf } from '../js/games/packmates/art/creatures.js';
+import { nameOf } from '../js/games/packmates/about.js';
 import { startServer } from './serve.mjs';
 
 const from = process.argv.slice(2).find((a) => !a.startsWith('--')), dry = process.argv.includes('--dry');
@@ -32,19 +34,30 @@ function faults(svg, size) {
 
 const jobs = Object.entries(CREATURES).filter(([id]) => id !== 'sprout').flatMap(([id, { kind, size }]) => {
   if (kind !== 'pet') return [{ id, size, source: `wild/${id}.js`, target: `wild/${id}.js`, forms: ['draw'] }];
-  if (!OLD.has(id)) return [{ id, size, source: `pets/${id}.js`, target: `pets/${id}.js`, forms: ['base', 'evolved', 'final'] }];
+  if (!OLD.has(id)) return [{ id, size, source: `pets/${id}.js`, target: `pets/${id}.js`, forms: ['base', 'evolved', 'final'], apart: placeOf(id)[2].length === 1 }];
   return [{ id, size, source: `teens/${id}.js`, target: `pets/${id}.2.js`, forms: ['evolved'] }, { id, size, source: `forms/${id}.js`, target: `pets/${id}.3.js`, forms: ['final'] }];
 });
+/** One form out of a drawing, as a file of its own. The markup is written out once with a prefix that is easy to find again. */
+const alone = (id, form, svg, names) => `// ${names?.[['base', 'evolved', 'final'].indexOf(form)] ?? id}, the ${{ base: 'first', evolved: 'second', final: 'last' }[form]} form of ${id}\nexport default { ${form}: (u) => \`${svg.replace(/[\\`]|\$(?=\{)/g, '\\$&').replaceAll('U1-', '${u}-')}\` };\n`;
 const taken = [], same = [], missing = [], wrong = [];
-for (const { id, size, source, target, forms } of jobs) {
+for (const { id, size, source, target, forms, apart } of jobs) {
   const file = resolve(from, source);
   if (!existsSync(file)) { missing.push(source); continue; }
-  const text = (await readFile(file, 'utf8')).replaceAll('\r\n', '\n'), old = existsSync(join(to, target)) ? await readFile(join(to, target), 'utf8') : '';
-  if (text === old) { same.push(id); continue; }
   const drawing = (await import(`${pathToFileURL(file).href}?${Date.now()}`)).default, bad = forms.flatMap((form) => (typeof drawing?.[form] === 'function' ? faults(drawing[form]('U1'), size).map((x) => `${form}: ${x}`) : [`no ${form}`]));
   if (bad.length) { wrong.push(`${source}  ${bad.join(', ')}`); continue; }
-  if (!dry) { await mkdir(join(to, target, '..'), { recursive: true }); await writeFile(join(to, target), text); }
-  taken.push(target);
+  const files = apart ? forms.map((form, i) => [`pets/${id}.${i + 1}.js`, alone(id, form, drawing[form]('U1'), drawing.names)]) : [[target, (await readFile(file, 'utf8')).replaceAll('\r\n', '\n')]];
+  if (drawing.names && String(drawing.names) !== String([1, 2, 3].map((form) => nameOf(id, form)))) console.log(`${id} is called ${drawing.names.join(', ')} by its artist, and ${[1, 2, 3].map((form) => nameOf(id, form)).join(', ')} in about.js`);
+  let fresh = 0;
+  for (const [name, text] of files) {
+    if (existsSync(join(to, name)) && (await readFile(join(to, name), 'utf8')) === text) continue;
+    fresh++;
+    if (!dry) { await mkdir(join(to, name, '..'), { recursive: true }); await writeFile(join(to, name), text); }
+  }
+  if (fresh) taken.push(files.map(([name]) => name).join(' ')); else same.push(id);
+  if (apart && !dry) for (const [i, form] of forms.entries()) { // the same drawing, wherever it is written
+    const again = (await import(`${pathToFileURL(join(to, `pets/${id}.${i + 1}.js`)).href}?${Date.now()}`)).default[form];
+    if (again('x9') !== drawing[form]('x9')) { console.error(`${id}, ${form}: the file in the game draws something else`); process.exitCode = 1; }
+  }
 }
 console.log(`${taken.length} taken${dry ? ' (not really)' : ''}: ${taken.join(' ') || '-'}\n${same.length} as before\n${missing.length} not there: ${missing.join(' ') || '-'}`);
 if (wrong.length) { console.log(`${wrong.length} WRONG, left out:\n  ${wrong.join('\n  ')}`); process.exitCode = 1; }

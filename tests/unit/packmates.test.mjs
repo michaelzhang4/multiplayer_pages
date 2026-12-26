@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
 import * as about from '../../js/games/packmates/about.js';
-import { fight } from '../../js/games/packmates/fight.js';
+import { fight, mimicOf } from '../../js/games/packmates/fight.js';
 import { nearly } from '../../js/games/packmates/moments/awards.js';
 import { DAYS, GOLD, LEVELS, NEST, NO_ROOM, OFFER, PLACES, PRICE, PURSE, ROLL, ROOM, STAR, STOCK, canMatch, floorOf, foesOf, heartsOf, isOver, kindsOf, reduce, setup, stock, view } from '../../js/games/packmates/logic.js';
 import {
@@ -16,8 +16,8 @@ import { vetted } from '../../js/games/packmates/vet.js';
 
 const freeze = (x) => { if (x && typeof x === 'object' && !Object.isFrozen(x)) { Object.freeze(x); Object.values(x).forEach(freeze); } return x; };
 const act = (s, seat, a) => reduce(freeze(s), a, { seat, now: 0 });
-/** The action has to count. */
-const ok = (s, seat, a) => { const next = act(s, seat, a); assert.notEqual(next, s, `refused: ${JSON.stringify(a)}`); return next; };
+/** The action has to count, and a page that has only got the state as text and goes on from there must come to the same. */
+const ok = (s, seat, a) => { const next = act(s, seat, a); assert.notEqual(next, s, `refused: ${JSON.stringify(a)}`); assert.deepEqual(reduce(JSON.parse(JSON.stringify(s)), a, { seat }), next); return next; };
 /** It must not, and the state is the very same object. */
 const no = (s, seat, a, why) => assert.equal(act(s, seat, a), s, why ?? JSON.stringify(a));
 
@@ -508,6 +508,122 @@ test('Squoak (hoard): keeps coins for tomorrow, and grows for each', () => {
   assert.deepEqual(evening([pet('squoak'), pet('squoak', 1, 1, { steps: MAX })], 2).map((g) => g.atk), [1, 1], 'a coin is kept only once');
 });
 
+test('Nuggoink (sold): whoever sells it gets coins on top, and the partner as many at the same moment', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.nuggoink.can.sold * form, pig = pet('nuggoink', 4, 4, { steps });
+    for (const row of [[pig], [plain(1, 1), pig], [plain(1, 1), plain(1, 1), plain(1, 1), plain(1, 1), pig]]) for (const seat of [0, 1]) { // the first, the second, and one that rests
+      const s = camp(...(seat ? [{ gold: 5 }, { line: row, gold: 0 }] : [{ line: row, gold: 0 }, { gold: 5 }])), next = ok(s, seat, { type: 'sell', u: pig.u });
+      assert.deepEqual([next.teams[seat].gold, next.teams[1 - seat].gold, line(next, seat).length], [form + n, 5 + n, row.length - 1]);
+      assert.deepEqual(did(next), [{ by: pig.u, gold: n, seat }, { by: pig.u, gold: n, seat: 1 - seat }]);
+      assert.deepEqual(vetted(next).log.at(-1).did, did(next));
+      no(s, 1 - seat, { type: 'sell', u: pig.u }, 'only whoever has it');
+    }
+  }
+  // Now there is something to spend: nobody is ready any more, and whoever has asked for a coin has got one
+  const pig = pet('nuggoink'), s = camp({ line: [pig, pet('finlet')], gold: 0 }, { gold: 0 }), asks = (u) => ok(ok(s, 1, { type: 'please', u }), 1, { type: 'ready', on: true, morning: 1 }), sold = (x) => ok(x, 0, { type: 'sell', u: pig.u }).teams[1];
+  assert.deepEqual([sold(asks('coin')).ready, sold(asks('coin')).wish, sold(asks(line(s, 0)[1].u)).wish], [false, null, line(s, 0)[1].u]);
+  const both = [{ type: 'sell', u: pig.u }, { type: 'ready', on: true, morning: 1 }];
+  assert.deepEqual([[0, 1], [1, 0]].map((order) => order.reduce((x, i) => ok(x, i, both[i]), s).teams.map((t) => [t.gold, t.ready])), [[[2, false], [1, true]], [[2, false], [1, false]]], 'at the same moment: the coins come in any order');
+  // It is a gift of the pet, not of the player, so nothing that waits for something from the partner does its part
+  const bottle = ok(camp({ line: [pet('nuggoink')], relics: ['bottle'], gold: 0 }, { line: [pet('snipkin')], gold: 0 }), 0, { type: 'sell', u: `p90.0.0.${serial - 1}` });
+  assert.deepEqual([bottle.teams.map((t) => t.gold), bottle.teams[0].relics[0].used, bottle.tally[0].gifts.coin], [[2, 1], false, 0]);
+  // An egg does not tell who is in it, and other pets bring what they always did
+  const egg = camp({ line: [pet('snipkin')], eggs: [goods('nuggoink')], gold: 0 }, { gold: 0 });
+  for (const u of [egg.teams[0].shop.eggs[0].u, line(egg, 0)[0].u]) assert.deepEqual([ok(egg, 0, { type: 'sell', u }).teams.map((t) => t.gold), did(ok(egg, 0, { type: 'sell', u }))], [[1, 0], []]);
+});
+
+test('Berribat (fruit): when it comes over, the pet ahead of it there eats berries', () => {
+  for (const [steps, form] of forms) {
+    const bat = pet('berribat', 1, 1, { steps }), n = PETS.berribat.can.fruit * form, four = ['finlet', 'sporling', 'foalm', 'tockling'].map((id) => pet(id, 1, 1));
+    for (let at = 0; at <= 4; at++) { // the last one is the place to rest
+      const s = ok(camp({ line: [pet('lapup', 1, 1), bat] }, { line: four }), 0, { type: 'move', u: bat.u, seat: 1, at });
+      assert.deepEqual(line(s, 1).map(body), Array.from({ length: 5 }, (_, i) => (i === at - 1 ? [1 + n, 1 + n] : [1, 1])), `at ${at}: the one ahead and nobody else`);
+      assert.deepEqual(did(s), at ? Array(n).fill({ by: bat.u, to: four[at - 1].u, atk: 1, hp: 1 }) : [], 'one berry after the other, and nobody ahead means nothing');
+      assert.deepEqual(body(line(s, 0)[0]), [1, 1], 'nobody at home gets anything');
+    }
+  }
+  // Whoever goes over is what counts, also when it becomes one with a twin there. So it brings what its own card has said
+  const [large, small, first] = [pet('berribat', 9, 9, { steps: STEPS[1] }), pet('berribat', 1, 1), pet('finlet', 1, 1)], onto = (comes, there) => ok(camp({ line: [comes] }, { line: [first, there] }), 0, { type: 'move', u: comes.u, onto: there.u });
+  assert.deepEqual([onto(small, large), onto(large, small)].map((s) => body(line(s, 1)[0])), [[2, 2], [3, 3]]);
+  assert.deepEqual(did(onto(small, large)).at(-1), { by: large.u, to: first.u, atk: 1, hp: 1 }, 'the one that is left there has brought it');
+  // From the shop, from the beach, and never inside its own line
+  const s = camp({ line: [pet('lapup', 1, 1), pet('berribat', 1, 1)], pets: ['berribat'] }, { line: [first] }, { beach: goods('berribat') });
+  for (const u of [shop(s, 0, 'berribat'), s.beach.u]) assert.deepEqual([[1, 1], [0, 1]].map(([seat, at]) => body(line(ok(s, 0, { type: 'buy', u, seat, at }), seat)[0])), [[2, 2], [1, 1]]);
+  assert.deepEqual(line(ok(s, 0, { type: 'move', u: line(s, 0)[1].u, seat: 0, at: 0 }), 0).map(body), [[1, 1], [1, 1]]);
+});
+
+test('the berries of Berribat are berries like any other: Snaplet is hungry for the first one, and Kilnling adds something once a day', () => {
+  for (const [steps, form] of forms) {
+    const bat = pet('berribat', 1, 1, { steps }), [gourmet, cook] = [pet('snaplet', 10, 10), pet('kilnling', 1, 1)], n = PETS.berribat.can.fruit * form, more = PETS.snaplet.can.gourmet, bake = PETS.kilnling.can.bake;
+    let s = ok(camp({ line: [bat], foods: ['berry'] }, { line: [gourmet, cook] }), 0, { type: 'move', u: bat.u, seat: 1, at: 1 });
+    assert.deepEqual(line(s, 1).map((p) => [...body(p), p.used]), [[10 + n + more, 10 + n + more + bake, true], [1, 1, false], [1, 1, true]]);
+    assert.deepEqual(did(s).slice(0, 2), [{ by: bat.u, to: gourmet.u, atk: 1 + more, hp: 1 + more }, { by: cook.u, to: gourmet.u, atk: 0, hp: bake }]);
+    s = ok(s, 0, { type: 'feed', u: shop(s, 0, 'berry'), to: gourmet.u });
+    assert.deepEqual(body(line(s, 1)[0]), [11 + n + more, 11 + n + more + bake], 'then it is full, and the oven is cold');
+  }
+  // Whoever has eaten already gets the plain berry. And the crab still finds its coin for the guest
+  const [full, bat] = [pet('snaplet', 5, 5, { used: true }), pet('berribat', 1, 1)], s = ok(camp({ line: [bat] }, { line: [full, pet('snipkin')], gold: 0 }), 0, { type: 'move', u: bat.u, seat: 1, at: 1 });
+  assert.deepEqual([body(line(s, 1)[0]), s.teams[1].gold, s.tally[0].gifts], [[6, 6], PETS.snipkin.can.coins, { pet: 1, coin: 0, food: 0, relic: 0 }]);
+});
+
+test('Berribat in a swap: it brings its berries to whoever stands ahead of its new place, on both sides', () => {
+  const [mine, yours] = [pet('berribat', 1, 1), pet('berribat', 1, 1, { steps: MAX })], [a, b] = [pet('finlet', 1, 1), pet('sporling', 1, 1)];
+  const s = ok(ok(camp({ line: [a, mine] }, { line: [b, yours] }), 0, { type: 'offer', u: mine.u, for: yours.u }), 1, { type: 'swap', u: yours.u, for: mine.u });
+  assert.deepEqual([0, 1].map((seat) => line(s, seat).map((p) => [p.u, ...body(p)])), [[[a.u, 4, 4], [yours.u, 1, 1]], [[b.u, 2, 2], [mine.u, 1, 1]]]);
+});
+
+test('Bulbug (glow): when it evolves, all the others on both sides grow, by what its card has said before', () => {
+  const crowd = () => [['finlet', 'sporling', 'foalm'], ['lapup', 'tockling', 'embercrow', 'nebkit', 'snipkin']].map((ids) => ids.map((id) => pet(id, 1, 1))), grew = (s, but) => s.teams.flatMap((t) => t.line).filter((p) => p.u !== but.u).map(body);
+  assert.deepEqual([1, 2, 3].map((form) => power({ id: 'bulbug', steps: STEPS[form - 1] }, 'glow')), [1, 2, 1]);
+  for (const seat of [0, 1]) for (const [steps, n, eggs] of [[0, 0, 0], [STEPS[1] - 1, 1, 1], [STEPS[1], 0, 0], [MAX - 1, 2, 1], [MAX, 1, 0]]) {
+    const bug = pet('bulbug', 5, 5, { steps }), lines = crowd();
+    lines[0].splice(1, 0, bug);
+    const base = camp({ line: lines[0], pets: ['bulbug'], foods: ['honey'], gold: 9 }, { line: lines[1], pets: ['bulbug'], foods: ['honey'], gold: 9 }); // five there, so one of them rests
+    for (const s of [ok(base, seat, { type: 'buy', u: shop(base, seat, 'bulbug'), onto: bug.u }), ok(base, seat, { type: 'feed', u: shop(base, seat, 'honey'), to: bug.u })]) {
+      assert.deepEqual(grew(s, bug), Array(8).fill([1 + n, 1 + n]), `${steps} matches, from seat ${seat}`);
+      assert.deepEqual(did(s).filter((g) => g.by === bug.u && g.to), n ? lines.flat().filter((p) => p !== bug).map((p) => ({ by: bug.u, to: p.u, atk: n, hp: n })) : []);
+      assert.deepEqual([s.teams[1].shop.eggs.length, line(s, 0)[1].steps], [eggs, Math.min(MAX, steps + 1)]);
+      assert.deepEqual(vetted(s).log.at(-1).did, did(s));
+    }
+  }
+  // The new form comes first, then the light, then the egg
+  const bug = pet('bulbug', 5, 5, { steps: 1 }), s = ok(camp({ line: [bug, pet('finlet', 1, 1)], foods: ['honey'] }), 0, { type: 'feed', u: `f91.0.0.${serial}`, to: bug.u });
+  assert.deepEqual(did(s).map((g) => g.form ?? (g.egg ? 'egg' : g.by)), ['honey', 2, bug.u, 'egg']);
+});
+
+test('Bulbug: two that become one glow once, whichever of them had come further, and on whichever side', () => {
+  const after = (a, b) => { const [stays, comes, first] = [pet('bulbug', 5, 5, { steps: a }), pet('bulbug', 5, 5, { steps: b }), pet('finlet', 1, 1)], s = ok(camp({ line: [comes, first] }, { line: [stays] }), 0, { type: 'move', u: comes.u, onto: stays.u }); return [line(s, 0)[0].atk - 1, line(s, 1)[0].steps, s.teams[0].shop.eggs.length]; };
+  assert.deepEqual([[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => after(a, b)), [[0, 1, 0], [1, 2, 1], [1, 2, 1], [1, 3, 1]], 'to the second form');
+  assert.deepEqual([[4, 0], [0, 4], [2, 2], [1, 4]].map(([a, b]) => after(a, b)), Array(4).fill([2, MAX, 1]), 'to the last one');
+  assert.deepEqual([[MAX, 0], [0, MAX], [MAX, 4], [4, MAX]].map(([a, b]) => after(a, b)), Array(4).fill([1, MAX, 0]), 'with a last one: a further match');
+  assert.deepEqual(after(2, 0), [0, 3, 0], 'and a match that brings no new form is nothing special');
+});
+
+test('Dawnling (dawn): every morning the partner of its side finds coins, after a fight that was won and after one that was lost', () => {
+  const strong_ = (more) => ({ line: [plain(9e3, 9e3), ...more] }), weak = (more) => ({ line: [plain(1, 1), ...more], gold: 0 });
+  for (const [steps, form] of forms) for (const seat of [0, 1]) {
+    const n = PETS.dawnling.can.dawn * form, bird = pet('dawnling', 1, 1, { steps }), rests = [plain(1, 1), plain(1, 1), plain(1, 1), bird];
+    for (const row of [[bird], rests]) {
+      const sides = (make) => (seat ? [make([]), make(row)] : [make(row), make([])]);
+      const won = ready(camp(...sides(strong_))), next = take(won, 'honey', 'soup'), lost = ready(camp(...sides(weak)));
+      assert.deepEqual([won.phase, won.teams.map((t) => t.gold)], ['spoils', [0, 0]], 'not before the morning');
+      for (const s of [next, lost]) {
+        assert.deepEqual([s.phase, s.morning, s.teams[seat].gold, s.teams[1 - seat].gold], ['camp', 2, GOLD, GOLD + n]);
+        assert.deepEqual(did(s), [{ by: bird.u, gold: n, seat: 1 - seat }], 'and the page can show where they come from');
+        assert.deepEqual(vetted(s).log.at(-1).did, did(s));
+      }
+    }
+  }
+  // Several of them all bring something, on top of everything else. The side on which it stands in the morning counts, not whose shop it was from
+  const [a, b, c] = [pet('dawnling'), pet('dawnling', 1, 1, { steps: MAX }), pet('dawnling')], s = camp({ line: [plain(9e3, 9e3), a, b], relics: ['piggy'] }, { line: [plain(9e3, 9e3), c] });
+  const quiet = take(ready(s), 'honey', 'soup'), moved = take(ready(ok(s, 0, { type: 'move', u: b.u, seat: 1, at: 0 })), 'honey', 'soup'), swapped = take(ready(ok(ok(s, 0, { type: 'offer', u: b.u, for: c.u }), 1, { type: 'swap', u: c.u, for: b.u })), 'honey', 'soup'), sold = take(ready(ok(s, 0, { type: 'sell', u: b.u })), 'honey', 'soup');
+  assert.deepEqual([quiet, moved, swapped, sold].map((x) => x.teams.map((t) => t.gold - GOLD)), [[RELICS.piggy + 1, 4], [RELICS.piggy + 4, 1], [RELICS.piggy + 3, 2], [RELICS.piggy + 1, 1]]);
+  assert.deepEqual(did(quiet), [{ by: c.u, gold: 1, seat: 0 }, { by: a.u, gold: 1, seat: 1 }, { by: b.u, gold: 3, seat: 1 }]);
+  // The end of a run has no morning
+  const last = ready(camp({ line: [plain(1, 1), pet('dawnling')] }, { line: [plain(1, 1)] }, { hearts: 1 }));
+  assert.deepEqual([last.phase, last.teams.map((t) => t.gold), did(last)], ['over', [0, 0], []]);
+});
+
 // ---------------------------------------------------------------- what pets do in battle
 
 test('Fizzlet (rocket): when the battle begins, every wild one on its board is hurt', () => {
@@ -629,6 +745,222 @@ test('Sporling (spore): when it falls, a sprout stands up in its place', () => {
     assert.deepEqual([rise.by, rise.units, rise.order], [p.u, [{ u: `${p.u}s1`, id: 'sprout', form: 1, type: 'leaf', atk: n, hp: n }], [{ side: 'pets', board: 0, us: [`${p.u}s1`, next.u] }]]);
     assert.equal(clash(r, 2).hits[0].n, strong(n));
   }
+});
+
+test('Dambino (dam): when the battle begins, the first of both lines get health', () => {
+  for (const [steps, form] of forms) {
+    const beaver = pet('dambino', 1, 60, { steps }), mine = [plain(1, 60), beaver], theirs = [plain(1, 60), plain(1, 60)], n = PETS.dambino.can.dam * form;
+    assert.deepEqual(told(split([mine, theirs], [[rock(1, 50)], [rock(1, 50)]]), 'start'), [{ t: 'start', key: 'dam', by: beaver.u, gives: [mine[0], theirs[0]].map((p) => ({ by: beaver.u, to: p.u, atk: 0, hp: n })) }]);
+  }
+  const alone = pet('dambino', 1, 60);
+  assert.deepEqual(told(split([[alone], []], [[rock(1, 50)], []]), 'start', 'dam')[0].gives, [{ by: alone.u, to: alone.u, atk: 0, hp: PETS.dambino.can.dam }], 'it can be the first one itself, and nobody has to be on the other side');
+});
+
+test('Peaglow (dazzle): when the battle begins, every enemy on both boards loses attack, but never all of it', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.peaglow.can.dazzle * form, bird = () => pet('peaglow', 1, FAR, { steps }), mine = bird(), foes = [[rock(n + 1, 90), rock(1, 90)], [rock(n + 5, 90), rock(n, 90)]], r = split([[mine], [plain(1, FAR)]], foes);
+    assert.deepEqual(told(r, 'start'), [{ t: 'start', key: 'dazzle', by: mine.u, gives: [[foes[0][0], n], [foes[1][0], n], [foes[1][1], n - 1]].filter(([, less]) => less).map(([m, less]) => ({ by: mine.u, to: m.u, atk: -less, hp: 0 })) }]);
+    assert.deepEqual(blows(r, 1, foes[1][0]), [[5]]);
+    const m = foe(2 * n + 7, FAR, 'pyrantula');
+    assert.deepEqual(blows(both([[bird()], [bird()]], m), 1, m), [[7], [7]], 'a big one stands on both boards and loses it once for each of them');
+  }
+  assert.deepEqual(told(split([[pet('peaglow', 1, 9)], []], [[rock(1, 5)], []]), 'start'), [], 'nothing left to take, nothing to tell');
+});
+
+test('Brrdling (huddle): every hit on the pet directly ahead of it does less, but never nothing, as long as it stands', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.brrdling.can.huddle * form, bird = () => pet('brrdling', 1, FAR, { steps }), first = plain(1, FAR), taken = (line, m = rock(20, FAR)) => clash(split([line, []], [[m], []]), 1).hits.filter((h) => h.by === m.u).map((h) => [h.n, ...(h.how ?? [])]);
+    const mine = bird(), m = rock(20, FAR);
+    assert.deepEqual(clash(split([[first, mine], []], [[m], []]), 1).hits.at(-1), { by: m.u, to: first.u, n: 20 - n, how: ['huddle'], aid: mine.u });
+    assert.deepEqual([taken([bird(), first]), taken([first, plain(1, FAR), bird()])], [[[20]], [[20]]], 'not for itself, and only for the one directly ahead');
+    assert.deepEqual([taken([first, bird()], rock(2, FAR)), taken([first, bird()], rock(1, FAR))], [[[1, 'huddle']], [[1]]]);
+    assert.deepEqual(taken([first, bird()], foe(20, FAR, 'voltigris')), [[20 - n, 'huddle'], [20 - n, 'twice', 'huddle']], 'every hit');
+    assert.deepEqual(taken([pet('finlet', 1, FAR), bird()]), [[20 - PETS.finlet.can.scales - n, 'scales', 'huddle']]);
+  }
+  const shark = foe(20, FAR, 'regattack'), r = split([[plain(1, FAR), pet('brrdling', 1, 20), plain(1, FAR)], []], [[shark], []]);
+  assert.deepEqual([blows(r, 1, shark)[0], blows(r, 2, shark)[0]], [[strong(20) - PETS.brrdling.can.huddle, 'huddle'], [strong(20)]], 'it has fallen');
+});
+
+test('Fuzzap (rev): each time the pet directly ahead of it hits in a clash, it gets attack and health', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.fuzzap.can.rev * form, hare = () => pet('fuzzap', 1, FAR, { steps }), mine = hare(), r = split([[plain(1, FAR), mine], []], [[rock(1, FAR)], []]);
+    assert.deepEqual(told(r, 'gain', 'rev')[0], { t: 'gain', key: 'rev', gives: [{ by: mine.u, to: mine.u, atk: n, hp: n }] });
+    assert.deepEqual(r.steps.slice(0, 6).map((e) => e.key ?? e.t), ['clash', 'rev', 'clash', 'rev', 'clash', 'rev']);
+    /** How many hits of the one ahead has it counted in the first clash? */
+    const heard = (line, relics = []) => { const [, next] = split([line, []], [[rock(1, FAR), rock(1, FAR)], []], { relics: [relics, []] }).steps; return next.key === 'rev' ? next.gives[0].atk / n : 0; }, some = (id) => pet(id, 1, FAR);
+    assert.deepEqual([heard([some('tindino'), hare()]), heard([some('voltray'), hare()])], [2, 2], 'a second hit is another one');
+    assert.deepEqual([heard([hare(), some('kilnling')]), heard([some('kilnling'), some('kilnling'), hare()])], [0, 0], 'nobody ahead, or somebody who only waits');
+    assert.deepEqual([heard([some('kilnling'), some('kilnling'), hare()], ['spear']), heard([some('kilnling'), some('flamselfly'), hare()]), heard([some('kilnling'), some('flamselfly'), hare()], ['spear'])], [1, 1, 2], 'whoever hits from the line counts');
+  }
+  const cat = foe(50, FAR, 'wispanther'), last = pet('fuzzap', 1, 5);
+  assert.deepEqual(told(split([[plain(1, FAR), last], []], [[cat], []]), 'gain', 'rev'), [], 'nothing saves it from the hit that comes at the same moment');
+});
+
+test('Elesprig (shade): each hit on it, the last one too, gives the pet directly behind it attack and health', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.sprunk.can.shade * form, trunk = (hp = FAR) => pet('sprunk', 1, hp, { steps }), next = plain(1, FAR), given = (r) => told(r, 'gain', 'shade').map((e) => e.gives.map((g) => [g.to, g.atk, g.hp]));
+    const mine = trunk(), r = split([[mine, next, plain(1, FAR)], []], [[rock(1, FAR)], []]);
+    assert.deepEqual(told(r, 'gain', 'shade')[0], { t: 'gain', key: 'shade', gives: [{ by: mine.u, to: next.u, atk: n, hp: n }] });
+    assert.deepEqual(given(split([[trunk(), next], []], [[foe(1, FAR, 'voltigris')], []]))[0], [[next.u, 2 * n, 2 * n]], 'two hits');
+    assert.deepEqual(given(split([[trunk(), next], []], [[rock(9, FAR)], []], { relics: [['lid'], []] }))[0], [[next.u, n, n]], 'a hit that does nothing is one as well');
+    const last = split([[trunk(1), next], []], [[rock(9, FAR)], []]);
+    assert.deepEqual(last.steps.slice(0, 3).map((e) => e.key ?? e.t), ['clash', 'shade', 'fall']);
+    assert.deepEqual([blows(last, 2, next), given(last).length], [[[1 + n]], 1]);
+    assert.deepEqual(given(split([[next, trunk()], []], [[foe(9, FAR, 'regattack')], []])), [], 'nobody stands behind it');
+  }
+});
+
+test('Flamselfly (dive): as long as it waits in line it hits the last enemy on its board, in every clash', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.flamselfly.can.dive * form, fly = () => pet('flamselfly', 3, FAR, { steps }), mine = fly(), foes = [rock(1, FAR), rock(1, FAR), foe(1, FAR, 'ottangle')], r = split([[plain(1, FAR), mine], [plain(1, FAR)]], [foes, [rock(1, FAR)]]);
+    assert.deepEqual([1, 2].map((k) => clash(r, k).hits.filter((h) => h.by === mine.u)), Array(2).fill([{ by: mine.u, to: foes[2].u, n: strong(n), how: ['dive'], strong: true }]), 'it is a hit, and Fire is strong against Leaf');
+    assert.deepEqual(blows(split([[mine, plain(1, FAR)], []], [foes, []]), 1, mine), [[3]], 'in front it hits like everybody else');
+    const m = foe(1, FAR, 'pyrantula'), two = [fly(), fly()], big = both(two.map((p) => [plain(1, FAR), p]), m);
+    assert.deepEqual(two.map((p) => clash(big, 1).hits.filter((h) => h.by === p.u).map((h) => [h.to, h.n])), Array(2).fill([[m.u, n]]), 'a big one is the last one, too');
+    assert.deepEqual(blows(split([[plain(1, FAR), mine], []], [[rock(1, FAR), rock(1, FAR)], []], { rules: ['shell'] }), 1, mine), [[0, 'dive', 'shell']]);
+  }
+  const fly = pet('flamselfly', 1, FAR), foes = [rock(1, FAR), rock(1, PETS.flamselfly.can.dive)], r = split([[plain(1, FAR), fly], []], [foes, []]);
+  assert.deepEqual([told(r, 'fall')[0], clash(r, 2).hits.find((h) => h.by === fly.u).to], [{ t: 'fall', who: [foes[1].u], by: [fly.u] }, foes[0].u]);
+});
+
+test('Emberant (rally): when it falls, all others in its line get attack and health', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.emberant.can.rally * form, ant = pet('emberant', 1, 1, { steps }), mine = [ant, plain(1, FAR), plain(1, FAR)], r = split([mine, [plain(1, FAR)]], [[rock(9, FAR)], [rock(1, FAR)]]);
+    assert.deepEqual(told(r, 'gain', 'rally'), [{ t: 'gain', key: 'rally', gives: mine.slice(1).map((p) => ({ by: ant.u, to: p.u, atk: n, hp: n })) }]);
+  }
+  assert.deepEqual(told(split([[pet('emberant', 1, 1)], []], [[rock(9, FAR)], []]), 'gain'), [], 'nobody is left');
+});
+
+test('Pinecurl (curl): each time the pet directly ahead of it falls it gets attack, and the next hit on it does nothing', () => {
+  for (const [steps, form] of forms) {
+    const n = PETS.pinecurl.can.curl * form, cone = () => pet('pinecurl', 2, FAR, { steps }), mine = cone(), m = rock(9, FAR), r = split([[plain(1, 1), mine], []], [[m], []]);
+    assert.deepEqual(told(r, 'gain', 'curl'), [{ t: 'gain', key: 'curl', gives: [{ by: mine.u, to: mine.u, atk: n, hp: 0 }], who: [mine.u] }]);
+    assert.deepEqual([blows(r, 2, mine), blows(r, 2, m), blows(r, 3, m)], [[[strong(2 + n)]], [[0, 'shell']], [[9]]]);
+    assert.deepEqual(split([[plain(1, 1), plain(1, FAR), cone()], []], [[rock(9, FAR)], []]).steps.slice(0, 3).map((e) => e.t), ['clash', 'fall', 'clash'], 'only for the one directly ahead');
+    const heir = cone(), twice = split([[plain(1, 1), plain(1, 1), heir], []], [[foe(9, FAR, 'regattack')], []]);
+    assert.deepEqual(told(twice, 'gain', 'curl').length, 1, 'two fall at once, and one of them was directly ahead');
+  }
+});
+
+test('Hearthpup (guard): the first of the partner\'s pets that would fall stay with 1 health, as long as it stands', () => {
+  for (const [steps, form] of forms) {
+    const dog = pet('hearthpup', 1, FAR, { steps }), [a, b] = [plain(1, 5), plain(1, 5)], r = split([[dog, plain(1, 5)], [a, b]], [[rock(1, FAR)], [rock(50, FAR)]]);
+    assert.deepEqual(told(r, 'stays'), Array(form).fill({ t: 'stays', key: 'guard', who: [a.u], by: [dog.u] }));
+    assert.deepEqual(told(r, 'fall').slice(0, 2).map((e) => e.who), [[a.u], [b.u]], 'and then no more');
+  }
+  const own = split([[plain(1, 1), pet('hearthpup', 1, FAR, { steps: MAX })], [plain(1, FAR)]], [[rock(9, FAR)], [rock(1, FAR)]]);
+  assert.deepEqual([told(own, 'stays').length, own.steps.some((e) => e.t === 'fall')], [0, true], 'it does nothing for its own team');
+  const tired = split([[pet('hearthpup', 1, 1, { steps: MAX })], [plain(1, 5)]], [[rock(9, FAR)], [rock(9, FAR)]]);
+  assert.deepEqual([told(tired, 'stays'), told(tired, 'fall')[0].who.length], [[], 2], 'whoever falls at the same moment holds nobody back');
+});
+
+// ---------------------------------------------------------------- what pets do for each other in battle
+
+/** What a pet can do in battle, or null if it is about the camp. A chameleon says it: it can copy the first ones only. */
+const inBattle = (id) => { const key = Object.keys(PETS[id].can)[0]; return ['bloom', 'hoard', 'evening', 'visit', 'coins', 'bake', 'gourmet', 'sold', 'fruit', 'glow', 'dawn', 'mimic'].includes(key) ? null : key; };
+
+test('Flickeleon (mimic): it can do what the pet directly ahead of it can, as well as its own form allows', () => {
+  // How each ability of whoever is called `u` shows in one and the same battle, as the number that it has
+  const gift = (r, t, key, u) => told(r, t, key).flatMap((e) => e.gives).find((g) => g.by === u), start = (r, key, u) => told(r, 'start', key).find((e) => e.by === u), hits = (r) => r.steps.flatMap((e) => (e.t === 'clash' ? e.hits : [])), kind = (r, u, how) => hits(r).find((h) => h.by === u && h.how?.includes(how));
+  const shows = {
+    howl: (r, u) => start(r, 'howl', u).gives[0].atk, charge: (r, u) => start(r, 'charge', u).gives[0].atk, dam: (r, u) => start(r, 'dam', u).gives[1].hp, dazzle: (r, u) => -start(r, 'dazzle', u).gives[0].atk, freeze: (r, u) => start(r, 'freeze', u).hits[0].n, rocket: (r, u) => start(r, 'rocket', u).hits[0].n,
+    jab: (r, u) => kind(r, u, 'jab').n, arc: (r, u) => kind(r, u, 'arc').n, dive: (r, u) => kind(r, u, 'dive').n, ambush: (r, u) => kind(r, u, 'ambush').n - 5, prism: (r, u) => hits(r).find((h) => h.by === u && h.strong).n / 5 - 1,
+    scales: (r, u) => strong(40) - hits(r).find((h) => h.to === u && h.how?.includes('scales')).n, huddle: (r, u) => 40 - hits(r).find((h) => h.aid === u).n,
+    warm: (r, u) => gift(r, 'gain', 'warm', u).atk, ink: (r, u) => -gift(r, 'gain', 'ink', u).atk, rev: (r, u) => gift(r, 'gain', 'rev', u).hp, shade: (r, u) => gift(r, 'gain', 'shade', u).hp, feast: (r, u) => gift(r, 'gain', 'feast', u).hp, rally: (r, u) => gift(r, 'gain', 'rally', u).hp, curl: (r, u) => gift(r, 'gain', 'curl', u).atk,
+    mend: (r, u) => gift(r, 'help', undefined, u).hp, drum: (r, u) => gift(r, 'help', undefined, u).atk, boom: (r, u) => told(r, 'boom').find((e) => e.by === u).hits[0].n, spore: (r, u) => told(r, 'rise', 'spore').find((e) => e.by === u).units[0].hp,
+    lives: (r, u) => told(r, 'stays').filter((e) => !e.key && e.who.includes(u)).length, guard: (r, u) => told(r, 'stays', 'guard').filter((e) => e.by.includes(u)).length,
+  };
+  const able = IDS.filter(inBattle);
+  assert.deepEqual(Object.keys(shows).toSorted(), able.map(inBattle).toSorted(), 'nobody has been forgotten');
+  for (const id of able) for (const [steps, form] of forms) {
+    const key = inBattle(id), ahead = pet(id, 1, 1), it = pet('flickeleon', 5, 300, { steps }), n = PETS[id].can[key] * form;
+    const r = split([[ahead, it, plain(1, 300)], [plain(1, 3), plain(1, 3), plain(1, 3), plain(1, 3)]], [[rock(40, 9), rock(40, 500), rock(40, 500)], [rock(40, 500)]]);
+    assert.deepEqual(told(r, 'start', 'mimic'), [{ t: 'start', key: 'mimic', by: it.u, of: ahead.u, like: id, can: key, n }], id);
+    assert.equal(shows[key](r, it.u), n, `${id}: ${key}`);
+  }
+});
+
+test('Flickeleon (mimic): one behind the other, and nothing if there is nothing to copy', () => {
+  const wolf = pet('lapup', 1, FAR), one = pet('flickeleon', 1, FAR, { steps: STEPS[1] }), two = pet('flickeleon', 1, FAR, { steps: MAX }), copies = (line, more) => told(split([line, []], [[rock(1, FAR)], []], more), 'start', 'mimic').map((e) => [e.by, e.of, e.like, e.n]);
+  assert.deepEqual(copies([wolf, one, two]), [[one.u, wolf.u, 'lapup', 2], [two.u, one.u, 'lapup', 3]], 'a copy of a copy');
+  const howls = told(split([[wolf, one, two], []], [[rock(1, FAR)], []]), 'start', 'howl');
+  assert.deepEqual(howls.map((e) => [e.by, e.gives.length, e.gives[0].atk]), [[wolf.u, 3, 1], [one.u, 3, 2], [two.u, 3, 3]]);
+  assert.deepEqual([copies([one, wolf]), copies([one, two])], [[], []], 'nobody ahead, and nobody ahead who can do anything');
+  for (const id of IDS.filter((x) => !inBattle(x) && x !== 'flickeleon')) assert.deepEqual(copies([pet(id, 1, FAR), one]), [], `${id} is about the camp`);
+  for (const line of [[wolf, one, two], [one, two, wolf], [pet('rosebuddy'), one, two], [pet('fuzzap'), wolf, one, plain(1, 1)], [wolf, wolf, wolf, plain(1, 1), one]]) {
+    const told = Object.fromEntries(split([line, []], [[rock(1, FAR)], []]).steps.filter((e) => e.key === 'mimic').map((e) => [e.by, { id: e.like, key: e.can, n: e.n }]));
+    line.forEach((p, i) => { if (p.id === 'flickeleon') assert.deepEqual(mimicOf(line, i), told[p.u] ?? null, 'its card in the camp says the same'); });
+  }
+  assert.deepEqual(copies([wolf, plain(1, FAR), one], { rules: ['lure'] }), [], 'the lure has brought it to the front first');
+  assert.deepEqual(copies([plain(1, FAR), one, wolf], { rules: ['lure'] }), [], 'now somebody else stands ahead of it');
+  assert.deepEqual(copies([plain(1, FAR), wolf, one, plain(1, FAR)], { rules: ['lure'] }), [[one.u, wolf.u, 'lapup', 2]]);
+});
+
+test('directly ahead and directly behind: whoever it is at that moment', () => {
+  // The elephant takes the hits, and the hare behind it grows from them and from its hits
+  const [trunk, hare] = [pet('sprunk', 1, FAR), pet('fuzzap', 1, 900)], rows = [[trunk, hare], []], boards = [[rock(1, FAR)], []], pair = split(rows, boards), n = PETS.sprunk.can.shade + PETS.fuzzap.can.rev;
+  assert.deepEqual(replay({ lines: rows, foes: { boards } }, pair.steps.slice(0, 3)).numbers.find(([u]) => u === hare.u), [hare.u, 1 + n, 900 + n]);
+  // The whirlpool turns the line round after the first clash
+  const [a, bird, c] = [plain(1, FAR), pet('brrdling', 1, FAR), plain(1, FAR)], m = rock(20, FAR), turned = split([[a, bird, c], []], [[m], []], { rules: ['whirl'] });
+  assert.deepEqual([1, 2, 4, 6].map((k) => blows(turned, k, m)[0].slice(1)), [['huddle'], [], [], ['huddle']], 'a, bird, c | bird, c, a | c, a, bird | a, bird, c');
+  // Two boards, and mine come over: the bird of one team stands behind a pet of the other one, the elephant ahead of one, and whoever dives does it over there
+  const [guest, mine] = [pet('sprunk', 90, 90), pet('fuzzap', 1, 900)], over = split([[guest], [mine, pet('brrdling', 1, 900)]], [[rock(1, 5)], [rock(9, 5000)]]);
+  assert.deepEqual(told(over, 'walk')[0].order[0].us.slice(0, 2), [guest.u, mine.u]);
+  assert.deepEqual(told(over, 'gain').filter((e) => over.steps.indexOf(e) > over.steps.indexOf(told(over, 'walk')[0])).slice(0, 2).map((e) => [e.key, e.gives[0].to]), [['rev', mine.u], ['shade', mine.u]]);
+  const [host, diver] = [plain(1, 900), pet('flamselfly', 1, 900)], [x, y] = [rock(9, 5000), rock(9, 5000)], far = split([[plain(90, 900), diver], [host]], [[rock(1, 5)], [x, y]]);
+  assert.deepEqual([1, 2].map((k) => clash(far, k).hits.find((h) => h.by === diver.u)?.to === y.u), [false, true]);
+});
+
+test('the ant and a sprout: whoever stands there already when the ant falls gets its share', () => {
+  const [ant, spore] = [pet('emberant', 1, 1), pet('sporling', 1, 1)], n = PETS.emberant.can.rally, gifts = (line) => told(split([line, []], [[foe(9, FAR, 'regattack')], []]), 'gain', 'rally').map((e) => e.gives.map((g) => g.to));
+  assert.deepEqual(gifts([spore, ant]), [[`${spore.u}s1`]], 'both fall at once: the sprout has stood up a moment before');
+  assert.deepEqual(gifts([ant, spore]), [], 'here it does so a moment later');
+  const next = pet('sporling', 1, 1), r = split([[ant, next], []], [[rock(9, FAR)], []]);
+  assert.deepEqual(told(r, 'gain', 'rally')[0].gives, [{ by: ant.u, to: next.u, atk: n, hp: n }]);
+});
+
+test('the pangolin behind a pet that stands up again: each fall gives it attack and one more shell', () => {
+  const cone = pet('pinecurl', 1, FAR), n = PETS.pinecurl.can.curl, m = rock(30, FAR), foes = [[m], []];
+  const again = split([[plain(1, 5), cone], []], foes, { rules: ['rebirth'] }), feather = split([[plain(1, 5), cone], []], foes, { relics: [['feather'], []] }), sprout = split([[pet('sporling', 1, 1), cone], []], foes);
+  for (const [name, r] of Object.entries({ again, feather, sprout })) {
+    assert.deepEqual(told(r, 'gain', 'curl').map((e) => e.gives[0].atk), [n, n], name);
+    assert.deepEqual([3, 4, 5].map((k) => blows(r, k, m)), [[[0, 'shell']], [[0, 'shell']], [[30]]], `${name}: two shells, and then it hurts`);
+    assert.deepEqual(blows(r, 3, cone), [[strong(1 + 2 * n)]], name);
+  }
+  // A new shell from the turtle takes none away
+  const [first, second] = [plain(1, 5), pet('pinecurl', 1, FAR)], turtle = both([[first, plain(1, 5), second], [plain(80, FAR)]], foe(30, 800, 'tortoracle')), at = turtle.steps.findIndex((e) => e.angry), before = turtle.steps.slice(0, at).filter((e) => e.key === 'curl').length;
+  assert.ok(before === 1 && turtle.steps.slice(at).flatMap((e) => e.hits ?? []).filter((h) => h.to === second.u && h.how?.includes('shell')).length === 1);
+});
+
+test('the dog: what a pet has itself is used up first, both dogs can hold each other back, and the megaphone counts', () => {
+  const cat = pet('nebkit', 1, 5), dog = (hp = FAR, more) => pet('hearthpup', 1, hp, more), guard = dog(), r = split([[guard], [cat]], [[rock(1, FAR)], [rock(50, FAR)]]);
+  assert.deepEqual(told(r, 'stays'), [{ t: 'stays', who: [cat.u] }, { t: 'stays', key: 'guard', who: [cat.u], by: [guard.u] }]);
+  for (const swap of [false, true]) { // the same for both players: one dog is held back, stands again, and holds back somebody itself
+    const [a, b, c] = [dog(5), dog(), plain(1, 5)], lines = [[a], [c, b]], boards = [[rock(50, FAR)], [rock(50, FAR)]], saved = split(swap ? lines.toReversed() : lines, boards);
+    assert.deepEqual(told(saved, 'stays')[0], { t: 'stays', key: 'guard', who: [a.u, c.u], by: [b.u, a.u] });
+  }
+  const loud = [dog(FAR, { steps: STEPS[1] }), pet('dambino', 1, FAR)], first = plain(1, 5), helped = split([loud, [first]], [[rock(1, FAR)], [rock(500, FAR)]], { relics: [['mega'], []] });
+  assert.equal(told(helped, 'stays', 'guard').length, 2 * 2 * RELICS.mega / 2);
+  assert.deepEqual(told(helped, 'start', 'dam')[0].gives.map((g) => g.hp), [PETS.dambino.can.dam, RELICS.mega * PETS.dambino.can.dam], 'twice for the partner, once at home');
+});
+
+test('all of them together, in any order and any battle: both pages work out the same, and what is shown adds up', () => {
+  const rng = createRng('fourteen'), all = [...IDS.filter(inBattle), 'flickeleon', 'flickeleon', 'flickeleon', 'flickeleon'], seen = new Set(), some = (list, n) => rng.shuffle([...list]).slice(0, n);
+  let kinds = 0;
+  for (let k = 0; k < 400; k++) {
+    const id = rng.pick(FIGHT_IDS), { together, boards } = boardsOf(id), weak = 0.3 + rng.next(), lines = [0, 1].map(() => Array.from({ length: rng.int(5) + (k % 7 ? 1 : 0) }, () => { const who = rng.pick(all), steps = rng.int(MAX + 1), { atk, hp } = born(who, 2, steps); return pet(who, atk + rng.int(9), hp + rng.int(30), { steps, chili: rng.int(2), nut: rng.int(2) }); }));
+    const foes = { together, boards: boards.map((row) => row.map((m) => ({ u: `w9.${++serial}`, id: m.id, atk: Math.ceil(m.atk * weak), hp: Math.ceil(m.hp * weak) }))) }, relics = [0, 1].map(() => some(RELIC_IDS, rng.int(5)));
+    if (together) foes.boards = [foes.boards[0], foes.boards[0]];
+    const input = { lines, evening: [[], []], relics, foes, rules: [...new Set([...(WILD[boards[0][0].id].rule ? [WILD[boards[0][0].id].rule] : []), ...some(RULE_IDS, rng.int(3))])] };
+    const full = fight(input), short = fight(JSON.parse(JSON.stringify(input)), false), shown = replay(input, full.steps);
+    assert.deepEqual([short.won, short.clashes, short.pets.map((l) => l.map((p) => [p.u, p.atk, p.hp])), short.foes.map((m) => [m.u, m.atk, m.hp])], [full.won, full.clashes, full.pets.map((l) => l.map((p) => [p.u, p.atk, p.hp])), full.foes.map((m) => [m.u, m.atk, m.hp])]);
+    assert.deepEqual(shown.numbers, [...full.pets.flat(), ...full.foes].map((x) => [x.u, x.atk, x.hp]).sort());
+    assert.deepEqual(shown.pets, full.pets.map((l) => l.map((p) => p.u)));
+    for (const e of full.steps) { seen.add(e.key); for (const h of e.hits ?? []) for (const how of h.how ?? []) seen.add(how); }
+    kinds += full.won;
+  }
+  assert.ok(kinds > 60 && kinds < 340, `${kinds} of 400 won`);
+  for (const key of ['mimic', 'dam', 'dazzle', 'huddle', 'rev', 'shade', 'dive', 'rally', 'curl', 'guard']) assert.ok(seen.has(key), key);
 });
 
 // ---------------------------------------------------------------- relics
@@ -981,6 +1313,10 @@ test('strong means double damage, in both directions, and isStrong says the same
     const p = pet(id, 10, FAR, { as }), m = foe(10, FAR, other), r = split([[p], []], [[m], []]), hit = (x) => !!r.steps.flatMap((e) => (e.t === 'clash' ? e.hits : [])).find((h) => h.by === x.u).strong;
     assert.deepEqual([hit(p), hit(m)], [isStrong(p, m), isStrong(m, p)], `${id} ${as} and ${other}`);
     assert.equal(isStrong(m, p), BEATS[WILD[other].type].includes(PETS[id].type), 'what it has eaten does not make it weaker');
+  }
+  for (const other of WILD_IDS.filter((x) => WILD[x].kind === 'small')) {
+    const p = pet('flickeleon', 10, FAR), m = foe(10, FAR, other), hit = clash(split([[pet('prismite', 1, 1), p], []], [[m], []]), 2).hits.find((h) => h.by === p.u);
+    assert.deepEqual([hit.strong, isStrong({ ...p, prism: true }, m)], [true, true], `a chameleon that has copied Prismite, and ${other}`);
   }
 });
 
@@ -1517,12 +1853,14 @@ test('every pet says one short sentence, the same in every form with other numbe
 });
 
 test('the numbers in the sentences are the numbers of the rules', () => {
-  for (const id of IDS) for (const [steps, form] of forms) { const [[key, n]] = Object.entries(PETS[id].can), text = about.ability({ id, steps }); const now = n * timesOf(key, form); assert.equal(power({ id, steps }, key), now); if (!['gourmet', 'prism', 'lives'].includes(key)) assert.ok(text.includes(String(now)), text); }
+  for (const id of IDS) for (const [steps, form] of forms) { const [[key, n]] = Object.entries(PETS[id].can), text = about.ability({ id, steps }); const now = n * timesOf(key, form); assert.equal(power({ id, steps }, key), now); if (!['gourmet', 'prism', 'lives', 'mimic'].includes(key)) assert.ok(text.includes(String(now)), text); }
   assert.deepEqual([about.STRONG_LINE, about.RULE.eclipse[1], about.relicLine('horn')], ['Strong hits do double damage.', 'Strong hits do triple damage, yours and theirs.', 'Your strong hits do triple damage.']);
   assert.deepEqual([[], [pet('squoak')], [pet('squoak', 1, 1, { steps: MAX }), pet('finlet')]].map((l) => about.purseCard(l).lines[0].match(/\d+/)?.[0] ?? '0'), [0, 1, timesOf('hoard', 3)].map(String));
   assert.equal(about.trophyLine('Mia', false), "Mia did the most damage. It is on Mia's side now.");
   assert.equal(about.swapLine('Mia', pet('finlet', 1, 1, { steps: MAX }), pet('squoak')), 'Mia offers Tidalodon for Squoak.');
   assert.deepEqual(forms.map(([steps]) => about.ability({ id: 'prismite', steps })), ['double', 'triple', 'four times the'].map((x) => `Strong against every type: ${x} damage.`));
+  assert.deepEqual(forms.map(([steps]) => about.ability({ id: 'flickeleon', steps }).match(/as a (\w+) form/)[1]), ['first', 'second', 'last'], 'it copies with the strength of its own form');
+  assert.deepEqual(forms.map(([steps]) => about.ability({ id: 'bulbug', steps })), ['Evolves: all other pets on both sides get +1/+1 for good.', 'Evolves: all other pets on both sides get +2/+2 for good.', 'Each further match: all other pets on both sides get +1/+1 for good.']);
   assert.deepEqual([RELICS.lid, about.relicLine('lid')], [1, 'The first hit on your pets does nothing.']);
   for (const [id, n] of [['mat', 'mat'], ['cocoon', 'cocoon'], ['lavalamp', 'lavalamp'], ['jar', 'jar'], ['rockdrum', 'rockdrum'], ['pillow', 'pillow'], ['bottle', 'bottle'], ['chime', 'chime'], ['dragonegg', 'dragonegg']]) assert.ok(about.relicLine(id).includes(String(RELICS[n])), id);
 });

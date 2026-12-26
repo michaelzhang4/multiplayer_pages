@@ -7,7 +7,7 @@ import { REST_LINE } from './about.js';
 import { SIGNS } from './art/things.js';
 import { MORE_SIGNS } from './art/more.js';
 import { ROOM, canMatch } from './logic.js';
-import { CHILI, FOODS, evening, formOf, helpings, isStrong } from './roster.js';
+import { CHILI, FOODS, PETS, evening, formOf, helpings, isStrong } from './roster.js';
 import { duel, paintDuel } from './versus.js';
 
 const DRAG_PX = 8;    // a finger that moves further than this drags
@@ -33,7 +33,10 @@ export function createHand(v) {
 
   // ---------------------------------------------------------------- what it could do, and what that would bring
 
-  /** Where the chosen thing could go: [{ node, action, kind }]. All of these get their mark. `by` tap: two pets do not change places, and nobody is offered for another one. */
+  /**
+   * Where the chosen thing could go: [{ node, action, kind }]. All of these get their mark. `by` tap: two pets do not change places, and nobody is offered for another one.
+   * Whoever brings a berry for the one ahead of it feeds them like food does: put onto a pet of my partner it stands behind that one, not in front of it.
+   */
   function placesFor(u, by) {
     const list = [], tap = by === 'tap', add = (node, kind, action) => { const ok = !!node && !!v.after(action); if (ok) list.push({ node, kind, action }); return ok; }, f = u === 'coin' ? { place: 'coin', seat: coinSeat } : v.find(u);
     if (!f || !v.camp() || !v.usable(f)) return list;
@@ -42,13 +45,14 @@ export function createHand(v) {
     if (f.place === 'relic') add(by === 'drag' ? lanes[other].node : lanes[other].shelf, 'over', { type: 'give', id: u });
     if (f.place === 'food') for (const { seat } of lanes) for (const p of v.lineOf(seat)) add(scene.get(p.u)?.node, 'eat', { type: 'feed', u, to: p.u });
     if (!['line', 'shop', 'egg'].includes(f.place)) return list;
-    const type = f.place === 'line' ? 'move' : 'buy', matches = [];
+    const type = f.place === 'line' ? 'move' : 'buy', matches = [], brings = f.place !== 'egg' && !!PETS[f.x.id]?.can.fruit; // an egg does not tell who is in it
     for (const { seat, spots } of lanes) {
       const line = v.lineOf(seat), end = line.length - (f.place === 'line' && seat === f.seat ? 1 : 0);
       line.forEach((p, i) => {
         const node = scene.get(p.u)?.node;
         if (p.u === u) return;
         if (canMatch(p, f.x)) { matches.push([node, 'match', { type, u, onto: p.u }]); if (f.place === 'egg' && !tap && line.length < ROOM) add(node, 'place', { type, u, onto: p.u }); } // whoever puts an egg there has guessed right
+        else if (brings && seat === other && add(node, 'eat', { type, u, seat, at: i + 1 })) return;
         else if (!tap && !add(node, 'place', { type, u, seat, at: i }) && type === 'move' && seat !== f.seat) add(node, 'offer', { type: 'offer', u, for: p.u }); // no room over there: one for the other
       });
       spots.forEach((spot, i) => { if (i >= line.length && (i < ROOM - 1 || end === i)) add(spot, 'place', { type, u, seat, at: end }); }); // on the pillow only somebody who will rest there
@@ -73,14 +77,16 @@ export function createHand(v) {
     return { gains, gold, eggs, moons: moonsOf(next), lines: next.teams.map((t) => t.line) };
   }
   function clearGifts() {
+    const sold = !drag?.on && targets.find((x) => x.kind === 'sell'), share = sold ? outcome(sold.action)?.gold[other] : 0; // as long as "Sell" is there it says what it brings, and so does the purse of my partner
     for (const t of scene.tokens.values()) t.gift();
-    for (const m of markets) { m.plus.textContent = ''; render(m.hatch); }
+    for (const m of markets) { m.plus.textContent = m.seat === other && share ? `+${share}` : ''; render(m.hatch); }
     if (v.camp()) { showMoons(moonsOf(v.state())); duels(); }
   }
-  function showGifts(what) {
+  /** `sold`: the sign over my shop says already what I get for it. */
+  function showGifts(what, sold = false) {
     if (!what) return;
     for (const [u, [a, h]] of what.gains) scene.get(u)?.gift([gainText(a, h), gainSign(a, h)]);
-    what.gold.forEach((n, seat) => { markets[seat].plus.textContent = n ? `+${n}` : ''; });
+    what.gold.forEach((n, seat) => { markets[seat].plus.textContent = n && !(sold && seat === me) ? `+${n}` : ''; });
     what.eggs.forEach((n, seat) => render(markets[seat].hatch, n > 0 && [el('i', { html: SIGNS.egg }), `+${n}`]));
     showMoons(what.moons);
     duels(what.lines);
@@ -119,7 +125,7 @@ export function createHand(v) {
     const said = new Map(), plates = (d, asked) => [d.pet && [d.pet, asked === 'pet' ? 'in' : 'out', 'pet'], d.foe && [d.foe, asked === 'pet' ? 'out' : 'in', 'foe']].filter(Boolean);
     for (const { seat } of lanes) {
       const row = v.foesAt(seat);
-      v.lineOf(seat).forEach((p, i) => {
+      v.fightersOf(seat).forEach((p, i) => {
         scene.get(p.u)?.ahead(i > 0 && !!row[0] && isStrong(p, row[0]));
         if (as && row[0] && !isStrong(p, row[0]) && isStrong({ ...p, as }, row[0])) said.set(p.u, [[as, 'out', 'pet']]);
       });
@@ -130,7 +136,7 @@ export function createHand(v) {
     wrap.classList.toggle('is-asking', !!(pet || foe || as)); // then the sign between the two in front would say something else
   }
   /** What there is to say about somebody by its place on the table. */
-  const about = (f) => (f && ['line', 'shop'].includes(f.place) ? { pet: f.x } : f?.place === 'foe' ? { foe: f.x } : {});
+  const about = (f) => (f?.place === 'line' ? { pet: v.fightersOf(f.seat)[f.i] } : f?.place === 'shop' ? { pet: f.x } : f?.place === 'foe' ? { foe: f.x } : {});
 
   // ---------------------------------------------------------------- choosing
 
@@ -190,7 +196,7 @@ export function createHand(v) {
     if (!chosen) return;
     v.tell(chosen, x?.action ?? null, !!drag?.on);
     const { place } = v.find(chosen) ?? {}, food = place === 'food', what = x && !(place === 'egg' && x.kind === 'place' && x.action.onto) && outcome(x.action); // that would tell who is in the egg
-    if (food && !what?.gains.size) showFood(chosen); else { clearGifts(); showGifts(what); }
+    if (food && !what?.gains.size) showFood(chosen); else { clearGifts(); showGifts(what, x?.kind === 'sell'); }
     x?.node.classList.add('is-aimed');
     if (drag?.on) carry(x, what);
   }

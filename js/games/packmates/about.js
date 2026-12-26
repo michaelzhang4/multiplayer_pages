@@ -10,10 +10,15 @@ const NAMES = {
   sporling: ['Sporling', 'Truffighter', 'Mushogun'], rosebuddy: ['Rosebuddy', 'Florampage', 'Citadahlia'], squoak: ['Squoak', 'Oakrobat', 'Oakdrasil'],
   snipkin: ['Snipkin', 'Clawdel', 'Crabelot'], beatkin: ['Beatkin', 'Grooveti', 'Decibeast'], twigator: ['Twigator', 'Loggerjaw', 'Evergator'],
   fusling: ['Fusling', 'Dynadder', 'Kaboomslang'], embercrow: ['Embercrow', 'Rookindle', 'Ravenova'],
+  nuggoink: ['Nuggoink', 'Boarnanza', 'Midaswine'], berribat: ['Berribat', 'Fangrove', 'Noctorchard'], bulbug: ['Bulbug', 'Wattabug', 'Lampyrion'], dambino: ['Dambino', 'Dambition', 'Damageddon'],
   inkpip: ['Inkpip', 'Tentadet', 'Octomiral'], snaplet: ['Snaplet', 'Chomposy', 'Gargantulip'], kilnling: ['Kilnling', 'Stovine', 'Crucibull'],
   nebkit: ['Nebkit', 'Prowlaris', 'Constellion'], voltray: ['Voltray', 'Mantamp', 'Tempestray'],
+  emberant: ['Emberant', 'Flamboyant', 'Combustant'], pinecurl: ['Pinecurl', 'Pangopine', 'Conifortress'], brrdling: ['Brrdling', 'Coolescent', 'Majesticicle'],
+  fuzzap: ['Fuzzap', 'Joltontail', 'Harebringer'], dawnling: ['Dawnling', 'Swanrise', 'Cygnificent'],
   narlet: ['Narlet', 'Jousticle', 'Excalibrine'], coilbit: ['Coilbit', 'Scarabolt', 'Coilossus'], tockling: ['Tockling', 'Quarthoot', 'Eternowl'],
   voidling: ['Voidling', 'Gulpulsar', 'Oblivore'], prismite: ['Prismite', 'Shardrake', 'Kaleidragon'],
+  peaglow: ['Peaglow', 'Flauntail', 'Borealord'], flickeleon: ['Flickeleon', 'Chameneon', 'Neonstrosity'], sprunk: ['Elesprig', 'Elefrond', 'Tuskanopy'],
+  hearthpup: ['Hearthpup', 'Dualmatian', 'Cerburst'], flamselfly: ['Flamselfly', 'Scorchaser', 'Dragonpyre'],
   [SPROUT.id]: ['Sprout'],
 };
 /** Pets have a name for each form, the wild ones are called what their id says. */
@@ -58,8 +63,24 @@ const CAN = {
   evening: (n) => `Every evening the pet ahead of it gets +${n}/+${n} for good.`,
   feast: (n) => `Beats an enemy: gets +${n}/+${n}.`,
   prism: (n) => `Strong against every type: ${damage(1 + n * STRONG)}.`,
+  sold: (n) => `Sold: each of you gets ${many(n, 'coin')} more.`,
+  fruit: (n) => `Comes over: the pet ahead of it eats ${many(n, 'berry', 'berries')} (+${n}/+${n} for good).`,
+  glow: (n, friend, form) => `${form < 3 ? 'Evolves' : 'Each further match'}: all other pets on both sides get +${n}/+${n} for good.`,
+  dawn: (n, friend) => `Every morning ${friend} ${friend === 'you' ? 'get' : 'gets'} ${many(n, 'coin')} more.`,
+  dam: (n) => `Battle begins: the first pet on both sides gets +${n} health.`,
+  dazzle: (n) => `Battle begins: all enemies on both boards lose ${n} attack.`,
+  mimic: (n) => `Battle begins: copies what the pet ahead does in battle, as a ${['first', 'second', 'last'][n - 1]} form.`,
+  huddle: (n) => `Every hit on the pet ahead of it does ${n} less.`,
+  rev: (n) => `Gets +${n}/+${n} each time the pet ahead of it hits.`,
+  shade: (n) => `Each hit on it gives the pet behind it +${n}/+${n}.`,
+  dive: (n) => `While it waits in line, it hits the last enemy for ${n} each clash.`,
+  rally: (n) => `Falls: all other pets in its line get +${n}/+${n}.`,
+  curl: (n) => `When the pet ahead falls, it gets +${n} attack and ignores the next hit.`,
+  guard: (n, friend) => `The first ${n === 1 ? 'time' : `${n} times`} one of ${whose(friend)} pets would fall, it keeps 1 health.`,
 };
-export const ability = (pet, friend = 'your partner') => { const { key, n } = abilityOf(pet); return CAN[key](n, friend); };
+/** What an evolution has just brought to everybody, as the form before had it on its card. The new form says already what the next one will bring. '' for a pet that does not glow. */
+export const glowLine = (id, form) => { const n = power({ id, steps: STEPS[form - 2] }, 'glow'); return n ? `All other pets on both sides get +${n}/+${n} for good.` : ''; };
+export const ability = (pet, friend = 'your partner') => { const { key, n } = abilityOf(pet); return CAN[key](n, friend, formOf(pet.steps)); };
 
 // ---------------------------------------------------------------- food
 
@@ -198,7 +219,7 @@ export const LEVEL = {
 export function petCard(pet, friend, { shop = false, fighting = false, starter = '' } = {}) {
   if (!isPet(pet.id)) return { title: nameOf(pet.id), type: SPROUT.type, atk: pet.atk, hp: pet.hp, lines: [] };
   const steps = pet.steps ?? 0, form = formOf(steps), left = STEPS[form] - steps, lines = [ability({ id: pet.id, steps }, friend)];
-  if (!shop && !fighting) lines.push(form < 3 ? `${left === 1 ? 'One match' : `${left} matches`} to ${nameOf(pet.id, form + 1)}.` : `Each further match: +${RIPE}/+${RIPE}.`);
+  if (!shop && !fighting) lines.push(form < 3 ? `${left === 1 ? 'One match' : `${left} matches`} to ${nameOf(pet.id, form + 1)}.` : `Each further match: +${RIPE}/+${RIPE}${PETS[pet.id].can.glow ? ' for itself' : ''}.`);
   if (pet.used && !shop && power(pet, 'gourmet')) lines.push('It has eaten today.');
   if (pet.chili) lines.push(`Chili: +${CHILI * pet.chili} attack tonight.`);
   if (pet.nut) lines.push(`Nutshell: the ${pet.nut === 1 ? 'next hit does' : `next ${pet.nut} hits do`} half.`);

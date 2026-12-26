@@ -136,25 +136,45 @@ const halo = (type, k) => {
   };
 };
 
+const opened = (svg) => new DOMParser().parseFromString(/^\s*<svg[^>]*\sxmlns=/.test(svg) ? svg : svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '), 'image/svg+xml').documentElement;
+const written = (root) => new XMLSerializer().serializeToString(root);
+/**
+ * Whatever is not wanted goes into a group without opacity. It must not be hidden: a hidden shape cuts nothing out any more, and is missing wherever the
+ * drawing uses it a second time.
+ */
+const veil = (x) => { const g = x.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g'); g.setAttribute('opacity', '0'); x.replaceWith(g); g.append(x); };
+/** Of a drawing only this part can be seen, and with `what` instead all that lies 'behind' it or 'before' it. */
+function only(root, part, what = '') {
+  for (let n = part; n !== root; n = n.parentNode) {
+    const all = [...n.parentNode.children], at = all.indexOf(n);
+    all.forEach((x, i) => { if (i !== at && !/^(defs|clipPath|mask|pattern|symbol|style|marker|filter|\w+Gradient)$/.test(x.localName) && (i < at ? what !== 'behind' : what !== 'before')) veil(x); });
+  }
+  if (what) veil(part);
+}
 /**
  * A drawing taken apart, for one whose head turns: what lies behind the head, the head itself, what lies before it, each { text, eyes: whether some are in
  * it }. Null if it has no head with eyes.
- * What does not belong to a layer goes into a group without opacity. It must not be hidden: a hidden shape cuts nothing out any more, and is missing wherever
- * the drawing uses it a second time.
  */
 export function layersOf(svg) {
-  const parts = ['behind', 'head', 'before'].map((what) => {
-    const doc = new DOMParser().parseFromString(/^\s*<svg[^>]*\sxmlns=/.test(svg) ? svg : svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '), 'image/svg+xml'), root = doc.documentElement, head = root.querySelector('[data-part="eyes"]')?.closest('[data-part="head"]');
+  const parts = ['behind', '', 'before'].map((what) => {
+    const root = opened(svg), head = root.querySelector('[data-part="eyes"]')?.closest('[data-part="head"]');
     if (!head) return null;
-    const veil = (x) => { const g = doc.createElementNS('http://www.w3.org/2000/svg', 'g'); g.setAttribute('opacity', '0'); x.replaceWith(g); g.append(x); };
-    for (let n = head; n !== root; n = n.parentNode) {
-      const all = [...n.parentNode.children], at = all.indexOf(n);
-      all.forEach((x, i) => { if (i !== at && !/^(defs|clipPath|mask|pattern|symbol|style|marker|filter|\w+Gradient)$/.test(x.localName) && (i < at ? what !== 'behind' : what !== 'before')) veil(x); });
-    }
-    if (what !== 'head') veil(head);
-    return { text: new XMLSerializer().serializeToString(root), eyes: [...root.querySelectorAll('[data-part="eyes"]')].some((x) => !x.closest('g[opacity="0"]')) };
+    only(root, head, what);
+    return { text: written(root), eyes: [...root.querySelectorAll('[data-part="eyes"]')].some((x) => !x.closest('g[opacity="0"]')) };
   });
   return parts.every(Boolean) ? parts : null;
+}
+/** One head of a creature by itself, on a square sheet of `px`. `nr`: which one, as they come in its drawing. `back`: it looks the other way. Null if there is none, or no drawing yet. */
+export async function headOf(id, form, nr, px, back = false) {
+  await loadCreature(id, form);
+  if (!isDrawn(id, form)) return null;
+  const root = opened(creature(id, form, 'h')), head = root.querySelectorAll('[data-part="head"]')[nr], [x, y, w, h] = boxOf(written(root)), pad = padOf(id, form);
+  if (!head) return null;
+  only(root, head);
+  const [l, t, r, b] = measure(await picture(written(root), SMALL, SMALL, pad), pad).box, side = Math.max(r - l, b - t) + 0.04;
+  if (r <= l) return null;
+  root.setAttribute('viewBox', `${x + ((l + r - side) / 2) * w} ${y + ((t + b - side) / 2) * h} ${side * w} ${side * h}`);
+  return settle(sheetOf(await picture(written(root), px), px, 0, { flip: back }));
 }
 
 const kept = new Map();   // name -> { id, form, head, side, layers: [{ all: [{ c: sheet, by: who has it, since }], box, nr }] }. head: true, or 'shut': only the parts with eyes, and those are shut
@@ -224,8 +244,9 @@ export function inSpareTime(name, run) {
 export function forget(which) { for (const job of [...soon]) if (!job.want && which(job.name)) { soon.splice(soon.indexOf(job), 1); job.drop?.(); } }
 
 // One thing after the other. Whoever is waited for comes first and without a break. The others come while nobody waits and nobody touches anything, and
-// after each of them the page has more time for itself than the painting has taken.
+// after each of them the page has more time for itself than the painting has taken. All drawings are fetched side by side, and whichever is there is painted.
 const now = [], soon = [];
+const next = (jobs) => jobs.splice(Math.max(0, jobs.findIndex(({ want }) => !want || isDrawn(want.id, want.form))), 1)[0];
 let busy = false, touched = -1e4;
 for (const what of ['pointerdown', 'pointermove', 'pointerup', 'keydown']) globalThis.addEventListener?.(what, () => { touched = performance.now(); }, { passive: true, capture: true });
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -234,7 +255,7 @@ async function work() {
   busy = true;
   while (now.length || soon.length) {
     if (!now.length && performance.now() - touched < 400) { await pause(100); continue; } // somebody is dragging something
-    const job = now.shift() ?? soon.shift(), from = performance.now();
+    const job = next(now.length ? now : soon), from = performance.now();
     await job.run(() => pause(job.now || now.length ? 0 : 45));
     if (!now.length) await pause(40 + Math.min(120, performance.now() - from));
   }
@@ -250,6 +271,7 @@ function sheets(want, waits) {
     it = { ...want, job, ready: new Promise((ok, fail) => { job.run = async (breathe) => { try { const made = { ...want, ...(await paint(id, form, side, head, breathe)) }; if (made.there) { kept.set(name, made); tidy(made); } ok(made); } catch (e) { fail(e); } coming.delete(name); }; }) };
     it.ready.catch(() => {});
     coming.set(name, it);
+    loadCreature(id, form);
     soon.push(job);
   }
   if (waits && !it.job.now) { it.job.now = true; const i = soon.indexOf(it.job); if (i >= 0) { soon.splice(i, 1); now.push(it.job); } }

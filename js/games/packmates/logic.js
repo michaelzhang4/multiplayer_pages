@@ -50,6 +50,7 @@
 // { id, type, seat, u, to, did: [{ by, to, atk, hp, form? } | { by, gold, seat, full? } | { by, egg, seat }] }. `by` is a pet, a relic, a food, a gift of the
 // land, 'match', 'evolve' (then with the new form), or 'egg' (from the spoils). egg: the name of the one that now lies in the shop of `seat`. full: there was no
 // room for an egg, so its owner got gold. `id` counts the actions of one player, so it stays the same when the host puts one of the partner's actions first.
+// A new morning belongs to the action that has brought it: the second pick, or after a lost fight the second 'ready'.
 import { createRng } from '../../core/rng.js';
 import { PLACES, fight } from './fight.js';
 import {
@@ -201,12 +202,13 @@ function dawn(s, gained, did) {
   s.finds = null;
   s.foes = foesOf(s, s.day);
   for (const seat of SEATS) {
-    const t = s.teams[seat], egg = t.relics.find((r) => r.id === 'dragonegg');
+    const t = s.teams[seat], egg = t.relics.find((r) => r.id === 'dragonegg'), found = s.teams[1 - seat].line.map((p) => ({ by: p.u, gold: power(p, 'dawn'), seat })).filter((x) => x.gold);
     t.line.forEach((pet, i) => { Object.assign(pet, { chili: 0, nut: 0, as: null, sent: false, used: false }); if (i >= PLACES && holds(t, 'pillow')) { pet.atk += RELICS.pillow; pet.hp += RELICS.pillow; } });
     const hatches = egg && egg.n >= RELICS.dragonegg;
     if (hatches) t.relics = t.relics.filter((r) => r !== egg);
     for (const r of t.relics) { r.sent = false; r.used = false; }
-    Object.assign(t, { gold: GOLD + (holds(t, 'piggy') ? RELICS.piggy : 0) + t.saved + gained[seat], saved: 0, ready: false, wish: null, offer: null, gifted: false });
+    Object.assign(t, { gold: found.reduce((n, x) => n + x.gold, GOLD + (holds(t, 'piggy') ? RELICS.piggy : 0) + t.saved + gained[seat]), saved: 0, ready: false, wish: null, offer: null, gifted: false });
+    did.push(...found);
     t.shop = stock(s, seat, 0);
     if (hatches) lay(s, seat, hatchling(s, `d${s.morning}`, 2, STEPS[2]), 'dragonegg', did);
   }
@@ -305,10 +307,12 @@ function gain(pet, by, atk, hp, did, more) {
 /**
  * Two of a kind become one. The one that stays takes the better numbers, one more of each, the steps of the other one and one more. A last form has no more steps
  * to go, so it gains more. Honey does the same without another one. Every evolution puts an egg into the shop of the partner, also when somebody `young`, from an
- * egg has brought the form. One from a line has had its egg already.
+ * egg has brought the form. One from a line has had its egg already. Whoever glows does so with what it could do before it evolved.
  */
 function match(s, seat, pet, comes, by, did, { young = false, times = 1 } = {}) {
-  const team = s.teams[seat], was = formOf(pet.steps), form = Math.max(was, formOf(comes?.steps ?? 0)), hot = REGIONS[floorOf(s.day)] === 'volcano' && !team.gifted, more = times * (form === 3 ? RIPE : 1);
+  const team = s.teams[seat], was = formOf(pet.steps), form = Math.max(was, formOf(comes?.steps ?? 0)), hot = REGIONS[floorOf(s.day)] === 'volcano' && !team.gifted, more = times * (form === 3 ? RIPE : 1), next = (young ? was : form) + 1;
+  /** What everybody else on both sides gets from a pet that glows, as it is said on its card in this form. */
+  const glow = (f) => { const n = power({ id: pet.id, steps: STEPS[f - 1] }, 'glow'); for (const p of s.teams.flatMap((t) => t.line)) if (p !== pet) gain(p, pet.u, n, n, did); };
   gain(pet, by, Math.max(pet.atk, comes?.atk ?? 0) + more - pet.atk, Math.max(pet.hp, comes?.hp ?? 0) + more - pet.hp, did);
   if (hot) { team.gifted = true; gain(pet, 'forge', FORGE, FORGE, did); }
   if (holds(team, 'anvil')) { const i = team.line.indexOf(pet); for (const p of [team.line[i - 1], team.line[i + 1]]) if (p) gain(p, 'anvil', RELICS.anvil, RELICS.anvil, did); }
@@ -316,9 +320,11 @@ function match(s, seat, pet, comes, by, did, { young = false, times = 1 } = {}) 
   if (comes) { pet.chili += comes.chili; pet.nut += comes.nut; pet.as ??= comes.as; }
   s.tally[seat].matches++;
   for (const x of team.relics) if (x.id === 'dragonegg') x.n++;
-  for (let f = (young ? was : form) + 1; f <= formOf(pet.steps); f++) {
+  if (next > 3) glow(3); // there is no other form to come
+  for (let f = next; f <= formOf(pet.steps); f++) {
     gain(pet, 'evolve', EVOLVE[f], EVOLVE[f], did, { form: f });
     if (holds(team, 'cocoon')) gain(pet, 'cocoon', RELICS.cocoon, RELICS.cocoon, did);
+    glow(f - 1);
     lay(s, 1 - seat, hatchling(s, `${pet.u}e${f}`, floorOf(s.day), EGGS[f]), pet.u, did);
     s.tally[seat].evolutions++;
   }
@@ -354,23 +360,37 @@ function target(s, pet, { seat, at, onto }, gone) {
 
 /** A pet joins a line, or one of its kind. */
 function land(s, pet, to, mine, did, young = false) {
-  const team = s.teams[to.seat], over = to.seat !== mine, visit = power(pet, 'visit');
+  const team = s.teams[to.seat], over = to.seat !== mine;
   let here = pet;
   if (over) pet.sent = true;
   if (to.onto === undefined) team.line.splice(to.at, 0, pet); else { here = team.line.find((p) => p.u === to.onto); match(s, to.seat, here, pet, 'match', did, { young }); }
   if (!over) return;
   team.ready = false;
-  welcome(s, mine, here, visit, did);
+  welcome(s, mine, pet, here, did);
 }
 
-/** Somebody has come over from the partner, and may have become one with a pet that was there already. Whatever waits on that side does its part. */
-function welcome(s, from, here, visit, did) {
-  const team = s.teams[1 - from], mat = fresh(team, 'mat');
+/** `guest` has come over from the partner. `here`: the same one, or the pet that was there already and has taken it in. Whatever waits on that side does its part. */
+function welcome(s, from, guest, here, did) {
+  const team = s.teams[1 - from], mat = fresh(team, 'mat'), visit = power(guest, 'visit'), ahead = team.line[team.line.indexOf(here) - 1];
   if (REGIONS[floorOf(s.day)] === 'sky' && !team.gifted) { team.gifted = true; gain(here, 'tailwind', TAILWIND, TAILWIND, did); }
   if (mat) { mat.used = true; gain(here, 'mat', RELICS.mat, RELICS.mat, did); }
   if (holds(s.teams[from], 'chime')) gain(here, 'chime', RELICS.chime, RELICS.chime, did);
   if (visit) for (const p of team.line) if (p !== here) gain(p, here.u, 0, visit, did);
+  if (ahead) for (let n = power(guest, 'fruit'); n > 0; n--) eat(s, 1 - from, ahead, 'berry', did, here.u);
   gift(s, from, 'pet', did);
+}
+
+/** A pet eats, and whoever waits for that on its side does their part. `by`: the food itself, or whoever has brought it along. */
+function eat(s, seat, pet, id, did, by = id) {
+  const team = s.teams[seat], n = helpings(pet);
+  if (id === 'berry') gain(pet, by, n, n, did);
+  if (id === 'chili') { if (holds(team, 'sauce')) gain(pet, 'sauce', CHILI * n, 0, did); else pet.chili += n; }
+  if (id === 'nut') pet.nut++;
+  if (id === 'soup') for (const p of team.line) gain(p, id, 0, SOUP * helpings(p), did);
+  if (id === 'honey') match(s, seat, pet, null, id, did, { times: n }); // one match for everybody, only its attack and health count more
+  if (!FOODS[id].as && id !== 'nut') for (const p of id === 'soup' ? team.line : [pet]) if (power(p, 'gourmet')) p.used = true; // it is hungry only once a day
+  if (FOODS[id].as) pet.as = FOODS[id].as;
+  for (const cook of team.line) { const more = cook.used ? 0 : power(cook, 'bake'); if (more) { cook.used = true; gain(pet, cook.u, 0, more, did); } }
 }
 
 /** What I may take, wherever it lies: { item, cost, out(copy) }, or null. */
@@ -476,37 +496,34 @@ const CAMP = {
     const s = copy(state), two = [[1 - seat, other], [seat, u]].map(([from, name]) => { const at = s.teams[from].line.findIndex((p) => p.u === name), pet = s.teams[from].line[at]; return { from, at, pet }; });
     two.forEach(({ from, pet }, i) => { s.teams[1 - from].line[two[1 - i].at] = pet; pet.sent = true; });
     for (const t of s.teams) { t.ready = false; t.offer = null; }
-    for (const { from, pet } of two) welcome(s, from, pet, power(pet, 'visit'), did);
+    for (const { from, pet } of two) welcome(s, from, pet, pet, did);
     return s;
   },
 
   feed(state, { u, to }, seat, did) {
     const from = offered(state, seat, u), there = SEATS.find((i) => state.teams[i].line.some((p) => p.u === to));
     if (!from || !isFood(from.item.id) || there === undefined || state.teams[seat].gold < from.cost || !canEat(state.teams[there].line.find((p) => p.u === to), from.item.id)) return state;
-    const s = copy(state), { id } = from.item, team = s.teams[there], pet = team.line.find((p) => p.u === to), n = helpings(pet);
+    const s = copy(state);
     s.teams[seat].gold -= from.cost;
     s.teams[seat].ready = false;
     from.out(s);
-    if (id === 'berry') gain(pet, id, n, n, did);
-    if (id === 'chili') { if (holds(team, 'sauce')) gain(pet, 'sauce', CHILI * n, 0, did); else pet.chili += n; }
-    if (id === 'nut') pet.nut++;
-    if (id === 'soup') for (const p of team.line) gain(p, id, 0, SOUP * helpings(p), did);
-    if (id === 'honey') match(s, there, pet, null, id, did, { times: n }); // one match for everybody, only its attack and health count more
-    if (!FOODS[id].as && id !== 'nut') for (const p of id === 'soup' ? team.line : [pet]) if (power(p, 'gourmet')) p.used = true; // it is hungry only once a day
-    if (FOODS[id].as) pet.as = FOODS[id].as;
-    for (const cook of team.line) { const more = cook.used ? 0 : power(cook, 'bake'); if (more) { cook.used = true; gain(pet, cook.u, 0, more, did); } }
+    eat(s, there, s.teams[there].line.find((p) => p.u === to), from.item.id, did);
     if (there !== seat) gift(s, seat, 'food', did);
     return s;
   },
 
-  sell(state, { u }, seat) {
+  sell(state, { u }, seat, did) {
     const { line, shop } = state.teams[seat], pet = [...line, ...shop.eggs].find((p) => p.u === u);
     if (!pet) return state;
-    const s = copy(state), me = s.teams[seat], stay = (row) => row.filter((p) => p.u !== u);
+    const s = copy(state), me = s.teams[seat], other = s.teams[1 - seat], stay = (row) => row.filter((p) => p.u !== u), more = line.includes(pet) ? power(pet, 'sold') : 0; // an egg does not tell who is in it
     me.gold += formOf(pet.steps);
     me.line = stay(me.line);
     me.shop.eggs = stay(me.shop.eggs);
     me.ready = false;
+    if (!more) return s;
+    for (const i of [seat, 1 - seat]) { s.teams[i].gold += more; did.push({ by: u, gold: more, seat: i }); }
+    other.ready = false; // there is something to spend again
+    if (other.wish === 'coin') other.wish = null;
     return s;
   },
 

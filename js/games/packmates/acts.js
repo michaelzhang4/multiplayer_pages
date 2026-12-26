@@ -6,9 +6,10 @@
 import { el } from '../../core/dom.js';
 import { angryLine, nameOf } from './about.js';
 import { drawing } from './arena.js';
+import { headOf } from './art/picture.js';
 import { EASE } from './fx.js';
 import { lettered } from './moments/text.js';
-import { WILD } from './roster.js';
+import { PETS, WILD } from './roster.js';
 
 const { OUT, IN, BACK } = EASE;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -17,8 +18,11 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const DOWN = 0.075;
 const READ_MS = 3200; // so long one can read what is different after a roar
 
+/** Which of its heads the dog sends, one after the other, by its form: [which one in its drawing, does it look back]. The last one does it in its sleep. */
+const HEADS = [[[0]], [[1], [0]], [[2], [1], [0, true]]];
+
 export function createActs(kit) {
-  const { arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, banner, plate, say } = kit;
+  const { arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, gainAll, banner, plate, say } = kit;
   const one = () => arena.m.one, big = (s) => Math.max(s.w, one() * 0.62);
   const hurry = (key) => { pace.hurry = Math.min(2.1, Math.max(kit.tempo, kit.tempo * kit.known(key))); };
   const units = (list) => list.map((x) => U(x?.to ?? x)).filter(Boolean);
@@ -29,6 +33,8 @@ export function createActs(kit) {
     fx.fly(name, { x: a.x, y: a.y, size, tone, z, layer }, [0, 0.17, 0.33, 0.5, 0.67, 0.83, 1].map((t) => ({ x: (b.x - a.x) * t, y: (b.y - a.y) * t - high * 4 * t * (1 - t), r: spin * t, s: from + (to - from) * t, o: t < 1 ? 1 : 0.8 })), { ms, delay });
     return delay + ms;
   }
+  /** The first frames of whatever flies from `a` to `b` and stays there for a moment, seen from `b`: an arc `high` px high, `spin` degrees round, there at `till`. */
+  const arc = (a, b, { high = one() * 0.4, from = 0.4, spin = 0, till = 0.5 } = {}) => [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => ({ x: (a.x - b.x) * (1 - t), y: (a.y - b.y) * (1 - t) - high * 4 * t * (1 - t), s: from + (1 - from) * t, r: -spin * (1 - t), at: t * till }));
   /** It shines for a moment. With reduced motion this is how one sees who it is about. */
   function shine(unit, tone = 'plain', delay = 0, ms = 460) {
     const s = spot(unit);
@@ -102,7 +108,7 @@ export function createActs(kit) {
   }
   /** A pearl took half of it: it springs off, and only its shine is left. */
   function pearl(to, here, size, dir) {
-    to.shell--;
+    to.pearl--;
     to.cover();
     fx.fly('pearl', { ...here, size: size * 0.62, z: 6 }, [{ s: 0.6, e: OUT }, { s: 1.15, at: 0.14 }, { x: dir * size * 0.42, y: -size * 0.7, r: dir * 200, s: 0.8, at: 0.6, e: 'ease-in' }, { x: dir * size * 0.8, y: size * 0.1, r: dir * 420, s: 0.5, o: 0 }], { ms: 700, still: 1 });
     stars(here, size * 0.8, 'sky', 5);
@@ -113,6 +119,22 @@ export function createActs(kit) {
     to.cover();
     for (const side of [-1, 1]) fx.toss('nut', { x: here.x + side * size * 0.1, y: here.y, size: size * 0.42, z: 6 }, { out: side * size * 0.6 + dir * size * 0.1, up: size * 0.45, fall: size * 0.55, turn: side * 300, ms: 640 });
     sound('crunch');
+  }
+  const braced = new WeakSet();
+  /** Whoever stands behind the one that is about to be hit throws a slab of ice in the way. It is there when the blow comes, in `ms`. */
+  function brace(h, ms) {
+    const bird = U(h.aid), a = spot(bird), b = spot(U(h.to));
+    if (!a || !b) return;
+    const at = { x: b.x + b.w * 0.3, y: b.y };
+    braced.add(h);
+    hop(bird, { high: 0.18, ms: 320 });
+    fx.fly('floe', { ...at, size: Math.max(b.w * 0.42, one() * 0.2), z: 2 }, [...arc(a, at, { high: one() * 0.16, spin: 260, till: 0.86 }), { s: 1.05 }], { ms, still: 6 });
+  }
+  /** It breaks, and has taken something off the blow. */
+  function floe(h, here, size, dir) {
+    if (!braced.has(h)) { hop(U(h.aid), { high: 0.18, ms: 320 }); shine(U(h.aid), 'water'); }
+    for (let i = 0; i < 7; i++) fx.toss(i % 3 ? 'shard' : 'floe', { x: here.x - dir * size * 0.2, y: here.y + fx.some(-0.2, 0.2) * size, size: size * fx.some(0.13, 0.22), z: 7 }, { out: fx.some(-0.75, 0.75) * size, up: size * fx.some(0.25, 0.6), fall: size * 0.5, turn: fx.some(-320, 320) });
+    sound('ice');
   }
   /** Asleep, frozen or dazzled: this hit does not come. Only one is ever missed, whatever has happened to it. */
   function missed(e) {
@@ -159,6 +181,7 @@ export function createActs(kit) {
       hurt(h);
       await wait(260);
     } else if (kind === 'twice') {
+      brace(h, 260);
       pose(by, [{ x: 0.12, r: 5, sx: 1.05, sy: 0.93, at: 0.42, e: IN }, { x: -Math.min(0.5, Math.abs(a.x - b.x) / a.w - 0.45), r: -12, sx: 1.12, sy: 0.93, at: 0.8, e: 'ease-out' }, { x: 0 }], 330);
       await wait(260);
       hurt(h);
@@ -166,12 +189,62 @@ export function createActs(kit) {
       await wait(260);
     } else if (kind === 'pierce') { // it goes right through to the one behind
       const from = spot(p) ?? { x: a.x, y: a.y };
+      brace(h, 200);
       for (let i = 0; i < 3; i++) send('drop', { x: from.x, y: from.y + (i - 1) * one() * 0.1 }, b, { size: one() * 0.2, tone: to ? by.type : 'water', ms: 190, high: one() * 0.12, delay: i * 36, spin: 90, from: 1.1, to: 0.8 });
       await wait(200);
       hurt(h);
       await wait(230);
     } else { hurt(h); await wait(260); }
     pace.hurry = kit.tempo;
+  }
+  /** While the first ones wind up, whoever dives rises over the heads of the others … */
+  function soar(h, ms) {
+    const by = U(h.by);
+    if (!spot(by) || pace.calm) return;
+    by.node.style.zIndex = 14;
+    pose(by, [{ x: -0.06, y: -0.3, r: -14, sx: 0.95, sy: 1.06, at: 0.6, e: 'ease-in-out' }, { x: -0.12, y: -0.36, r: -20 }], ms);
+  }
+  /** … and shoots down onto the last one as soon as the two have met. Then it goes back to its place, beside what comes next. */
+  async function dive(list) {
+    for (const [i, h] of list.entries()) {
+      const by = U(h.by), to = U(h.to), a = spot(by), b = spot(to);
+      if (!a || !b) { hurt(h); continue; }
+      const at = to.big ? { x: b.x - b.w * 0.3, y: b.y - b.w * 0.04 } : { x: b.x - b.w * 0.12, y: b.y - b.w * 0.1 }, x = (at.x - a.x) / a.w, y = (at.y - a.y) / a.w, ms = 170;
+      pose(by, [{ x, y, r: 28, sx: 1.16, sy: 0.88 }], ms, { e: IN });
+      for (let k = 1; k < 6; k++) fx.fly('flame', { x: a.x + (at.x - a.x) * (k / 6), y: a.y + (at.y - a.y) * (k / 6), size: Math.max(a.w, one() * 0.3) * 0.34, tone: by.type, layer: 'back' }, [{ s: 0.4, r: 80 }, { s: 1, r: 80, at: 0.4 }, { s: 0.2, r: 80, o: 0 }], { ms: 300, delay: (k / 6) ** 0.6 * ms });
+      shine(by, by.type);
+      await wait(ms);
+      hurt(h, { at: to.big ? at : null, small: true });
+      pose(by, [{ x: x * 0.6, y: Math.min(y * 0.6, 0) - 0.4, r: -30, at: 0.4, e: 'ease-in-out' }, { x: x * 0.15, y: -0.25, r: -8, at: 0.8 }, {}], 380);
+      later(380, () => { if (by.at) by.node.style.zIndex = by.at.z; });
+      if (i < list.length - 1) await wait(70);
+    }
+  }
+  /**
+   * What the blows of a clash bring to those behind. The hare revs up with each one of the pet ahead of it, and the elephant throws leaves over whoever stands
+   * in its shade. This happens while the two in front still stagger, so a fight takes no longer. `list`: those steps of the log, `line`: pets of one board.
+   */
+  function stir(list, line) {
+    const sums = new Map();
+    for (const { key, gives } of list) for (const g of gives) {
+      const to = U(g.to), i = line.indexOf(to), from = key === 'rev' ? line[i - 1] : U(g.by), a = spot(from), b = spot(to), had = sums.get(to);
+      if (i < 0) continue;
+      if (had) { had.atk += g.atk; had.hp += g.hp; } else sums.set(to, { ...g });
+      if (!a) continue;
+      if (key === 'rev') {
+        bolt(a, b, 'spark', 220);
+        pose(to, [1, -1, 1, -1, 1, -1].map((k, n) => ({ x: 0.04 * k, r: 5 * k, sx: 1.1 + 0.02 * n, sy: 1.1 + 0.02 * n, at: (n + 1) / 7 })).concat({}), 420, { delay: 60 });
+        fx.around(4, (turn) => fx.shoot('bolt', { x: b.x, y: b.y, size: b.w * 0.3, tone: 'spark' }, turn, b.w * 0.3, b.w * 0.72, { ms: 340, delay: 90, lean: -60 }));
+        shine(to, 'spark', 60);
+        sound('charge');
+      } else {
+        for (let k = 0; k < 4; k++) send('leaf', { x: a.x - a.w * 0.1, y: a.y - a.w * (0.1 + 0.08 * k) }, { x: b.x + (k - 1.5) * b.w * 0.2, y: b.y - b.w * 0.3 }, { size: one() * 0.15, tone: 'leaf', ms: 240, delay: k * 26, high: one() * 0.22, spin: 260, z: 5, layer: 'front' });
+        fx.fly('parasol', { x: b.x, y: b.y - b.w * 0.34, size: b.w * 1.05, tone: 'leaf', layer: 'pops', z: 2 }, [{ sx: 0.15, sy: 0.4, y: b.w * 0.1, o: 0, e: BACK }, { s: 1, at: 0.35 }, { s: 1, at: 0.8 }, { sx: 0.5, sy: 0.7, o: 0 }], { ms: 560, delay: 150, still: 1 });
+        if (!list.some((s) => s.key === 'rev' && s.gives.some((x) => x.to === g.to))) hop(to, { high: 0.1, ms: 320, delay: 180 });
+        sound('leaves');
+      }
+    }
+    for (const g of sums.values()) gain(g, { delay: 170 });
   }
   /** It does not hit the first one: it jumps over the line to somebody else and bites there. */
   async function leap(e, h) {
@@ -180,6 +253,7 @@ export function createActs(kit) {
     const w = e.size * e.at.s, dx = (b.x + b.w * 0.42 + a.w * 0.3 - a.x) / w, dy = (b.foot - a.foot) / w, up = 0.5 + Math.abs(dx) * 0.12;
     if (!pace.calm) e.node.style.zIndex = 12;
     hurry('leap');
+    brace(h, 400);
     const arc = (from, till, high) => [0.2, 0.4, 0.6, 0.8, 1].map((t) => ({ x: from.x + (till.x - from.x) * t, y: from.y + (till.y - from.y) * t - high * 4 * t * (1 - t), r: -10, at: t }));
     pose(e, [{ x: 0.06, sx: 1.1, sy: 0.84 }], 130);
     await wait(130);
@@ -197,7 +271,7 @@ export function createActs(kit) {
   }
   /** Lightning from one place to another. */
   function bolt(a, b, tone = 'spark', ms = 260) {
-    const far = Math.hypot(b.x - a.x, b.y - a.y), turn = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI, size = one() * 0.3;
+    const far = Math.hypot(b.x - a.x, b.y - a.y), turn = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI, size = Math.min(one() * 0.3, far * 0.42);
     for (const [i, flip] of [1, -1].entries()) fx.fly('zig', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, size, wide: far / size, tone, z: 6 }, [{ r: turn, sy: flip }, { r: turn, sy: flip, at: 0.8 }, { r: turn, sy: flip * 0.4, o: 0 }], { ms: ms / 2, delay: (i * ms) / 2, still: i ? false : 0 });
   }
 
@@ -519,6 +593,65 @@ export function createActs(kit) {
       units(gives).forEach((x, i) => due(i * 110, () => { const b = spot(x); bolt(i ? spot(U(gives[i - 1].to)) : s, b, 'spark', 220); due(90, () => { sound('zap'); shine(x, 'spark'); stars(b, big(b), 'spark', 5); hop(x, { high: 0.1 }); gain(gives[i]); }); }));
       await wait(520 + 110 * gives.length);
     },
+    /** Its tongue shoots at the one ahead and brings back whom it takes after from now on: a small picture that stays on it. */
+    async mimic(step) {
+      const p = U(step.by), of = U(step.of), a = spot(p), b = spot(of), like = kit.model(step), tone = PETS[like.id].type;
+      if (!a) return;
+      const mouth = { x: a.x + a.w * 0.26, y: a.y - a.w * 0.04 }, there = b ? { x: b.x - b.w * 0.16, y: b.y - b.w * 0.06 } : mouth, far = Math.hypot(there.x - mouth.x, there.y - mouth.y), turn = (Math.atan2(there.y - mouth.y, there.x - mouth.x) * 180) / Math.PI, size = one() * 0.17;
+      if (!pace.calm) p.node.style.zIndex = 12;
+      pose(p, [{ x: -0.07, r: -9, sx: 1.07, sy: 0.92, at: 0.18, e: IN }, { x: 0.08, r: 9, sx: 0.95, sy: 1.05, at: 0.32 }, { x: 0.05, r: 6, at: 0.5 }, { x: -0.04, r: -5, sx: 1.16, sy: 1.1, at: 0.72 }, {}], 780);
+      fx.fly('tongue', { x: mouth.x + far / 2, y: mouth.y, size, wide: far / size, z: 7 }, [{ r: turn, sx: 0.02, e: OUT }, { r: turn, sx: 1, at: 0.36 }, { r: turn, sx: 1, at: 0.56, e: IN }, { r: turn, sx: 0.02 }], { ms: 420, delay: 140, still: 1, origin: [0, 0.5] });
+      sound('whoosh');
+      await wait(300);
+      if (b) flinch(of, 0.12, 1);
+      sound('pop');
+      due(70, () => {
+        p.wear(like);
+        const face = p.marked('like') && p.mark('like'), s = p.size * p.at.s, from = { x: (there.x - (a.x - a.w * 0.3)) / s, y: (there.y - (a.y - a.w * 0.22)) / s }, own = p.node.classList.contains('is-first') ? 0.38 : 0.58; // its own size is what a translation in per cent counts in
+        run(face, [{ transform: `translate(${((from.x / own) * 100).toFixed(0)}%, ${((from.y / own) * 100).toFixed(0)}%) scale(.8)`, easing: IN }, { transform: 'scale(1.5)', offset: 0.6 }, { transform: 'scale(1)' }], { duration: 360 });
+      });
+      later(290, () => { shine(p, tone, 0, 620); stars(a, big(a), tone, 6); sound('jelly'); if (p.at) p.node.style.zIndex = p.at.z; });
+      await wait(480);
+    },
+    async dam({ by, gives }) { // a slap with the tail, and the two who stand in front stand behind a dam
+      const p = U(by), s = spot(p);
+      if (!s) return;
+      pose(p, [{ r: -13, sx: 1.04, sy: 0.95, at: 0.24, e: IN }, { r: 7, sx: 1.14, sy: 0.82, at: 0.36 }, { y: -0.08, sx: 0.96, sy: 1.06, at: 0.6 }, {}], 640);
+      later(210, () => { fx.dust({ x: s.x, y: s.foot }, s.w * 1.2, 4); shake(3); sound('thump'); });
+      await wait(200);
+      if (gives.length > 1 && kit.battle.relics[p.seat]?.includes('mega')) relic(p.seat, 'mega');
+      for (const [i, g] of gives.entries()) {
+        const to = U(g.to), b = spot(to);
+        if (!b) continue;
+        const w = Math.max(b.w, one() * 0.5);
+        for (const [k, [x, y, r]] of [[0.3, 0.06, 3], [0.36, 0.2, -5], [0.29, 0.34, 4]].entries()) {
+          const at = { x: b.x + x * b.w, y: b.foot - y * b.w };
+          fx.fly('log', { ...at, size: w * 0.5, z: 5 + k }, [...arc(s, at, { spin: 400, till: 0.4 }), { sx: 1.08, sy: 0.84, r, at: 0.46 }, { s: 1, r, at: 0.54 }, { s: 1, r, at: 0.86 }, { s: 0.9, r, y: 4, o: 0 }], { ms: 950, delay: i * 40 + k * 60, still: 7 });
+        }
+        due(430 + i * 40, () => { hop(to, { high: 0.12 }); shine(to, 'heal'); gain(g); fx.dust({ x: b.x + b.w * 0.3, y: b.foot }, w * 0.8, 2); });
+      }
+      later(400, () => sound('clink')); later(440, () => sound('mend'));
+      await wait(860);
+    },
+    async dazzle({ by, gives }) { // it opens its fan, and whoever has to look at it squints
+      const p = U(by), s = spot(p);
+      if (!s) return;
+      const w = Math.min(big(s) * 1.25, s.foot * 0.95);
+      pose(p, [{ sx: 1.06, sy: 0.92, at: 0.12, e: BACK }, { y: -0.04, sx: 0.96, sy: 1.08, at: 0.34 }, { sx: 1.03, sy: 1.03, at: 0.8 }, {}], 960);
+      fx.fly('fan', { x: s.x, y: s.foot - w * 0.5, size: w, wide: 1.88, tone: 'sky', layer: 'back' }, [{ sx: 0.06, sy: 0.4, o: 0 }, { sx: 0.1, sy: 0.9, at: 0.12, e: BACK }, { s: 1, at: 0.36 }, { s: 1.04, at: 0.8, e: IN }, { sx: 0.06, sy: 0.7, o: 0 }], { ms: 980, still: 2, origin: [0.5, 0.94] });
+      for (let i = 0; i < 2; i++) fx.fly('ring', { x: s.x, y: s.y, size: w, tone: 'sky', layer: 'back' }, [{ s: 0.4, o: 0, e: OUT }, { s: 0.9, o: 0.9, at: 0.15 }, { s: 5, o: 0 }], { ms: 720, delay: 300 + i * 140 });
+      sound('cosmos');
+      await wait(430);
+      gives.forEach((g, i) => due(Math.min(i, 5) * 40, () => {
+        const x = U(g.to), t = spot(x), e = x?.big ? { x: t.x - t.w * 0.16, y: t.y - t.w * 0.2, w: one() } : t && { x: t.x - t.w * 0.08, y: t.y - t.w * 0.08, w: t.w };
+        if (!t) return;
+        for (const side of [-1, 1]) fx.fly('twinkle', { x: e.x + side * e.w * 0.17, y: e.y, size: e.w * 0.34, tone: 'plain', z: 6 }, [{ s: 0.2, r: 0, e: OUT }, { s: 1.15, r: 30, at: 0.25 }, { s: 0.9, r: 50, at: 0.7 }, { s: 0, r: 90 }], { ms: 560, still: 1 });
+        if (!x.big) flinch(x, 0.15, 1);
+        gain(g);
+      }));
+      sound('twinkle');
+      await wait(560);
+    },
     async freeze({ by, who, hits: [h] }) {
       const p = U(by), e = U(who[0]), s = spot(p), t = spot(e);
       if (!s || !t) { if (e) { hurt(h); freeze(e); } return; }
@@ -552,7 +685,7 @@ export function createActs(kit) {
     async pearl({ seat, who }) {
       const at = relic(seat, 'pearl');
       sound('bloom');
-      units(who).forEach((unit, i) => { const s = spot(unit); send('pearl', at, s, { size: one() * 0.3, ms: 360, delay: 160 + i * 70, spin: 180 }); due(520 + i * 70, () => { unit.shell++; unit.cover(); stars(s, big(s) * 0.8, 'sky', 4); hop(unit, { high: 0.08 }); sound('tick'); }); });
+      units(who).forEach((unit, i) => { const s = spot(unit); send('pearl', at, s, { size: one() * 0.3, ms: 360, delay: 160 + i * 70, spin: 180 }); due(520 + i * 70, () => { unit.pearl++; unit.cover(); stars(s, big(s) * 0.8, 'sky', 4); hop(unit, { high: 0.08 }); sound('tick'); }); });
       await wait(700 + 70 * who.length);
     },
     /** The hook comes down, and whoever stood last flies to the front. */
@@ -652,7 +785,7 @@ export function createActs(kit) {
     async shell({ who }) {
       arena.land.moment('shell');
       const all = units(who);
-      all.forEach((unit, i) => { const s = spot(unit), w = unit.big ? one() * 1.3 : s.w, y = unit.big ? s.foot - s.w * 0.35 : s.y; fx.fly('shell', { x: s.x, y, size: w * 0.9, tone: 'leaf', z: 6 }, [{ y: -arena.m.h * 0.5, r: -30, o: 0, e: IN }, { y: 0, r: 0, at: 0.34 }, { sx: 1.12, sy: 0.88, y: w * 0.05, at: 0.44 }, { s: 1, at: 0.6, e: IN }, { x: unit.big ? 0 : w * 0.1, y: s.foot - y, s: 0.25, o: 0.3 }], { ms: 760, delay: i * 45, still: 3 }); later(260 + i * 45, () => pose(unit, [{ sx: 1.08, sy: 0.88, at: 0.3 }, {}], 240)); due(720 + i * 45, () => { unit.shell = 1; unit.cover(); }); });
+      all.forEach((unit, i) => { const s = spot(unit), w = unit.big ? one() * 1.3 : s.w, y = unit.big ? s.foot - s.w * 0.35 : s.y; fx.fly('shell', { x: s.x, y, size: w * 0.9, tone: 'leaf', z: 6 }, [{ y: -arena.m.h * 0.5, r: -30, o: 0, e: IN }, { y: 0, r: 0, at: 0.34 }, { sx: 1.12, sy: 0.88, y: w * 0.05, at: 0.44 }, { s: 1, at: 0.6, e: IN }, { x: unit.big ? 0 : w * 0.1, y: s.foot - y, s: 0.25, o: 0.3 }], { ms: 760, delay: i * 45, still: 3 }); later(260 + i * 45, () => pose(unit, [{ sx: 1.08, sy: 0.88, at: 0.3 }, {}], 240)); due(720 + i * 45, () => { unit.shell = Math.max(1, unit.shell); unit.cover(); }); });
       later(250, () => sound('guard')); later(420, () => sound('clink'));
       await wait(860 + 45 * all.length);
     },
@@ -778,6 +911,35 @@ export function createActs(kit) {
     async ink({ gives }) {
       for (const g of gives) { const unit = U(g.to), s = spot(unit); if (!s) continue; const w = unit.big ? one() : s.w, at = unit.big ? { x: s.x - s.w * 0.24, y: s.y - s.w * 0.12 } : { x: s.x - s.w * 0.06, y: s.y - s.w * 0.08 }; fx.fly('splat', { ...at, size: w * 0.52, z: 6 }, [{ s: 0.2, e: OUT }, { s: 1.15, r: 10, at: 0.2 }, { s: 1, r: 8, at: 0.65 }, { sx: 0.95, sy: 1.25, y: w * 0.08, o: 0 }], { ms: 680, still: 2 }); gain(g); }
       sound('splash');
+      await wait(330);
+    },
+    /** They come with the clash itself, see `stir`. Only a page that has jumped into the middle of it shows them here. */
+    async rev(step) { stir([step], lines.pets.flat()); await wait(330); },
+    async shade(step) { stir([step], lines.pets.flat()); await wait(330); },
+    async rally({ gives }) { // its last word: a flag goes up where it stood, and all the others catch fire
+      const from = gapOf(gives[0].by) ?? spot(U(gives[0].to)), w = big(from), at = { x: from.x + w * 0.2, y: from.foot - w * 0.46 };
+      fx.fly('flag', { ...at, size: w * 0.92, tone: 'fire', z: 4 }, [{ sx: 0.4, sy: 0.1, o: 0, e: BACK }, { s: 1, r: -5, at: 0.24 }, { s: 1, r: 6, sx: 0.94, at: 0.45, e: 'ease-in-out' }, { s: 1, r: -5, at: 0.66, e: 'ease-in-out' }, { s: 1, r: 3, at: 0.85 }, { sx: 0.5, sy: 0.2, o: 0 }], { ms: 820, still: 1, origin: [0.24, 0.96] });
+      sound('flame');
+      gives.forEach((g, i) => {
+        const to = U(g.to), b = spot(to);
+        if (!b) return;
+        for (let k = 0; k < 2; k++) send('flame', { x: at.x + w * 0.2, y: at.y - w * 0.2 }, { x: b.x, y: b.y - b.w * 0.1 }, { size: one() * (0.24 - 0.07 * k), tone: 'fire', ms: 280, delay: 170 + i * 45 + k * 50, high: one() * 0.35, layer: 'front' });
+        later(450 + i * 45, () => { hop(to, { high: 0.22 }); flames(b, b.w * 0.75, 4); shine(to, 'fire'); });
+      });
+      gainAll(gives, { delay: 450, gap: 45 });
+      later(450, () => sound('cheer'));
+      await wait(560 + 45 * (gives.length - 1));
+    },
+    async curl({ gives }) { // it rolls itself up like a pine cone, and mostly it rolls on to its new place
+      for (const g of gives) {
+        const unit = U(g.to);
+        if (!spot(unit)) continue;
+        unit.mark('ball', drawing('cone'));
+        pose(unit, Array.from({ length: 10 }, (_, n) => { const at = (n + 1) / 10, a = at * Math.PI * 2, k = at < 1 ? 0.86 : 1; return { x: -BODY * k * Math.sin(a), y: BODY * k * (Math.cos(a) - 1), r: at * 360, sx: k, sy: k, at }; }), 320, { e: 'linear' }); // round its middle
+        later(pace.calm ? 700 : 325, () => { unit.unmark('ball'); unit.now = null; unit.act.style.transform = unit.shadow.style.transform = ''; });
+        due(200, () => { unit.shell++; unit.cover(); gain(g); bump(unit.heart, 1.5); sound('guard'); });
+      }
+      sound('leaves');
       await wait(330);
     },
     async feast({ gives }) { // swallows what has fallen
@@ -1104,7 +1266,7 @@ export function createActs(kit) {
   }
 
   return {
-    ready, duck, block, crack, pearl, missed, follow, leap, omen, enter, help, walk, roar: rage, end,
+    ready, duck, block, brace, floe, crack, pearl, missed, follow, soar, dive, stir, leap, omen, enter, help, walk, roar: rage, end,
     /** A beaten boss, for whoever has not seen how it came to that. */
     patch,
     seat(unit) { pose(unit, [SITS], 1); arena.dent(unit); unit.art.look(1.2); unit.art.sleep(); seeStars(unit); unit.nums.style.opacity = 0; unit.node.style.pointerEvents = 'none'; },
@@ -1135,8 +1297,10 @@ export function createActs(kit) {
       if (every) arena.rules.get(step.rule)?.pips(0);
     },
     async gain(step) { hurry(`gain.${step.key}`); await (GAIN[step.key] ?? other)(step); },
-    /** It would have fallen, but it has more than one life. */
-    async stays({ who }) {
+    /** It would have fallen, but it has more than one life, or a friend who does not let it go. */
+    async stays(step) {
+      const { key, who } = step;
+      if (key === 'guard') { await guard(step); return; }
       for (const unit of units(who)) {
         const s = spot(unit);
         unit.hp = 1;
@@ -1160,12 +1324,47 @@ export function createActs(kit) {
       for (const h of hits) { const unit = U(h.to), t = spot(unit); hurt(h, { at: unit?.big ? { x: t.x - t.w * 0.2, y: t.y + (hits.indexOf(h) ? 0.1 : -0.1) * t.w } : null }); await wait(130); }
       await wait(420);
     },
+    /** Each head of a dog that can guard gets a picture of its own. Until it is there, or without one, a head of fire stands in. */
+    async heads(list) {
+      for (const { id, form } of list) if (PETS[id]?.can.guard) for (const [nr, back] of HEADS[form - 1]) {
+        const own = `${id}.${form}.${nr}`, head = fx.knows(own) ? null : await headOf(id, form, nr, Math.round(Math.min(400, one() * Math.min(2, globalThis.devicePixelRatio || 1))), back);
+        if (head) fx.lend(own, head);
+      }
+    },
     async rise(step) { hurry(`rise.${step.why}`); await (RISE[step.why] ?? other)(step); },
     async relic(step) { hurry(`relic.${step.relic}`); await (RELIC[step.relic] ?? other)(step); },
     async trick(step) { hurry(`trick.${step.key}`); await (TRICK[step.key] ?? other)(step); },
     other,
   };
 
+  /** The dog of the other team barks, and one of its heads, all in flames, shoots over, snaps whoever is about to go and pulls it up again. */
+  async function guard(step) {
+    const { who, by } = step, turns = kit.ahead.saves.get(step) ?? [];
+    who.forEach((u, i) => later(i * 160, () => {
+      const unit = U(u), dog = U(by[i]), s = spot(unit), d = spot(dog);
+      if (!s) return;
+      unit.hp = 1;
+      const w = big(s), at = { x: s.x - s.w * 0.1, y: s.y - s.w * 0.1 };
+      pose(unit, [{ r: -58, y: 0.02, at: 0.24 }, { r: -64, at: 0.5, e: OUT }, { x: 0.1, r: 8, y: -0.26, at: 0.72, e: IN }, { sx: 1.1, sy: 0.9, at: 0.88 }, {}], 900);
+      if (d) {
+        const flip = d.x > at.x + s.w * 0.3 ? -1 : 1, aside = -flip * (flip > 0 ? clamp(at.x - w * 0.46, 0, w * 0.24) : w * 0.24), up = -clamp(at.y - w * 0.46, 0, w * 0.34), lean = flip * clamp((Math.atan2(at.y - d.y, Math.abs(at.x - d.x)) * 180) / Math.PI, -50, 50), k = (v) => ({ sx: flip * v, sy: v });
+        pose(dog, [{ x: -0.08, r: -10, sx: 1.08, sy: 0.9, at: 0.18, e: IN }, { x: 0.14, y: -0.06, r: 8, sx: 0.95, sy: 1.1, at: 0.34 }, { x: 0.06, r: 3, at: 0.6 }, {}], 620);
+        shine(dog, 'fire', 0, 700);
+        const { id, form } = dog.like ?? dog, heads = HEADS[form - 1], own = `${id}.${form}.${heads[(turns[i] ?? 0) % heads.length][0]}`;
+        fx.fly(fx.knows(own) ? own : 'hound', { ...at, size: w * 0.88, tone: 'fire', z: 6 }, [
+          { x: d.x - at.x, y: d.y - at.y, ...k(0.3), r: lean, o: 0 }, { x: d.x - at.x, y: d.y - at.y, ...k(Math.min(1, big(d) / w) * 0.9), r: lean, at: 0.13, e: IN }, { ...k(1), x: aside, y: up * 0.3, r: lean, at: 0.42, e: OUT },
+          { ...k(1.12), x: aside + flip * w * 0.08, y: up * 0.2, r: flip * 12, at: 0.48 }, { ...k(1), x: aside, y: up, r: flip * 6, at: 0.68 }, { ...k(1), x: aside, y: up * 0.94, r: flip * 6, at: 0.85, e: IN }, { ...k(0.5), y: up * 1.7, o: 0 },
+        ], { ms: 960, still: 4 });
+        for (let n = 0; n < 8; n++) { const q = (n + 0.5) / 8; fx.fly('flame', { x: d.x + (at.x - d.x) * q, y: d.y + (at.y - d.y) * q, size: w * (0.2 + 0.14 * q), tone: 'fire', z: 3 }, [{ s: 0.4 }, { s: 1, at: 0.3 }, { y: -w * 0.14, s: 0.2, o: 0 }], { ms: 480, delay: 125 + q ** 0.5 * 270 }); }
+        sound('roar');
+      }
+      later(410, () => { fx.fly('flash', { ...at, size: w * 0.8, z: 5 }, [{ s: 0.4, e: OUT }, { s: 1.1, r: 20, at: 0.4 }, { s: 0.2, r: 40, o: 0 }], { ms: 260 }); shake(4); sound('crunch'); });
+      due(640, () => { unit.show(); bump(unit.heart, 1.8); shine(unit, 'heal'); sound('mend'); });
+    }));
+    const loud = [...new Set(by.map((u) => U(u)?.seat))].filter((seat) => kit.battle.relics[seat]?.includes('mega'));
+    for (const seat of loud) relic(seat, 'mega');
+    await wait(900 + 160 * (who.length - 1));
+  }
   /** A kind of beat that has no picture yet: what it does is shown all the same. */
   async function other(step) {
     for (const h of step.hits ?? []) hurt(h);

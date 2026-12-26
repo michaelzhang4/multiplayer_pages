@@ -95,6 +95,14 @@ export const SHAPES = {
   aim: l('M50 6A44 44 0 1 1 49.900 6Z', INK, 13) + l('M50 6A44 44 0 1 1 49.900 6Z', A, 6) + cord('M50 2V22M50 78V98M2 50H22M78 50H98', A, 6),
   claws: ['M20 12C34 36 36 64 24 92C24 64 22 38 20 12Z', 'M46 6C62 34 64 66 50 96C52 64 50 36 46 6Z', 'M74 12C88 36 90 64 78 92C78 64 76 38 74 12Z'].map((d) => o(d, A, 5)).join(''),
   lantern: cord('M50 4V20', '#caa45c', 4) + o('M30 24H70L78 38V78L68 92H32L22 78V38Z', '#ffe07a') + f('M38 40H62V78H38Z', W, 'opacity=".75"') + o('M26 18H74V28H26ZM28 86H72V95H28Z', '#8b6d3a', 4),
+  log: o('M20 31H71L97 46V54L71 69H20Z', '#b9773f') + f('M69 31L97 46V54L69 69C77 58 77 42 69 31Z', '#f3cf96') + l('M34 42H56M48 58H66', '#85502a', 5) + `<ellipse cx="20" cy="50" rx="12" ry="19" fill="#f3cf96" stroke="${INK}" stroke-width="5"/>` + l('M20 41C25 44 25 56 20 59', '#b9773f', 4), // a beaver has been at it
+  hound: o('M23 36C18 22 25 9 37 2C40 13 45 19 52 24C64 25 73 31 80 38C89 37 98 42 96 51C94 59 79 59 64 60L83 70C87 81 74 88 59 86C43 86 31 81 23 71C18 78 10 81 1 80C8 73 11 67 10 60C6 59 2 55 0 48C6 50 11 48 13 43C10 37 9 30 12 22C15 30 18 34 23 36Z')
+    + f('M34 16C36 26 41 31 50 33C60 34 68 39 74 45C64 50 54 48 46 54C40 60 42 70 50 77C36 74 27 64 28 50C29 40 32 28 34 16Z', A) + f('M71 58L76 68L81 57ZM85 56L88 64L92 54Z', W) + f('M66 63L69 54L74 67Z', W) + `<ellipse cx="59" cy="39" rx="5" ry="6" fill="${W}"/>` + dot(61, 40, 3.4, INK) + o('M88 40A5 4 0 1 0 98 44A5 4 0 1 0 88 40Z', INK, 2) + l('M50 31L64 34', INK, 4),
+  mane: [[1, B, `stroke="${INK}" stroke-width="5" stroke-linejoin="round"`], [0.76, A, '']].map(([k, color, line]) => `<g transform="translate(42 50) scale(${k}) translate(-42 -50)">${f('M56 5C45 -4 32 -3 24 6C18 -1 8 -3 0 3C8 9 11 16 10 25C2 23 -6 28 -9 38C-1 37 4 41 5 49C-3 54 -8 64 -8 75C-1 69 6 69 11 73C9 84 13 95 24 101C24 93 28 89 33 90C40 98 51 98 60 91C71 83 76 68 76 50C76 29 69 13 56 5Z', color, line)}</g>`).join(''), // all of it flies backwards, and whoever it belongs to looks out at the front
+  cone: o(jag(15, 50, 43, 9), C, 4) + f('M50 12A38 38 0 1 0 50.100 12Z', B) + [[50, 24], [32, 33], [68, 33], [22, 50], [50, 44], [78, 50], [35, 57], [65, 57], [50, 70]].map(([x, y]) => o(`M${x - 11} ${y - 7}C${x - 11} ${y + 8} ${x - 4} ${y + 13} ${x} ${y + 15}C${x + 4} ${y + 13} ${x + 11} ${y + 8} ${x + 11} ${y - 7}Z`, A, 3)).join(''), // rolled up, nothing but scales
+  floe: o('M11 32L38 7L80 12L95 42L86 82L48 95L13 78L5 52Z', '#c9f3ff') + f('M11 32L38 7L80 12L54 36Z', W) + l('M54 36L48 93M54 36L93 43M22 54L34 62', '#7fcdec', 5),
+  flag: l('M24 6V96', INK, 14) + l('M24 8V94', '#d9a25c', 6) + o('M28 9C46 1 60 20 95 11C88 25 90 38 97 51C64 60 48 41 28 51Z', B) + f('M60 16C66 23 73 27 72 35C71 43 66 46 60 46C54 46 49 42 49 36C49 30 54 27 56 22C57 26 59 24 60 16Z', A),
+  parasol: o('M3 66C2 30 24 7 50 7S98 30 97 66C90 56 80 56 73 66C67 55 57 55 50 66C43 55 33 55 27 66C20 56 10 56 3 66Z', B) + l('M50 10V60M49 10C36 22 28 40 27 61M51 10C64 22 72 40 73 61', C, 4) + f('M18 38C22 26 30 19 38 16C32 24 28 32 26 42Z', A),
   bomb: cord('M64 26C70 14 82 12 88 18', '#e8dcc4', 5) + o('M46 26A36 36 0 1 0 46.100 26Z', '#3b3350') + o('M50 18H68V32H46Z', '#6f6690', 4) + l('M24 52C27 42 34 37 42 36', '#9d93bd', 6) + o(jag(7, 15, 7, 5).replace(/([ML])([\d.]+) ([\d.]+)/g, (_, c, x, y) => `${c}${(+x + 40).toFixed(1)} ${(+y - 32).toFixed(1)}`), '#ffd23f', 3),
 };
 /** These are pulled as long or as high as they have to be: name -> [box, what is inside]. All others keep their shape. */
@@ -108,6 +116,8 @@ const LONG = {
   cloud: ['0 0 200 100', blob('#6d6891', [[34, 66, 166, 66, 44], [62, 44, 62, 44, 48], [108, 34, 108, 34, 56], [146, 50, 146, 50, 40]]) + l('M92 22C102 12 118 12 128 20', '#a29dc4', 7)],
   eyes: ['0 0 200 100', '<ellipse cx="55" cy="50" rx="30" ry="40" fill="#fff6c8"/><ellipse cx="145" cy="50" rx="30" ry="40" fill="#fff6c8"/><circle cx="60" cy="54" r="15" fill="#1c1038"/><circle cx="150" cy="54" r="15" fill="#1c1038"/>'],
   blaze: ['1 1 8 8', f('M0 0H10V10H0Z', '#fffbe0')],
+  fan: ['-44 0 188 100', [-75, 75, -50, 50, -25, 25, 0].map((a) => `<g transform="rotate(${a} 50 94)">${o('M50 94C39 66 33 44 36 24C39 4 61 4 64 24C67 44 61 66 50 94Z', '#6ff3ea', 4)}${f('M50 91C43 72 38 56 37 41C43 49 57 49 63 41C62 56 57 72 50 91Z', '#7d62ee')}${dot(50, 25, 11, '#e9fdff')}${dot(50, 25, 9, '#233484')}${f('M50 17Q51 24 58 25Q51 26 50 33Q49 26 42 25Q49 24 50 17Z', W)}</g>`).join('')],
+  tongue: ['0 0 300 100', cord('M6 50H262', '#ff86a8', 26) + o('M262 22A28 28 0 1 1 261.900 22Z', '#ff86a8', 9) + l('M252 40C256 34 264 32 270 34', '#ffd3de', 9)],
 };
 /** What a name stands for: its frame and the markup inside. Some things of the game go along as they are: `heart`, `sword`, and every relic and food by its name. */
 function markup(name) {
@@ -216,6 +226,7 @@ export function createFx({ pace, layers, size: room }) {
   let roll = rand(20261), count = 0, W = 0, H = 0, k = 1, last = 0, going = false, paused = false, empty = 0;
   const some = (lo, hi) => lo + roll() * (hi - lo), everybody = () => [...planes.values()].flatMap((p) => p.list);
 
+  const lent = new Map(); // pictures that come from elsewhere
   /** For the clock all of them together are one animation. */
   const troupe = {
     get playState() { return paused ? 'paused' : 'running'; },
@@ -280,7 +291,7 @@ export function createFx({ pace, layers, size: room }) {
   function fly(name, at, frames, { ms = 400, delay = 0, still = false, hold = 0, origin: [ox, oy] = [0.5, 0.5] } = {}) {
     if (pace.calm && still === false) return null;
     const { size, tone = 'plain', layer = 'front', z = 0, wide = 1 } = at, h = LONG[name] ? size : size * Math.min(1, wide), w = LONG[name] ? size * wide : h, large = frames.reduce((n, q) => Math.max(n, Math.abs(q.sx ?? q.s ?? 1)), 0), need = Math.max(w * Math.min(1.3, large), h) * sharp();
-    const it = stamp(name, tone, need);
+    const it = lent.get(name) ?? stamp(name, tone, need);
     if (rehearsal) return null;
     const keys = pace.calm ? timed([{ ...clean(frames[still]), at: 0 }], START) : timed(frames.map(clean), START);
     return add({ c: it.c, keys, z, x: at.x + (ox - 0.5) * w, y: at.y + (oy - 0.5) * h, dx: (-ox - EDGE) * w, dy: (-oy - EDGE) * h, dw: w * (1 + 2 * EDGE), dh: h * (1 + 2 * EDGE), delay, ms: pace.calm ? Math.max(ms, 650) + hold : ms }, layer);
@@ -394,7 +405,7 @@ export function createFx({ pace, layers, size: room }) {
     const up = -size * (0.16 + 0.12 * weight), half = em * (0.42 * text.length + (look.icon ? 0.6 : 0)), y = Math.max(at.y, em * 0.75 - up), x = Math.max(half, Math.min(W - half, at.x)), z = 10 + (++count % 80); // all of it can be read, also at the edge
     if (pace.calm) return letters(text, look, { x, y, em, z, large: 1 }, [{ y: up }], { ms: 1000 });
     return letters(text, look, { x, y, em, z }, [
-      { s: 0.25, r: tilt * 2, o: 0, e: OUT }, { y: up * 0.7, s: 1.32 + 0.25 * weight, r: tilt, at: 0.16, e: 'ease-in-out' }, { y: up, r: tilt, at: 0.34 }, { y: up * 1.12, r: tilt, at: 0.78, e: 'ease-in' }, { y: up * 1.7, s: 0.85, r: tilt, o: 0 },
+      { s: 0.25, r: tilt * 2, o: 0, e: OUT }, { y: up * 0.7, s: 1.32 + 0.25 * weight, r: tilt, at: 0.16, e: 'ease-in-out' }, { y: up, r: tilt, at: 0.34 }, { y: up * 1.12, r: tilt, at: 0.78, e: 'ease-in' }, { y: up * 1.4, s: 0.85, r: tilt, o: 0 },
     ], { ms: 760 + 420 * weight, delay });
   }
   /** A word in large letters: "Strong!" */
@@ -402,13 +413,22 @@ export function createFx({ pace, layers, size: room }) {
     const [a, , c] = TONES[tone] ?? TONES.plain, em = Math.max(17, size), look = { fill: a, edge: c };
     if (pace.calm) return letters(text, look, { ...at, em, z: 95, large: 1 }, [{ r: tilt }], { ms: 1000 });
     return letters(text, look, { ...at, em, z: 95, large: 1.2 }, [
-      { s: 0.2, r: tilt - 16, o: 0, e: OUT }, { s: 1.28, r: tilt + 3, at: 0.14, e: 'ease-in-out' }, { s: 1, r: tilt, at: 0.27 }, { s: 1.03, r: tilt, at: 0.78 }, { y: -size, s: 0.9, r: tilt, o: 0 },
+      { s: 0.2, r: tilt - 16, o: 0, e: OUT }, { s: 1.28, r: tilt + 3, at: 0.14, e: 'ease-in-out' }, { s: 1, r: tilt, at: 0.27 }, { s: 1.03, r: tilt, at: 0.78 }, { y: -size * 0.35, s: 0.9, r: tilt, o: 0 },
     ], { ms, delay });
   }
 
   measure();
   return {
     fly, toss, shoot, hit, dust, pop, word, some, around,
+    knows: (name) => lent.has(name),
+    /** From now on the head of a creature, a square sheet, flies like all others, under this name and with a mane of fire. */
+    lend(name, head) {
+      const [a, b, c] = TONES.fire, k = head.width / 86, side = 100 * k * (1 + 2 * EDGE), it = canvas(side, side), g = it.getContext('2d');
+      g.scale(k, k); g.translate(100 * EDGE, 100 * EDGE);
+      sketch(g, SHAPES.mane, { a, b, c });
+      g.drawImage(head, 23, 7, 86, 86);
+      lent.set(name, { c: settle(it) });
+    },
     /** What the browser has to see once before all of this can be quick: a list of small jobs, the first time only. */
     wake() { const list = awake ? [] : [tryOut, ...LETTERS.map((px) => () => wakeUp(px))]; awake = true; return list; },
     /** The pictures for what `play` would show, without showing it: a list of small jobs, one for each picture that is not there yet, for whoever has time. */

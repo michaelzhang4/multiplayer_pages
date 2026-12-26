@@ -1,22 +1,21 @@
-// The book of the album: a dialog with ten pages, two of them side by side where there is room. What you have is a sticker, what you have not is a dark shape
+// The book of the album: a dialog with a page for every type, every land, the trophies and the levels, two of them side by side where there is room. What you have is a sticker, what you have not is a dark shape
 // with a question mark. Only the open pages are painted, one creature after the other, and each of them only once. What is new gets stuck in while you look.
 import { el, render } from '../../../core/dom.js';
 import { openDialog } from '../../../core/ui.js';
 import { LEVEL, RELIC, TYPE, ability, foeCard, nameOf, regionName, relicLine } from '../about.js';
-import { IDS, PETS, REGIONS, WILD, WILD_IDS } from '../roster.js';
+import { IDS, PETS, REGIONS, TYPES, WILD, WILD_IDS } from '../roster.js';
 import { drawnLater, isDrawn } from '../art/creatures.js';
 import { edged, padOf, picture, sheetOf, tinted } from '../art/picture.js';
 import { badge, landSign, trophy, typeBadge } from '../art/things.js';
 
-const LEVELS = 5, DAYS = 9, SWIPE = 44, KEPT = 90; // KEPT: so many stickers are remembered
+const LEVELS = 5, DAYS = 9, SWIPE = 44, KEPT = 12e6; // KEPT: so many pixels of stickers are remembered, on a phone all 150 of them
 const DARK = '#3a2c63', EDGE = '#fffdf6';
 const frame = () => new Promise((ok) => { requestAnimationFrame(() => ok()); setTimeout(ok, 120); }); // a page that nobody looks at has no frames
-const pets = (...types) => types.flatMap((type) => IDS.filter((id) => PETS[id].type === type)).flatMap((id) => [1, 2, 3].map((form) => ({ word: `${id}.${form}`, id, form, type: PETS[id].type })));
+const pets = (type) => IDS.filter((id) => PETS[id].type === type).flatMap((id) => [1, 2, 3].map((form) => ({ word: `${id}.${form}`, id, form, type })));
 const wild = (region) => ['small', 'elite', 'boss'].flatMap((kind) => WILD_IDS.filter((id) => WILD[id].region === region && WILD[id].kind === kind)).map((id) => ({ word: id, id, form: 1, type: WILD[id].type, wild: true }));
 const trophies = () => REGIONS.flatMap((region) => WILD_IDS.filter((id) => WILD[id].region === region && WILD[id].trophy)).map((id) => ({ word: WILD[id].trophy, trophy: WILD[id].trophy, of: id, type: WILD[id].type }));
 const PAGES = [
-  { name: 'Fire', icon: () => typeBadge('fire'), all: pets('fire') }, { name: 'Water', icon: () => typeBadge('water'), all: pets('water') }, { name: 'Leaf', icon: () => typeBadge('leaf'), all: pets('leaf') },
-  { name: 'Stone and Spark', icon: () => typeBadge('stone') + typeBadge('spark'), two: true, all: pets('stone', 'spark') }, { name: 'Sky and Dark', icon: () => typeBadge('sky') + typeBadge('dark'), two: true, all: pets('sky', 'dark') },
+  ...TYPES.map((type) => ({ name: TYPE[type], icon: () => typeBadge(type), all: pets(type) })),
   ...REGIONS.map((region) => ({ name: regionName(region), icon: () => landSign(region), all: wild(region), square: true })),
   { name: 'Trophies', icon: () => badge('star'), all: trophies(), square: true }, { name: 'Levels', icon: () => badge('over'), levels: true, all: [] },
 ];
@@ -43,12 +42,12 @@ export function openBook({ album, draw, load, sound }) {
   const { have, levels, fresh } = album, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, kept = new Map(), stuck = new Set(), prefix = `ab${Date.now().toString(36)}`;
   const count = (p) => (p.levels ? [Object.values(levels).filter((l) => l.won).length, LEVELS] : [p.all.filter((it) => have.has(it.word)).length, p.all.length]), news = (p) => p.all.filter((it) => fresh.has(it.word)).length;
   const total = PAGES.filter((p) => !p.levels).reduce((n, p) => n + p.all.length, 0);
-  let at = -1, turn = 0, two = false, low = false, size = 0, copies = 0, gone = false, chosen = null; // chosen: whom the line tells about
+  let at = -1, turn = 0, two = false, low = false, size = 0, abreast = {}, copies = 0, gone = false, chosen = null, held = 0; // held: pixels that are remembered. abreast: so many families stand in a row, on each open page. chosen: whom the line tells about
 
   const spread = el('div', { class: 'pmm-book__spread', 'data-testid': 'album-pages' }), said = el('p', { class: 'pmm-book__said', 'data-testid': 'album-said', 'aria-live': 'polite' });
   // Every sentence there is lies in the same place, unseen. So the line is as high as the longest one needs, from the beginning, and nothing moves when one taps.
   const room = el('div', { class: 'pmm-book__room', 'aria-hidden': 'true' }, PAGES.flatMap((p) => p.all).map((it) => sentence(...told(it, have.has(it.word), have))));
-  const tabs = PAGES.map((p, i) => el('button', { type: 'button', class: `pmm-tab${p.two ? ' is-two' : ''}`, 'data-testid': `album-tab-${i}`, 'aria-label': p.name, onclick: () => go(i) }, el('i', { html: p.icon() }), news(p) ? el('b', {}, news(p)) : null));
+  const tabs = PAGES.map((p, i) => el('button', { type: 'button', class: 'pmm-tab', 'data-testid': `album-tab-${i}`, 'aria-label': p.name, onclick: () => go(i) }, el('i', { html: p.icon() }), news(p) ? el('b', {}, news(p)) : null));
   const back = el('button', { type: 'button', class: 'pmm-book__turn is-back', 'aria-label': 'Page before', 'data-testid': 'album-back', onclick: () => go(at - (two ? 2 : 1)) }), next = el('button', { type: 'button', class: 'pmm-book__turn is-next', 'aria-label': 'Next page', 'data-testid': 'album-next', onclick: () => go(at + (two ? 2 : 1)) });
   for (const [b, d] of [[back, 'M15 4L7 12L15 20'], [next, 'M9 4L17 12L9 20']]) b.append(el('i', { html: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="3.400" stroke-linecap="round" stroke-linejoin="round"/></svg>` }));
   const close = el('button', { type: 'button', class: 'pmm-book__close', 'aria-label': 'Close', 'data-testid': 'album-close', autofocus: true, onclick: () => dialog.close() }, el('i', { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" fill="none" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg>' }));
@@ -69,8 +68,8 @@ export function openBook({ album, draw, load, sound }) {
       const cut = edged(plain, [[Math.max(2, px * 0.024), EDGE]]);
       g.globalAlpha = 0.26; g.drawImage(tinted(cut, '#2a1b3d'), px * 0.008, px * 0.02); g.globalAlpha = 1; g.drawImage(cut, 0, 0);
     } else { g.globalAlpha = 0.92; g.drawImage(tinted(plain, DARK), 0, 0); }
-    if (there) kept.set(key, c);
-    if (kept.size > KEPT) kept.delete(kept.keys().next().value);
+    if (there) { kept.set(key, c); held += c.width * c.height; }
+    for (const [old, x] of kept) { if (held <= KEPT) break; kept.delete(old); held -= x.width * x.height; }
     return c;
   }
 
@@ -90,12 +89,12 @@ export function openBook({ album, draw, load, sound }) {
   }
 
   function pageOf(p, index) {
-    const [n, of] = count(p), columns = 3, rows = p.levels ? LEVELS : p.all.length / 3;
+    const [n, of] = count(p), columns = 3 * abreast[index], rows = Math.ceil(p.all.length / columns);
     const body = p.levels ? el('ol', { class: 'pmm-levels' }, Array.from({ length: LEVELS }, (_, i) => {
       const l = levels[i + 1], won = (l?.won ?? 0) > 0;
       return el('li', { class: won ? 'is-won' : '' }, el('b', {}, i + 1), el('p', {}, LEVEL[i + 1], el('span', {}, won ? `Won ${l.won === 1 ? 'once' : l.won === 2 ? 'twice' : `${l.won} times`}.` : l?.best ? `Your best: fight ${l.best} of ${DAYS}.` : 'Not tried yet.')), won ? el('i', { html: badge('star') }) : null);
-    })) : el('div', { class: `pmm-slots${p.square ? ' is-square' : ''}`, style: { '--cols': columns, '--rows': rows } }, p.all.map((it, k) => slot(it, k, !p.two && !p.square)));
-    return el('section', { class: 'pmm-page', 'data-page': index, 'aria-label': p.name }, el('header', {}, el('i', { class: p.two ? 'is-two' : '', html: p.icon() }), el('h3', {}, p.name), el('span', {}, `${n} of ${of}`)), body);
+    })) : el('div', { class: `pmm-slots${p.square ? ' is-square' : ''}${abreast[index] > 1 ? ' is-abreast' : ''}`, style: { '--cols': columns, '--rows': rows } }, p.all.map((it, k) => slot(it, k, !p.square)));
+    return el('section', { class: 'pmm-page', 'data-page': index, 'aria-label': p.name }, el('header', {}, el('i', { html: p.icon() }), el('h3', {}, p.name), el('span', {}, `${n} of ${of}`)), body);
   }
 
   const own = (c) => { const o = document.createElement('canvas'); o.width = c.width; o.height = c.height; o.getContext('2d').drawImage(c, 0, 0); return o; };
@@ -132,13 +131,21 @@ export function openBook({ album, draw, load, sound }) {
 
   /** Says whether the page has to be drawn anew. */
   function measure() {
-    const w = spread.clientWidth || 360, h = spread.clientHeight || 500, before = `${size} ${two} ${low}`;
+    const w = spread.clientWidth || 360, h = spread.clientHeight || 500, now = () => JSON.stringify([size, two, low, abreast]), before = now();
     two = w >= 760 && h >= 420; low = h < 400;
     dialog.classList.toggle('is-two', two); dialog.classList.toggle('is-low', low);
-    const wide = (two ? w / 2 : w) - 26, tall = h - (low ? 38 : 50), open = shown().map((i) => PAGES[i]).filter((p) => !p.levels), rows = Math.max(3, ...open.map((p) => p.all.length / 3)), cols = low ? rows : 3;
-    size = Math.floor(Math.min(wide / cols - 8, tall / (low ? 3 : rows) - (low ? 17 : 22), 176));
-    spread.style.setProperty('--s', `${Math.max(38, size)}px`);
-    return before !== `${size} ${two} ${low}`;
+    // The name of a sticker lies under it, and is a little larger under a large one
+    const wide = (two ? w / 2 : w) - 26, tall = h - (low ? 38 : 46), fits = (cols, rows) => Math.min(wide / cols - 8, tall / rows - 17, (tall / rows - 3) / 1.17, 176);
+    // One family in each row, or in each column where the page is low. Or two in a row: where that makes them larger, or their names would not fit otherwise
+    const best = shown().filter((i) => !PAGES[i].levels).map((i) => {
+      const many = PAGES[i].all.length / 3, one = low ? [many, 3] : [3, many], pairs = [6, Math.ceil(many / 2)], room = (cols) => wide / cols >= (low ? 75 : 79);
+      const apart = PAGES[i].square || (room(one[0]) && (!room(6) || fits(...one) >= fits(...pairs)));
+      return [i, apart ? 1 : 2, fits(...(apart ? one : pairs))];
+    });
+    abreast = Object.fromEntries(best);
+    size = Math.max(38, Math.floor(Math.min(176, ...best.map(([, , most]) => most))));
+    spread.style.setProperty('--s', `${size}px`); spread.classList.toggle('is-small', size < 72);
+    return before !== now();
   }
   const shown = () => (two ? [at - (at % 2), at - (at % 2) + 1] : [at]).filter((i) => PAGES[i]);
   function go(to, first = false) {

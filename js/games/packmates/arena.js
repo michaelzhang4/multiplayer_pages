@@ -32,7 +32,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
   const relics = new Map();                                    // `${seat}.${id}` -> element
   const rules = new Map();                                     // rule -> { node, pips }
   const land = createLand({ pace, id: prefix, pad: 24 });
-  let W = 0, H = 0, m = null, together = false, pearly = [false, false];
+  let W = 0, H = 0, m = null, together = false;
 
   const layer = (cls, ...inside) => el('div', { class: `pmb-${cls}` }, ...inside);
   const boards = [0, 1].map((seat) => {
@@ -46,13 +46,18 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
   // ---------------------------------------------------------------- how large everything is
 
   function sizes(W, H, together) {
-    const h = H / 2, tall = W < h * 1.75, shelf = clamp(h * 0.1, 22, 46), num = clamp(Math.min(h * 0.075, W * 0.066), 13, 36), strip = num * 1.95;
+    const h = H / 2, tall = W < h * 1.75, shelf = clamp(h * 0.1, 22, 46), num = clamp(Math.min(h * (tall ? 0.075 : 0.1), W * 0.066), 13, 36), strip = num * 1.95;
     const bench = tall ? Math.min(W * 0.145, h * 0.19) : 0, air = tall ? 10 : h * 0.03;
     const one = tall ? Math.min(W * (together ? 0.31 : 0.385), h - shelf - bench * 1.45 - strip - air) : Math.min(h - shelf * 0.7 - strip - air, W * (together ? 0.15 : 0.19));
     const big = Math.min(H * (tall ? 0.5 : 0.8), W * (tall ? 0.64 : 0.44)), foot = tall ? Math.min(H * 0.5 + big * 0.62, H - strip - num * 4.4) : H - num * 4.1;
     // Where something is said without covering the numbers of those who fight: { x: its middle, y: its upper edge (`up`: its lower one), wide }
     const right = W - big * 1.05 - W * 0.04, say = !together ? { x: W / 2, y: h + 4, wide: W * 0.94 } : tall ? { x: W - big / 2 - 2, y: foot - big * 0.95, up: true, wide: big - 6 } : { x: (W * 0.17 + right) / 2, y: h + 4, wide: right - W * 0.17 };
     return { W, H, h, tall, shelf, num, strip, one, big, foot, say, sign: clamp(shelf * 1.15, 34, 58), wait: tall ? bench : one * 0.62, small: clamp(tall ? bench * 0.25 : one * 0.135, 12, 26) };
+  }
+  /** So high the numbers of a hit on somebody may rise at most: above that others have their attack and health, those who wait there on an upright phone, or the board above. */
+  function roof(unit) {
+    const { h, tall, shelf, wait, small } = m, y0 = unit.at.y > h ? h : 0;
+    return tall && unit.at.s > 0.9 ? y0 + shelf + wait * 1.12 + small * 1.95 : y0;
   }
   /**
    * Where something is said while the fight goes on, so that it covers no numbers and no hit, and how large the letters are: beside the signs in the corner,
@@ -138,7 +143,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
     const nums = el('div', { class: `pmb-nums${big ? ' is-big' : ''}` }, big && el('b', { class: 'pmb-who' }, nameOf(x.id, x.form)), badge, sword, bar, heart);
     const held = new Map(); // marks that stay for a while: ice, stars before the eyes, a kite
     const unit = {
-      nut: 0, shell: 0, ...x, node, act, idle, art, shadow, nums, sword, heart, badge, most: Math.max(1, x.most ?? x.hp), at: null, size: 0, now: null, running: null,
+      nut: 0, shell: 0, pearl: 0, ...x, like: null, face: null, node, act, idle, art, shadow, nums, sword, heart, badge, most: Math.max(1, x.most ?? x.hp), at: null, size: 0, now: null, running: null,
       /** What it has now. The heart is as full as it is well. */
       show() {
         const a = Math.max(0, unit.atk), h = Math.max(0, unit.hp), part = Math.min(1, h / (unit.most = Math.max(unit.most, h)));
@@ -158,16 +163,29 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
       },
       /** What the next hit has to break first sits on the heart: a shell, a pearl, a nutshell. */
       cover() {
-        const name = unit.shell > 0 ? (unit.seat >= 0 && pearly[unit.seat] ? 'pearl' : 'shell') : unit.nut > 0 ? 'nut' : null;
+        const name = unit.shell > 0 ? 'shell' : unit.pearl > 0 ? 'pearl' : unit.nut > 0 ? 'nut' : null;
         if (unit.guard !== name) { unit.guard = name; guard.innerHTML = name ? drawing(name) : ''; heart.classList.toggle('is-guarded', !!name); }
       },
       mark(name, html = drawing(name)) { if (held.has(name)) return held.get(name); const i = el('i', { class: `pmb-mark is-${name}`, html }); held.set(name, i); marks.append(i); return i; },
       unmark(name) { const i = held.get(name); held.delete(name); i?.remove(); return !!i; },
       marked: (name) => held.has(name),
+      /** Whom it has copied, { id, form }: until the fight is over it wears that one's picture in a round frame. */
+      wear(like) {
+        if (unit.like?.id === like?.id && unit.like?.form === like?.form) return;
+        unit.unmark('like'); unit.face?.drop();
+        unit.like = like ?? null;
+        unit.face = like ? figure(like.id, like.form, sizeOf(unit) * 0.4) : null;
+        if (!like) return;
+        const { face } = unit;
+        unit.mark('like', '').append(face);
+        edge(unit);
+        face.ready.then(() => { const [l, t, r, b] = face.solid ?? [0.1, 0.1, 0.9, 0.95], k = 0.84 / Math.max(r - l, b - t); face.style.transform = `scale(${k.toFixed(3)}) translate(${(50 - 50 * (l + r)).toFixed(1)}%, ${(50 - 50 * (t + b)).toFixed(1)}%)`; }); // it fills the frame
+      },
     };
     node.style.setProperty('--late', `${-((cast.size * 0.73) % 3).toFixed(2)}s`);
     unit.typed();
     unit.show();
+    unit.wear(x.like);
     cast.set(x.u, unit);
     onUnit?.(x.u, node);
     return unit;
@@ -175,6 +193,8 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
 
   const where = (unit, at) => `translate(${px(at.x - unit.size / 2)}, ${px(at.y - unit.size)}) scale(${at.s.toFixed(4)})`;
   const under = (unit, at) => `translate(${px(at.x)}, ${px(at.y + (unit.big ? 4 : 1))}) scale(${at.k.toFixed(3)})`;
+  /** Whoever wears the picture of another one: so far is it from its own box to the left edge of the stage. The picture stays inside, see is-like. */
+  const edge = ({ like, at, size, node }) => { if (like && at) node.style.setProperty('--edge', px((3 - at.x) / at.s + size / 2)); };
   /** Puts somebody exactly there, without any movement. */
   function put(unit, at) {
     const size = sizeOf(unit);
@@ -183,6 +203,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
     unit.node.style.transform = where(unit, at);
     unit.node.style.zIndex = at.z;
     unit.nums.style.transform = under(unit, at);
+    edge(unit);
     if (!unit.node.isConnected) { bodies.append(unit.node); numbers.append(unit.nums); }
   }
 
@@ -254,7 +275,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
   /** Beaten, but it stays: it does not belong to the fight any more. */
   function keep(unit) { cast.delete(unit.u); leave(unit); guest = unit; }
   function leave(unit) { for (const side of ['pets', 'foes']) for (const line of lines[side]) { const i = line.indexOf(unit); if (i >= 0) line.splice(i, 1); } if (lines.big === unit) lines.big = null; }
-  function drop(unit) { unit.node.remove(); unit.nums.remove(); unit.art.drop(); if (cast.get(unit.u) === unit) cast.delete(unit.u); leave(unit); } // it may be back already, as somebody new
+  function drop(unit) { unit.node.remove(); unit.nums.remove(); unit.art.drop(); unit.face?.drop(); if (cast.get(unit.u) === unit) cast.delete(unit.u); leave(unit); } // it may be back already, as somebody new
 
   // ---------------------------------------------------------------- the rest of the page
 
@@ -262,7 +283,6 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
   /** Who holds which relic, which rules there are, and what it looks like here. */
   function furnish({ held, ruled, region, boss, step, roared = false, big = false }) {
     together = big;
-    pearly = held.map((ids) => ids.includes('pearl'));
     if (root.dataset.region !== region) root.dataset.region = region;
     if (root.dataset.step !== String(step)) root.dataset.step = step;
     measure();
@@ -298,7 +318,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
   return {
     root, scene, land, layers: { back, front, pops }, mood, signs, shout, boards, lines, cast, relics, rules,
     get W() { return W; }, get H() { return H; }, get m() { return m; }, get together() { return together; },
-    room, expected, make, put, plan, gather, mark, arrange, clearing, aside, keep, dent, get guest() { return guest; },
+    room, expected, make, put, plan, gather, mark, arrange, clearing, roof, aside, keep, dent, get guest() { return guest; },
     /** It is over. They have won, and `hero` landed the last blow; or they have lost, and stand where they stood in the evening. */
     celebrate(teams, hero = null) { party = teams; star = hero; root.classList.add('is-party'); mark(); }, comfort(teams) { party = teams; tired = true; mark(); }, spend(key) { relics.get(key)?.classList.add('is-spent'); }, where, under, spot, everybody, boardOf, leave, drop, furnish, clear,
     stop() { watch.disconnect(); land.stop(); root.remove(); },

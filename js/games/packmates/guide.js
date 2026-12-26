@@ -5,7 +5,7 @@ import { landPicture } from './art/lands.js';
 import { MORE_SIGNS, PILLOW } from './art/more.js';
 import { SIGNS, TABLE, THINGS, egg, landSign, ruleSign, trophy, typeBadge } from './art/things.js';
 import { PRICE } from './logic.js';
-import { BEATS, PETS, STEPS, TYPES, WILD } from './roster.js';
+import { BEATS, PETS, STEPS, TIERS, TYPES, WILD } from './roster.js';
 import { ARROW } from './versus.js';
 
 const INK = '#1b1636', ME = 'var(--p0)', FRIEND = 'var(--p1)';
@@ -83,7 +83,7 @@ export default [
     + `<rect x="232" y="112" width="92" height="30" rx="15" fill="#cfd8ff" stroke="${INK}" stroke-width="3"/>${put(MORE_SIGNS.evening, 250, 127, 22, '#1c2358')}${dark(290, 134, '+1/+1')}` + arrow(178, 92, 226, 92, { bend: 0.3 })
     + shop(176, 94) + put(egg('leaf', 'whole', `pmg${++drawn}`), 92, 224, 66) + one('twigator', 224, 262, 82) + put(SIGNS.pin, 262, 200, 30, '#ff8a7a') + sign('coin', 364, 224, 50, '#ffcf4a') + `<path d="M338 250 390 198" stroke="${INK}" stroke-width="13" stroke-linecap="round"/><path d="M338 250 390 198" stroke="#ff6b5e" stroke-width="7" stroke-linecap="round"/>`),
 
-  page('spoils', 'After the fight', 'You each take one of four things, and the pet that did the most grows. Every new land has its gift and stronger pets in the shop.', () =>
+  page('spoils', 'After the fight', `You each take one of four things, and the pet that did the most grows. Every new land has its gift and ${NUMBERS[TIERS[1].length]} new, stronger pets in the shop.`, () =>
     `<rect width="480" height="270" fill="#35305f"/>` + sign('star', 168, 32, 34, '#ffd23f') + one('finlet', 218, 56, 52) + label(290, 41, '+1/+1', { size: 24, color: '#ffe08a' }) + each([0, 1, 2, 3], (i) => card(20 + i * 113, 80, 101, 128)) + put(TABLE.coins, 70, 140, 74) + put(egg('water', 'whole', `pmg${++drawn}`), 183, 140, 76) + put(trophy('pearl', `pmg${++drawn}`), 296, 140, 84) + put(TABLE.honeypot, 409, 140, 74)
     + flag(163, 196, 'You', ME, 46) + flag(263, 196, 'Friend', FRIEND)),
 ];
