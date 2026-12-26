@@ -41,12 +41,12 @@
 .g-packmates .pm-land__it.is-boulder::before { content: ""; position: absolute; inset: 74% 2% -6%; border-radius: 50%; background: #22112e; opacity: .28; }
 .g-packmates .pm-land__it.is-boulder > svg { position: relative; }
 
-/* Camp and fight: the fire goes out, the view comes closer, the edges get dark and there is light where the first ones meet. Wilder still after half-time. */
-.g-packmates .pm-land.is-fight > .pm-land__far { transform: scale(1.1); } .g-packmates .pm-land.is-wild > .pm-land__far { transform: scale(1.17); }
+/* Camp and fight: the fire goes out, the view comes closer, the edges get dark and there is light where the first ones meet. Wilder still once the ruler has roared. */
+.g-packmates .pm-land.is-fight > .pm-land__far { transform: scale(1.1); } .g-packmates .pm-land.is-angry > .pm-land__far { transform: scale(1.17); }
 .g-packmates .pm-land__it.is-pool { opacity: 0; } .g-packmates .pm-land.is-fight .pm-land__it.is-pool { opacity: .75; }
 .g-packmates .pm-land.is-fight .pm-land__it.is-cosy { opacity: 0; animation: none; }
 .g-packmates :is(.pm-land__dusk, .pm-land__veil, .pm-land__sheen) { position: absolute; inset: 0; display: block; }
-.g-packmates .pm-land__dusk { opacity: 0; background: radial-gradient(ellipse 72% 84% at 50% 47%, transparent 45%, var(--dusk) 142%); } .g-packmates .pm-land.is-fight .pm-land__dusk { opacity: .8; } .g-packmates .pm-land.is-wild .pm-land__dusk { opacity: 1; }
+.g-packmates .pm-land__dusk { opacity: 0; background: radial-gradient(ellipse 72% 84% at 50% 47%, transparent 45%, var(--dusk) 142%); } .g-packmates .pm-land.is-fight .pm-land__dusk { opacity: .8; } .g-packmates .pm-land.is-angry .pm-land__dusk { opacity: 1; }
 .g-packmates .pm-land__sheen { background: #fff3c4; opacity: 0; }
 .g-packmates .pm-land .pm-land__it.is-beam.is-two:not(.is-his) { opacity: .8; }
 
@@ -90,7 +90,7 @@
   .g-packmates .pm-land__sheen { animation: pm-land-sheen 6.4s infinite; } @keyframes pm-land-sheen { 0%, 6%, 20%, 100% { opacity: 0; } 3% { opacity: .1; } 9% { opacity: .16; } }
   .g-packmates .pm-land__it.is-gaze { animation: pm-land-gaze 9s ease-in-out infinite; } @keyframes pm-land-gaze { 0%, 22%, 100% { transform: translateX(-24cqw); } 28%, 50% { transform: translateX(26cqw); } 56%, 78% { transform: none; } }
   .g-packmates .pm-land__pupil { animation: pm-land-look 9s ease-in-out infinite; } @keyframes pm-land-look { 0%, 22%, 100% { transform: translate(-11px, 2px); } 28%, 50% { transform: translate(12px, 3px); } 56%, 78% { transform: translate(0, 7px); } }
-  /* after half-time the ruler is in a hurry */
-  .g-packmates .pm-land.is-wild :is(.is-beam, .is-gaze, .pm-land__pupil) { animation-duration: 6s; } .g-packmates .pm-land.is-wild :is(.is-lamp, .is-patch) { animation-duration: 3s; } .g-packmates .pm-land.is-wild .is-whirl { animation-duration: 11s; } .g-packmates .pm-land.is-wild .is-slow { animation-duration: 24s; } .g-packmates .pm-land.is-wild .is-corona { animation-duration: 45s; }
-  .g-packmates .pm-land.is-wild :is(.is-bolt, .pm-land__sheen, .is-embers) { animation-duration: 3.8s; } .g-packmates .pm-land.is-wild :is(.is-boulder > svg, .is-dust, .is-cracks, .is-bob, .is-key) { animation-duration: 1.7s; } .g-packmates .pm-land.is-wild .is-key.is-three { animation-duration: .85s; } .g-packmates .pm-land.is-wild .is-spot { animation-duration: 3.4s; } .g-packmates .pm-land.is-wild .is-rain { animation-duration: .4s; }
+  /* once it has roared the ruler is in a hurry */
+  .g-packmates .pm-land.is-angry :is(.is-beam, .is-gaze, .pm-land__pupil) { animation-duration: 6s; } .g-packmates .pm-land.is-angry :is(.is-lamp, .is-patch) { animation-duration: 3s; } .g-packmates .pm-land.is-angry .is-whirl { animation-duration: 11s; } .g-packmates .pm-land.is-angry .is-slow { animation-duration: 24s; } .g-packmates .pm-land.is-angry .is-corona { animation-duration: 45s; }
+  .g-packmates .pm-land.is-angry :is(.is-bolt, .pm-land__sheen, .is-embers) { animation-duration: 3.8s; } .g-packmates .pm-land.is-angry :is(.is-boulder > svg, .is-dust, .is-cracks, .is-bob, .is-key) { animation-duration: 1.7s; } .g-packmates .pm-land.is-angry .is-key.is-three { animation-duration: .85s; } .g-packmates .pm-land.is-angry .is-spot { animation-duration: 3.4s; } .g-packmates .pm-land.is-angry .is-rain { animation-duration: .4s; }
 }

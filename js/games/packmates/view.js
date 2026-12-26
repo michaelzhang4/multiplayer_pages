@@ -1,11 +1,11 @@
 // Packmates on screen: my partner's board above mine, my shop at the bottom, my partner's shop at the top. This file builds the page, keeps it in step
 // with the state and says what happens. Choosing and dragging are in hand.js. The page is in one of three modes:
-//   now     picking, shopping in the morning, or half-time. Both players see at once what the other one does
-//   fight   the last fight is played back (play.js), for this screen only. A boss fight has two parts, with half-time between them
+//   now     picking, or shopping in the morning. Both players see at once what the other one does
+//   fight   the last fight is played back (play.js), for this screen only
 //   after   what is left of it. If it was won, the spoils lie on top of it. The next morning waits for nobody
 // The big moments (moments.js) lie over all of it: a new floor, an evolution, a trophy. They only tell what has happened already, so the state never waits.
 import { el, render } from '../../core/dom.js';
-import { FOOD, GIFT, NO_ROOM_LINE, RULE, SPOIL, TYPE, ability, eggCard, eggFrom, evolves, foeCard, foodCard, foodLine, nameOf, petCard, purseCard, refusal, regionName, relicCard, ruleLine, swapLine, trickLine, LEVEL } from './about.js';
+import { FOOD, GIFT, NO_ROOM_LINE, RULE, SPOIL, TYPE, ability, angryLine, eggCard, eggFrom, evolves, foeCard, foodCard, foodLine, nameOf, petCard, purseCard, refusal, regionName, relicCard, swapLine, trickLine, LEVEL } from './about.js';
 import { createAlbum } from './album.js';
 import { counter } from './art/counter.js';
 import { creature, isCreature, loadCreature } from './art/creatures.js';
@@ -49,7 +49,7 @@ export function mount(root, api) {
   let state = null;       // the same, vetted
   let mode = 'now';
   let battle = null;      // the one that is being played or looked back on
-  let watched = '';       // the last part of a fight that was played, or was over before this page came
+  let watched = '';       // the last fight that was played, or was over before this page came
   let awake = false, pressed = false, alarm = 0, runs = 0, ended = false, keys = false; // keys: the last thing somebody did here was on the keyboard
   let size = '';          // of the stage, see reshape
   let placed = null;      // where the page itself has put the focus, see refocus
@@ -60,9 +60,9 @@ export function mount(root, api) {
   const nameFor = (seat) => api.players?.[seat]?.name || `Player ${seat + 1}`;
   const friendOf = (seat) => (seat === me ? nameFor(other) : 'you'), ownerOf = (seat) => (seat === me ? 'you' : nameFor(seat)); // what is said is said to me
   const sideOf = (seat) => (seat === me ? 'mine' : 'theirs');
-  const partOf = (b) => (b ? `${b.morning}.${b.half ? 2 : 1}` : '');
-  /** How far this tab has shown a part of a fight: 'on' or 'over'. A page that is loaded anew in the middle of one plays it again, instead of telling how it ended. */
-  const shownTo = (b, how) => { try { const key = `${String(real.seed).slice(0, 60)}.${partOf(b)}.`, kept = sessionStorage.getItem(SHOWN) ?? ''; if (how) sessionStorage.setItem(SHOWN, key + how); return kept.startsWith(key) ? kept.slice(key.length) : ''; } catch { return ''; } };
+  const nightOf = (b) => (b ? String(b.morning) : ''); // which fight that is: there is one after every morning
+  /** How far this tab has shown a fight: 'on' or 'over'. A page that is loaded anew in the middle of one plays it again, instead of telling how it ended. */
+  const shownTo = (b, how) => { try { const key = `${String(real.seed).slice(0, 60)}.${nightOf(b)}.`, kept = sessionStorage.getItem(SHOWN) ?? ''; if (how) sessionStorage.setItem(SHOWN, key + how); return kept.startsWith(key) ? kept.slice(key.length) : ''; } catch { return ''; } };
 
   // ---------------------------------------------------------------- the page
 
@@ -100,9 +100,9 @@ export function mount(root, api) {
   function makeMarket(seat) {
     const side = sideOf(seat), racks = Object.fromEntries(RACKS.map((x) => [x, el('div', { class: `pm-rack is-${x}` })])), stall = el('div', { class: 'pm-stall' }, Object.values(racks)), count = el('b', {}), flag = el('span', { class: 'pm-one__flag' }), plus = el('span', { class: 'pm-one__gift' }), hatch = el('span', { class: 'pm-one__gift is-egg' }), sale = el('p', { class: 'pm-sell', 'aria-hidden': 'true' });
     const purse = el('button', { type: 'button', class: 'pm-purse', 'data-testid': `gold-${side}`, onclick: (ev) => hand.press('coin', ev, seat) }, el('i', { html: SIGNS.coin }), count, plus, flag);
-    const gaps = Object.fromEntries(RACKS.map((x) => [x, Array.from({ length: 20 }, () => el('span', { class: 'pm-gap', 'aria-hidden': 'true' }))])), wood = el('div', { class: 'pm-counter' }), then = seat === other && el('p', { class: 'pm-then' });
-    const node = el('section', { class: `pm-market is-${side}`, 'data-testid': `shop-${side}`, onclick: (ev) => hand.pressPlace(ev) }, wood, seat === other && purse, stall, then, hatch, seat === me && sale);
-    return { seat, node, stall, racks, purse, count, flag, plus, hatch, sale, gaps, wood, then, nest: [], many: [0, 0], morning: -1 };
+    const gaps = Object.fromEntries(RACKS.map((x) => [x, Array.from({ length: 20 }, () => el('span', { class: 'pm-gap', 'aria-hidden': 'true' }))])), wood = el('div', { class: 'pm-counter' });
+    const node = el('section', { class: `pm-market is-${side}`, 'data-testid': `shop-${side}`, onclick: (ev) => hand.pressPlace(ev) }, wood, seat === other && purse, stall, hatch, seat === me && sale);
+    return { seat, node, stall, racks, purse, count, flag, plus, hatch, sale, gaps, wood, nest: [], many: [0, 0], morning: -1 };
   }
   const markets = [0, 1].map(makeMarket);
 
@@ -113,7 +113,7 @@ export function mount(root, api) {
   const news = el('p', { class: 'pm-news', role: 'status', 'data-testid': 'news' }), rollText = el('span', { class: 'pm-price' });
   const rollButton = button('is-roll', 'roll', (ev) => { if (taken(ev)) { const roll = { type: 'roll', n: state.teams[me].shop.n }; if (!act(roll, true)) no(rollButton, why(roll)); } }, el('i', { html: SIGNS.roll }), 'Roll', rollText);
   const sellButton = button('is-sell', 'sell', (ev) => { ev.stopPropagation(); hand.pressSell(ev); }), pinButton = button('is-pin', 'pin', (ev) => { ev.stopPropagation(); hand.pressPin(ev); }, el('i', { html: SIGNS.pin }), el('span', {}, 'Pin'));
-  const readyButton = button('is-main', 'ready', (ev) => { if (taken(ev)) act({ type: 'ready', on: !state.teams[me].ready, morning: state.morning, ...(half() && { half: true }) }); }, el('i', { html: SIGNS.tick }), el('span', {}, 'Ready'));
+  const readyButton = button('is-main', 'ready', (ev) => { if (taken(ev)) act({ type: 'ready', on: !state.teams[me].ready, morning: state.morning }); }, el('i', { html: SIGNS.tick }), el('span', {}, 'Ready'));
   const nextButton = button('is-main', 'next', (ev) => { if (taken(ev, 'after')) leave(); }, 'Next morning');
   const againButton = button('', 'again', (ev) => { if (battle && taken(ev, 'after')) start(battle); }, el('i', { html: SIGNS.again }), 'Again');
   /** Who wants it: a tick in their colour, by seat. */
@@ -132,7 +132,7 @@ export function mount(root, api) {
   const pops = el('div', { class: 'pm-pops', 'aria-hidden': 'true' });
   const kindOf = (c) => c.type && el('span', { class: 'pm-kind' }, el('i', { html: typeBadge(c.type) }), c.tier > 0 && el('i', { html: tierBadge(c.tier) }));
   const tips = createTips({ root: stage, id: `${prefix}-tip`, busy: () => hand.byKeys, draw: (c) => el('div', { class: `pm-card${c.face ? ' has-face' : ''}` }, c.face && el('span', { class: 'pm-card__face' }, scene.portrait(c.face.id, formOf(c.face.steps ?? 0))), el('p', { class: 'pm-card__head' }, kindOf(c), el('b', {}, c.title), c.note && el('small', {}, c.note), c.hp != null && numbers(c.atk, c.hp).node), c.lines.map((x) => el('p', {}, x))) });
-  const offer = createOffer({ me, other, scene, moments, album, prefix, friend: () => nameFor(other), kindOf, explain: (node, foods) => tips.set(node, () => ({ title: SPOIL.basket[0], lines: [...new Set(foods.map((x) => x.id))].map((id) => [el('b', {}, FOOD[id][0]), ` ${foodLine(id, floorOf(state.day))}`]) })),
+  const offer = createOffer({ me, other, scene, moments, album, prefix, friend: () => nameFor(other), kindOf, explain: (node, foods) => tips.set(node, () => ({ title: SPOIL.basket[0], lines: [...new Set(foods.map((x) => x.id))].map((id) => [el('b', {}, FOOD[id][0]), ` ${foodLine(id)}`]) })),
     onPick: (id, ev) => { const card = ev.currentTarget; if (!taken(ev, mode)) return; tips.open(card); if (state.picks[me] !== id && !act({ type: 'pick', id }, true)) no(card, why({ type: 'pick', id })); } });
   stage.append(field, arena, top, markets[other].node, markets[me].node, bar, offer.node, verdict, pops, tips.node);
   for (const n of stage.children) n.classList.add('pm-part'); // these get the measures of the page, see style.css
@@ -144,29 +144,26 @@ export function mount(root, api) {
 
   // ---------------------------------------------------------------- who is where
 
-  const camp = () => mode === 'now' && state?.phase === 'camp', half = () => mode === 'now' && state?.phase === 'half', live = () => camp() || half();
+  const camp = () => mode === 'now' && state?.phase === 'camp';
   const shownDay = () => (state.battle && (mode !== 'now' || state.phase === 'spoils') ? (battle ?? state.battle).day : state.day);
-  const lineOf = (seat) => (state.phase === 'half' ? state.half.lines[seat] : state.teams[seat].line);
-  const foesNow = () => (state.phase === 'half' ? state.half.foes : state.foes);
+  const lineOf = (seat) => state.teams[seat].line;
   /** With a big one before both lines, the first pet of one line hits before that of the other: 1 or 2, and 0 for everybody else. */
-  const turnOf = (seat, i) => (!i && foesNow().together && lineOf(0).length && lineOf(1).length ? seat + 1 : 0);
+  const turnOf = (seat, i) => (!i && state.foes.together && lineOf(0).length && lineOf(1).length ? seat + 1 : 0);
   /** Every pet that could meet a wild one: both lines, my shop, and the one on the beach. */
-  const petsNow = () => [...lineOf(0), ...lineOf(1), ...(state.phase === 'camp' ? [...state.teams[me].shop.pets, state.beach].filter((x) => x && isPet(x.id)).map(petOf) : [])];
+  const petsNow = () => [...lineOf(0), ...lineOf(1), ...[...state.teams[me].shop.pets, state.beach].filter((x) => x && isPet(x.id)).map(petOf)];
 
   /** Something on the table by its name: { place, seat, x, i, cost, pins }. What belongs to nobody has the seat -1. */
   function find(u) {
     if (!state) return null;
     for (const seat of [0, 1]) {
-      const t = state.teams[seat], { shop } = t, rows = state.phase === 'half'
-        ? [['line', state.half.lines[seat]], ['food', state.half.snacks[seat], 0], ['relic', t.relics]]
-        : [['line', t.line], ['shop', shop.pets, PRICE, true], ['food', shop.foods, -1, true], ['egg', shop.eggs, 0], ['food', shop.treats, 0], ['relic', t.relics]];
-      for (const [place, row, cost, stall] of rows) {
+      const t = state.teams[seat], { shop } = t;
+      for (const [place, row, cost, stall] of [['line', t.line], ['shop', shop.pets, PRICE, true], ['food', shop.foods, -1, true], ['egg', shop.eggs, 0], ['food', shop.treats, 0], ['relic', t.relics]]) {
         const i = row.findIndex((x) => x && (x.u ?? x.id) === u);
         if (i >= 0) return { place, seat, x: row[i], i, cost: cost === -1 ? FOODS[row[i].id].cost : cost, stall: !!stall, pins: !!stall && seat === me };
       }
     }
     if (state.beach?.u === u) return { place: isPet(state.beach.id) ? 'shop' : 'food', seat: -1, x: state.beach, i: 0, cost: 0 };
-    const { together, boards } = foesNow();
+    const { together, boards } = state.foes;
     for (const board of [0, 1]) { const x = boards[board].find((m) => m.u === u); if (x) return { place: 'foe', seat: together ? -1 : board, x, i: 0 }; }
     return null;
   }
@@ -175,14 +172,16 @@ export function mount(root, api) {
   const usable = (f) => f.seat === me || (f.seat === -1 && f.place !== 'foe') || (!!f.stall && camp() && !!phone());
   const costOf = (f) => (f.seat === other && phone() && !phone().used ? Math.min(f.cost, RELICS.phone) : f.cost);
 
+  /** Whose starter it is, if it is one: only their shop has it. */
+  const starterOf = (id) => { const seat = state.starters.indexOf(id); return seat < 0 ? '' : ownerOf(seat); };
   function cardFor(u) {
     if (mode !== 'now') return cardInFight(u);
     const f = find(u);
     if (!f) return null;
-    if (f.place === 'line') { const card = petCard(f.x, friendOf(f.seat), { half: half() }); if (!f.i) card.lines.push(...duelLines(f.x, foesNow().boards[f.seat][0])); if (turnOf(f.seat, f.i)) card.lines.push(turnOf(f.seat, f.i) === 1 ? 'Hits first.' : 'Hits second.'); if (f.i === ROOM - 1) card.lines.push('Rests here and does not fight.'); card.lines.push(...deals(u)); return card; }
-    if (f.place === 'shop') return petCard(f.x, friendOf(f.seat === other ? other : me), { shop: true });
+    if (f.place === 'line') { const card = petCard(f.x, friendOf(f.seat), { starter: starterOf(f.x.id) }); if (!f.i) card.lines.push(...duelLines(f.x, state.foes.boards[f.seat][0])); if (turnOf(f.seat, f.i)) card.lines.push(turnOf(f.seat, f.i) === 1 ? 'Hits first.' : 'Hits second.'); if (f.i === ROOM - 1) card.lines.push('Rests here and does not fight.'); card.lines.push(...deals(u)); return card; }
+    if (f.place === 'shop') return petCard(f.x, friendOf(f.seat === other ? other : me), { shop: true, starter: starterOf(f.x.id) });
     if (f.place === 'egg') { const from = whyEgg(u, f.seat), card = crowded() && petCard(petOf(f.x), friendOf(me), { shop: true }); return card ? { ...card, note: 'in this egg', face: f.x, lines: [...card.lines, from].filter(Boolean) } : eggCard(f.x, from); }
-    if (f.place === 'food') return half() && f.seat === me ? null : foodCard(f.x.id, costOf(f), floorOf(state.day));
+    if (f.place === 'food') return foodCard(f.x.id, costOf(f));
     return f.place === 'relic' ? relicCard(f.x, friendOf(f.seat), ownerOf(f.seat)) : foeCard(f.x);
   }
   const whyEgg = (u, seat) => eggFrom(u, [...lineOf(0), ...lineOf(1)], friendOf(seat));
@@ -201,7 +200,7 @@ export function mount(root, api) {
     if (!battle) return null;
     if (isRelic(u)) { const seat = battle.relics[0].includes(u) ? 0 : 1; return relicCard({ id: u }, friendOf(seat), ownerOf(seat)); }
     const now = fightView.look(u), p = battle.lines.flat().find((x) => x.u === u), id = now?.id ?? p?.id;
-    if (p) return petCard({ ...p, chili: 0, nut: 0, as: null, sent: false, ...(now && { atk: now.atk, hp: Math.max(0, now.hp) }) }, friendOf(battle.lines[0].includes(p) ? 0 : 1), { half: true });
+    if (p) return petCard({ ...p, chili: 0, nut: 0, as: null, sent: false, ...(now && { atk: now.atk, hp: Math.max(0, now.hp) }) }, friendOf(battle.lines[0].includes(p) ? 0 : 1), { fighting: true, starter: starterOf(p.id) });
     if (!now || !isCreature(id)) return null;
     return id === SPROUT.id ? petCard({ id, atk: now.atk, hp: now.hp }) : foeCard({ ...now, hp: Math.max(0, now.hp) });
   }
@@ -223,30 +222,31 @@ export function mount(root, api) {
     return (market.nest = nest);
   }
   function paint(ms = 420, high, still, from) {
-    const { teams, phase } = state, plan = [], open = camp(), on = live(), { together, boards } = foesNow();
+    const { teams, foes: { together, boards } } = state, plan = [], open = camp();
     for (const lane of lanes) {
-      const { seat } = lane, t = teams[seat], market = markets[seat], line = on ? lineOf(seat) : [];
+      const { seat } = lane, t = teams[seat], market = markets[seat], line = open ? t.line : [];
       for (const p of line) scene.ensure({ ...p, kind: 'pet' });
-      if (on) for (const r of t.relics) scene.ensure({ ...r, u: r.id, kind: 'relic' });
-      if (on) for (const m of boards[seat]) scene.ensure({ ...m, kind: 'wild' });
-      const stall = open ? [...t.shop.pets, ...t.shop.foods] : on ? state.half.snacks[seat] : [], free = open ? [...t.shop.eggs.map((x) => ({ ...x, kind: 'egg' })), ...t.shop.treats] : [];
+      if (open) for (const r of t.relics) scene.ensure({ ...r, u: r.id, kind: 'relic' });
+      if (open) for (const m of boards[seat]) scene.ensure({ ...m, kind: 'wild' });
+      const stall = open ? [...t.shop.pets, ...t.shop.foods] : [], free = open ? [...t.shop.eggs.map((x) => ({ ...x, kind: 'egg' })), ...t.shop.treats] : [];
       for (const x of [...stall, ...free]) if (x) scene.ensure({ ...(x.kind ? x : petOf(x)), kind: x.kind ?? itemKind(x) });
-      plan.push([lane.pets, on ? [...line.map((p) => p.u), ...lane.spots.slice(line.length)] : []], [lane.foes, on && !together ? boards[seat].map((m) => m.u) : []], [lane.relics, on ? [...t.relics.map((r) => r.id), ...(lane.shelf ? [lane.shelf] : [])] : []]);
-      const foods = open ? t.shop.foods.map((x) => x?.u) : stall.map((x) => x.u), nest = nestOf(market, free.map((x) => x.u)), rows = { pets: open ? t.shop.pets.map((x) => x?.u) : [], goods: [...foods, ...nest] };
+      plan.push([lane.pets, open ? [...line.map((p) => p.u), ...lane.spots.slice(line.length)] : []], [lane.foes, open && !together ? boards[seat].map((m) => m.u) : []], [lane.relics, open ? [...t.relics.map((r) => r.id), ...(lane.shelf ? [lane.shelf] : [])] : []]);
+      const foods = open ? t.shop.foods.map((x) => x?.u) : [], nest = nestOf(market, free.map((x) => x.u)), rows = { pets: open ? t.shop.pets.map((x) => x?.u) : [], goods: [...foods, ...nest] };
       market.gaps.goods.forEach((n, i) => n.classList.toggle('is-bare', i >= foods.length));
       for (const x of RACKS) plan.push([market.racks[x], rows[x].map((u, i) => u ?? market.gaps[x][i])]);
-      const goods = foods.length + Math.max(open ? NEST : 2, nest.length); // an egg that comes later finds its place, and nothing else moves
+      const goods = foods.length + Math.max(NEST, nest.length); // an egg that comes later finds its place, and nothing else moves
       market.many = [rows.pets.length, market.morning === state.morning ? Math.max(goods, market.many[1]) : goods, foods.length]; // for the rest of the day nothing grows back into a place that was given up
       market.morning = state.morning;
     }
     if (open && state.beach) scene.ensure({ ...petOf(state.beach), kind: itemKind(state.beach) });
-    plan.push([bigBox, on && together ? [boards[0][0].u] : []], [washed, open && state.beach ? [state.beach.u] : []]);
-    const woken = on ? [0, 1].map(lineOf).filter((line) => line.length < ROOM).flat().map((p) => p.u).filter((u) => scene.get(u).node.classList.contains('is-resting')) : []; // one has left, and whoever rested takes a place in the line
-    scene.settle(plan, { ms, high, woken: new Set(woken), layout: paintPage, held: hand.held, still, from, dress() { if (on) { for (const seat of [0, 1]) paintTeam(seat); paintFoes(); if (phase === 'camp') paintBeach(); } hand.refresh(); } });
+    plan.push([bigBox, open && together ? [boards[0][0].u] : []], [washed, open && state.beach ? [state.beach.u] : []]);
+    const woken = open ? [0, 1].map(lineOf).filter((line) => line.length < ROOM).flat().map((p) => p.u).filter((u) => scene.get(u).node.classList.contains('is-resting')) : []; // one has left, and whoever rested takes a place in the line
+    scene.settle(plan, { ms, high, woken: new Set(woken), layout: paintPage, held: hand.held, still, from, dress() { if (open) { for (const seat of [0, 1]) paintTeam(seat); paintFoes(); paintBeach(); } hand.refresh(); } });
     watch.refresh();
     tips.refresh();
-    if (open) stockUp();
-    if (open) fightView.prepare({ lines: teams.map((t) => t.line), relics: teams.map((t) => t.relics.map((r) => r.id)), foes: state.foes, rules: state.route[floorOf(state.day)].rules, day: state.day }); // what this evening needs is painted while we choose
+    if (!open) return;
+    stockUp();
+    fightView.prepare({ lines: teams.map((t) => t.line), relics: teams.map((t) => t.relics.map((r) => r.id)), foes: state.foes, rules: state.route[floorOf(state.day)].rules, day: state.day }); // what this evening needs is painted while we choose
   }
 
   function dress(u, testid, seat, { free = false, poor = false } = {}) {
@@ -260,38 +260,34 @@ export function mount(root, api) {
   }
   const marry = (token, side) => token.twin(side, side === 'theirs' ? ([...nameFor(other)][0] ?? '').toUpperCase() : '');
   function paintTeam(seat) {
-    const side = sideOf(seat), t = state.teams[seat], mine = seat === me, open = state.phase === 'camp';
+    const side = sideOf(seat), t = state.teams[seat], mine = seat === me;
     const { offer } = state.teams[1 - seat], from = sideOf(1 - seat);
-    lineOf(seat).forEach((p, i) => { const token = dress(p.u, `pet-${side}-${i}`, seat, { free: mine }); token.turn = turnOf(seat, i); token.show(p); token.tag(''); token.twin(''); token.pinned(false); token.came(p.sent ? from : ''); token.deal(from, open && offer?.for === p.u ? find(offer.u).x : null); if (!open) token.moon(''); token.rest(i === ROOM - 1); if (open && isPet(p.id) && evolves(p.steps)) comingUp(p); });
+    lineOf(seat).forEach((p, i) => { const token = dress(p.u, `pet-${side}-${i}`, seat, { free: mine }); token.turn = turnOf(seat, i); token.show(p); token.tag(''); token.twin(''); token.pinned(false); token.came(p.sent ? from : ''); token.deal(from, offer?.for === p.u ? find(offer.u).x : null); token.rest(i === ROOM - 1); if (evolves(p.steps)) comingUp(p); });
     lanes[seat].relics.dataset.rows = Math.max(1, Math.ceil(t.relics.length / 4));
-    for (const r of t.relics) { const token = dress(r.id, `relic-${r.id}`, seat, { free: mine && open && !r.sent }); token.show(r); token.came(open && r.sent ? from : ''); scene.get(r.id).node.classList.toggle('is-used', r.used); }
-    if (open) {
-      const { pets, foods, eggs, treats } = t.shop, buyer = state.teams[phone() ? me : seat];
-      const price = (x, testid) => { const cost = costOf(find(x.u)), token = dress(x.u, testid, seat, { free: mine || !!phone(), poor: buyer.gold < cost }); token.tag(String(cost), 'coin'); token.pinned(!!x.pinned); return token; };
-      /** There is a match for it: on its own side first, then over there. */
-      const twin = (x) => { const at = [seat, 1 - seat].find((s) => state.teams[s].line.some((p) => canMatch(p, x))); return at === undefined ? '' : sideOf(at); };
-      pets.forEach((x, i) => { if (!x) return; const p = petOf(x), token = price(x, `shop-${side}-${i}`); token.show(p); token.moon(''); token.ahead(false); marry(token, twin(p)); token.rest(false); });
-      foods.forEach((x, i) => { if (x) price(x, `food-${side}-${i}`).show(x); });
-      const extra = (x, testid) => { dress(x.u, testid, seat, { free: mine }).show(x); };
-      eggs.forEach((x, i) => { extra(x, `egg-${side}-${i}`); comingOut(x); });
-      treats.forEach((x, i) => extra(x, `treat-${side}-${i}`));
-    } else state.half.snacks[seat].forEach((x, i) => { const token = dress(x.u, `snack-${side}-${i}`, seat, { free: mine }); token.show(x); token.spell(FOOD[x.id][0], foodLine(x.id, floorOf(state.day))); });
+    for (const r of t.relics) { const token = dress(r.id, `relic-${r.id}`, seat, { free: mine && !r.sent }); token.show(r); token.came(r.sent ? from : ''); scene.get(r.id).node.classList.toggle('is-used', r.used); }
+    const { pets, foods, eggs, treats } = t.shop, buyer = state.teams[phone() ? me : seat];
+    const price = (x, testid) => { const cost = costOf(find(x.u)), token = dress(x.u, testid, seat, { free: mine || !!phone(), poor: buyer.gold < cost }); token.tag(String(cost), 'coin'); token.pinned(!!x.pinned); return token; };
+    /** There is a match for it: on its own side first, then over there. */
+    const twin = (x) => { const at = [seat, 1 - seat].find((s) => state.teams[s].line.some((p) => canMatch(p, x))); return at === undefined ? '' : sideOf(at); };
+    pets.forEach((x, i) => { if (!x) return; const p = petOf(x), token = price(x, `shop-${side}-${i}`); token.show(p); token.moon(''); token.ahead(false); marry(token, twin(p)); token.rest(false); });
+    foods.forEach((x, i) => { if (x) price(x, `food-${side}-${i}`).show(x); });
+    const extra = (x, testid) => { dress(x.u, testid, seat, { free: mine }).show(x); };
+    eggs.forEach((x, i) => { extra(x, `egg-${side}-${i}`); comingOut(x); });
+    treats.forEach((x, i) => extra(x, `treat-${side}-${i}`));
     const market = markets[seat], key = state.teams[1 - seat].wish === 'coin' ? 'please' : '';
     market.purse.setAttribute('aria-label', `${mine ? 'Your' : `${nameFor(seat)}'s`} coins: ${t.gold}`);
-    market.purse.classList.toggle('is-free', mine && open && t.gold > 0);
-    market.node.classList.toggle('is-open', !mine && open && !!phone());
+    market.purse.classList.toggle('is-free', mine && t.gold > 0);
+    market.node.classList.toggle('is-open', !mine && !!phone());
     if (market.flag.dataset.key !== key) { market.flag.dataset.key = key; market.flag.dataset.side = sideOf(1 - seat); render(market.flag, key && [el('i', { html: SIGNS.wish }), el('span', {}, 'Please')]); }
   }
   function paintFoes() {
-    const { together, boards } = foesNow(), told = (row) => row.filter((m) => WILD[m.id].kind === 'elite').map((m) => trickLine(m.id))[0] ?? '';
+    const { together, boards } = state.foes, told = (row) => row.filter((m) => WILD[m.id].kind === 'elite').map((m) => trickLine(m.id))[0] ?? '';
     for (const { seat, trick } of lanes) {
       if (!together) boards[seat].forEach((m, i) => dress(m.u, `foe-${sideOf(seat)}-${i}`, -1).show(m));
       write(trick, together ? '' : told(boards[seat]));
     }
     if (together) dress(boards[0][0].u, 'foe-big', -1).show(boards[0][0]);
-    const rule = half() && WILD[boards[0][0].id].rule, then = rule ? ruleLine(rule, true) : '', { then: sign } = markets[other];
-    write(bigTrick, then || (together ? told(boards[0]) : ''));
-    if (sign.dataset.key !== then) { sign.dataset.key = then; render(sign, then && [el('i', { html: ruleSign(rule) }), el('span', {}, then)]); }
+    write(bigTrick, together ? told(boards[0]) : '');
   }
   function paintBeach() {
     if (!state.beach) return;
@@ -319,37 +315,37 @@ export function mount(root, api) {
     if (form > 1) moments.prepare(id, form - 1);
     inStock(id, form, () => { const art = scene.get(state.teams[me].line[0]?.u)?.art; return art?.isConnected ? Math.min(art.clientWidth, art.clientHeight) : 0; });
   }
-  /** Whoever could come into my shop on this floor: so everybody is there at once when I roll. */
+  /** Whoever could come into the shops on this floor: so everybody is there at once when one of us rolls. */
   let stock = '';
   function stockUp() {
-    const floor = floorOf(state.day), key = `${floor}.${markets[me].each}`;
+    const floor = floorOf(state.day), key = `${floor}.${state.starters}.${markets[me].each}`;
     if (key === stock) return;
     stock = key;
-    for (const id of kindsOf(state, floor)) inStock(id, 1, () => markets[me].each);
+    for (const id of new Set([me, other].flatMap((seat) => kindsOf(state, floor, seat)))) inStock(id, 1, () => markets[me].each);
   }
 
   /** Everything that does not move: names, the route, hearts, and which parts are there at all. */
   function paintPage() {
-    const { phase } = state, on = live(), shown = mode === 'now' ? phase : mode === 'fight' ? 'fight' : phase === 'over' ? 'over' : battle.won ? 'spoils' : 'lost';
-    Object.assign(wrap.dataset, { mode, phase: shown, together: String(on && foesNow().together) });
+    const { phase } = state, open = camp(), shown = mode === 'now' ? phase : mode === 'fight' ? 'fight' : phase === 'over' ? 'over' : battle.won ? 'spoils' : 'lost';
+    Object.assign(wrap.dataset, { mode, phase: shown, together: String(open && state.foes.together) });
     arena.classList.toggle('is-asleep', mode === 'now');
     for (const { seat, node, name, tag, spots } of lanes) {
-      const mine = seat === me, set = on && state.teams[seat].ready;
+      const mine = seat === me, set = open && state.teams[seat].ready;
       write(name, mine ? 'You' : nameFor(seat));
       node.setAttribute('aria-label', mine ? 'Your board' : `${nameFor(seat)}'s board`);
       tag.classList.toggle('is-ready', set);
       tag.setAttribute('aria-label', `${name.textContent}${set ? ', ready' : ''}`);
-      if (!on) continue;
+      if (!open) continue;
       spots[ROOM - 1].classList.toggle('is-wanted', lineOf(seat).length >= ROOM - 2); // nobody has to rest before the line is nearly full
     }
-    beach.hidden = !(camp() && state.beach);
+    beach.hidden = !(open && state.beach);
     const shore = wrap.dataset.together === 'true' && wrap.classList.contains('is-tall') ? lanes[me].head : field; // with a big one between us there is only room above my name
     if (beach.parentNode !== shore) shore.prepend(beach);
     if (shore === field && field.lastChild !== beach) field.append(beach);
-    if (on) for (const { seat, count } of markets) { const { gold } = state.teams[seat]; if (count.textContent !== String(gold)) { count.textContent = gold; pace.run(count, [{ scale: 1 }, { scale: 1.35, offset: 0.35 }, { scale: 1 }], { duration: 320 }); } } // before the shops are measured: a longer number needs room, too
+    if (open) for (const { seat, count } of markets) { const { gold } = state.teams[seat]; if (count.textContent !== String(gold)) { count.textContent = gold; pace.run(count, [{ scale: 1 }, { scale: 1.35, offset: 0.35 }, { scale: 1 }], { duration: 320 }); } } // before the shops are measured: a longer number needs room, too
     fitStalls();
     paintTop();
-    if (on) fitRules();
+    if (open) fitRules();
     paintOffer();
     paintBar();
   }
@@ -359,14 +355,14 @@ export function mount(root, api) {
    * is taken or comes. The pets stand in a row, and beside them, in two rows, the food and what costs nothing. On a phone on its side that lies below them.
    */
   function fitStalls() {
-    if (!live()) return;
+    if (!camp()) return;
     const low = wrap.classList.contains('is-low'), rooms = markets.map(({ stall }) => [stall.clientWidth, stall.clientHeight]), { region } = state.route[floorOf(shownDay())] ?? {}; // everything is measured before anything is written
     const tables = markets.map(({ seat, node, purse }) => { const mine = seat === me, ends = mine && wrap.classList.contains('is-wide') ? 196 : 0; return { w: node.clientWidth, h: node.clientHeight, left: mine ? ends : Math.ceil(purse.offsetWidth / 12) * 12 + 2, right: mine ? ends : 1 }; });
     for (const [seat, t] of tables.entries()) { const { wood } = markets[seat], look = `${region} ${Object.values(t)}`; if (t.w && wood.dataset.key !== look) { wood.dataset.key = look; wood.innerHTML = counter({ region, ...t, u: `${prefix}w${seat}` }); } }
     for (const market of markets) {
       const { seat, stall, many: [pets, all, foods = 0] } = market, [w, h] = rooms[seat], tall = 1.24; // with its numbers
-      const goods = pets && seat === me && !low && wrap.classList.contains('is-wide') ? Math.max(all, foods + NEST + 2) : all; // there is room for some treats, too
-      let each, cell, slot, across = pets || 1, rows = 2; // slot: how wide the place for one of the goods is, cell: how large it is itself
+      const goods = seat === me && !low && wrap.classList.contains('is-wide') ? Math.max(all, foods + NEST + 2) : all; // there is room for some treats, too
+      let each, cell, slot, across = pets, rows = 2; // slot: how wide the place for one of the goods is, cell: how large it is itself
       if (seat !== me) { // small, all in one row if there is room for that
         rows = 1; each = Math.min(h, w / (pets + goods * 0.76)); cell = each * 0.8; slot = cell * 0.94;
         if (each < h * 0.5) { rows = 2; cell = h / 2; slot = Math.min(cell, (w * 0.45) / Math.ceil(goods / 2)); each = Math.min(h, (w - slot * Math.ceil(goods / 2)) / across); }
@@ -406,12 +402,12 @@ export function mount(root, api) {
       top.dataset.key = key;
       floorName.textContent = regionName(region);
       for (const s of stops) { const { boards } = foesOf(state, floor * 3 + s.step); s.id = (boards.flat().find((m) => WILD[m.id].kind !== 'small') ?? boards[0][0]).id; render(s.face, scene.portrait(s.id)); }
-      const chip = (cls, testid, sign, [title, line, later]) => {
+      const chip = (cls, testid, sign, [title, line], later) => {
         const node = el('button', { type: 'button', class: `pm-rule ${cls}`, 'data-testid': testid, onclick: () => tips.open(node) }, el('i', { html: sign }), el('span', {}, el('b', {}, title), el('small', {}, line)));
         if (cls === 'is-gift') node.firstChild.append(el('i', { class: 'pm-rule__done', html: SIGNS.tick }));
-        return tips.set(node, () => ({ title, lines: [line, later && `After half-time: ${later[0].toLowerCase()}${later.slice(1)}`, node.classList.contains('is-spent') && 'You have had it today.'].filter(Boolean) }), 'route');
+        return tips.set(node, () => ({ title, lines: [line, later, node.classList.contains('is-spent') && 'You have had it today.'].filter(Boolean) }), 'route');
       };
-      render(rules, chip('is-gift', 'gift', landSign(region), GIFT[region]), here.rules.map((rule, i) => chip('is-ruler', `rule-${rule}`, ruleSign(rule), i ? RULE[rule].slice(0, 2) : RULE[rule]))); // only that of the boss itself is another one after half-time
+      render(rules, chip('is-gift', 'gift', landSign(region), GIFT[region]), here.rules.map((rule, i) => chip('is-ruler', `rule-${rule}`, ruleSign(rule), RULE[rule], !i && angryLine(rule, `${nameOf(boss)} at half health:`)))); // only that of the boss itself changes
     }
     rules.firstChild.classList.toggle('is-spent', camp() && state.teams[me].gifted); // the forge and the tailwind give once a day
     const beaten = mode !== 'fight' && (mode === 'after' || state.phase === 'spoils') && (battle ?? state.battle)?.won; // as long as it is being played, nobody knows
@@ -422,7 +418,7 @@ export function mount(root, api) {
     }
     write(count9, `${day + 1} / ${DAYS}`);
     count9.setAttribute('aria-label', `Fight ${day + 1} of ${DAYS}`);
-    const place = { region, boss: beaten && step === 2 ? null : boss, step: step + 1, use: 'camp', together: live() && foesNow().together && (wrap.classList.contains('is-tall') ? 'between' : true), half: state.phase === 'half' ? 2 : 1 }, view = `${size} ${Object.values(place)}`;
+    const place = { region, boss: beaten && step === 2 ? null : boss, step: step + 1, use: 'camp', together: camp() && state.foes.together && (wrap.classList.contains('is-tall') ? 'between' : true) }, view = `${size} ${Object.values(place)}`;
     if (mode !== 'fight' && scenery !== view) { scenery = view; land.show(place); } // it asks how the page is laid out. During a fight nobody can see it
     const left = mode === 'now' ? state.hearts : mode === 'fight' && battle.won === false ? battle.hearts + 1 : battle.hearts;
     if (hearts.children.length !== all) render(hearts, Array.from({ length: all }, () => el('i', { html: SIGNS.health })));
@@ -432,7 +428,6 @@ export function mount(root, api) {
 
   /** Is there still something to take: free, or for the coins that are left? A roll does not count, there is always a next one. */
   function tempted() {
-    if (half()) return state.half.snacks[me].length > 0;
     const { gold, line, shop } = state.teams[me], fits = (x) => line.length < ROOM || line.some((p) => canMatch(p, petOf(x)));
     return shop.eggs.length + shop.treats.length > 0 || (state.beach && (!isPet(state.beach.id) || fits(state.beach))) || (gold >= PRICE && shop.pets.some((x) => x && fits(x))) || (line.length > 0 && shop.foods.some((x) => x && FOODS[x.id].cost <= gold));
   }
@@ -445,14 +440,14 @@ export function mount(root, api) {
     const open = camp(), t = state.teams[me], free = t.relics.some((r) => r.id === 'dice' && !r.used), over = state.phase === 'over', after = mode === 'after' && !over, name = nameFor(other);
     if (!open) for (const b of [sellButton, pinButton, askButton]) appear(b, false);
     for (const [node, on] of [[markets[me].purse, open], [rollButton, canRoll()], [fastButton, mode === 'fight'], [skipButton, mode === 'fight']]) node.hidden = !on;
-    for (const [node, on] of [[readyButton, live()], [againButton, after], [nextButton, after && !battle.won]]) appear(node, on);
+    for (const [node, on] of [[readyButton, open], [againButton, after], [nextButton, after && !battle.won]]) appear(node, on);
     if (rollText.dataset.free !== String(free)) { rollText.dataset.free = free; render(rollText, free ? 'free' : [el('i', { html: SIGNS.coin }), ROLL]); }
     rollButton.setAttribute('aria-disabled', String(!free && t.gold < ROLL));
-    readyButton.setAttribute('aria-pressed', String(t.ready)); readyButton.classList.toggle('is-on', t.ready); readyButton.classList.toggle('is-early', live() && tempted()); write(readyButton.lastChild, half() ? 'Go on' : 'Ready');
+    readyButton.setAttribute('aria-pressed', String(t.ready)); readyButton.classList.toggle('is-on', t.ready); readyButton.classList.toggle('is-early', open && tempted());
     const { fast, skip } = fightView.pace;
     for (const [node, marks, wanted] of [[fastButton, fastTicks, [fast]], [skipButton, skipTicks, skip]]) { const on = node === fastButton ? fast !== null : skip.includes(me); node.setAttribute('aria-pressed', String(on)); node.classList.toggle('is-on', on); marks.forEach((n, seat) => { n.hidden = !wanted.includes(seat); }); }
     wrap.classList.toggle('is-waiting', open && t.ready);
-    if (mode !== 'fight') write(news, live() ? (t.ready ? `${name} is not ready yet` : state.teams[other].ready ? `${name} is ready` : half() ? 'Half-time: change places, and one snack each' : '') : !offer.node.hidden && state.picks[me] ? `${name} is choosing` : '');
+    if (mode !== 'fight') write(news, open ? (t.ready ? `${name} is not ready yet` : state.teams[other].ready ? `${name} is ready` : '') : !offer.node.hidden && state.picks[me] ? `${name} is choosing` : '');
     verdict.hidden = !(after && !battle.won);
   }
 
@@ -598,8 +593,8 @@ export function mount(root, api) {
     pace.run(node.querySelector('.pm-one__stand') ?? node, [0, -7, 6, -5, 4, -2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 340 });
     if (words) rise(node, words, 'is-no');
   }
-  const hand = createHand({ api, me, other, stage, wrap, scene, tips, pace, lanes, markets, pops, sellButton, rollButton, pinButton, askButton, refusal: why, no, state: () => state, camp, live, lineOf, foesAt: (seat) => foesNow().boards[seat], pets: petsNow, find, usable, after, act, taken, come, appear, awake: () => awake, busy: () => moments.busy, tell: (...x) => watch.tell(...x) });
-  const watch = createWatch({ api, other, stage, scene, lanes, markets, find, lineOf, live });
+  const hand = createHand({ api, me, other, stage, wrap, scene, tips, pace, lanes, markets, pops, sellButton, rollButton, pinButton, askButton, refusal: why, no, state: () => state, camp, lineOf, foesAt: (seat) => state.foes.boards[seat], pets: petsNow, find, usable, after, act, taken, come, appear, awake: () => awake, busy: () => moments.busy, tell: (...x) => watch.tell(...x) });
+  const watch = createWatch({ api, other, stage, scene, lanes, markets, find, lineOf, camp });
 
   // ---------------------------------------------------------------- the fight
 
@@ -619,8 +614,8 @@ export function mount(root, api) {
   /** Tells the shell who may act. Mine lights up when I am back from the fight. */
   function tellSeats() {
     for (const seat of [0, 1]) {
-      const picking = PICKING.includes(state.phase), t = state.teams[seat], on = mode !== 'fight' && (picking ? state.picks[seat] === null : ['camp', 'half'].includes(state.phase) && !t.ready), mark = on && (seat !== me || mode === 'now' || (mode === 'after' && picking)); // during a fight it would tell how that ends: my partner may be further on
-      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: mark ? 'turn' : null, label: mark ? (picking ? 'choosing' : state.phase === 'half' ? 'half-time' : 'shopping') : t.ready && mode !== 'fight' ? 'ready' : '' } }));
+      const picking = PICKING.includes(state.phase), t = state.teams[seat], on = mode !== 'fight' && (picking ? state.picks[seat] === null : state.phase === 'camp' && !t.ready), mark = on && (seat !== me || mode === 'now' || (mode === 'after' && picking)); // during a fight it would tell how that ends: my partner may be further on
+      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: mark ? 'turn' : null, label: mark ? (picking ? 'choosing' : 'shopping') : t.ready && mode !== 'fight' ? 'ready' : '' } }));
     }
   }
 
@@ -643,7 +638,7 @@ export function mount(root, api) {
     pace.drop();
     pops.replaceChildren();
     battle = fight;
-    watched = partOf(state.battle);
+    watched = nightOf(state.battle);
     if (shownTo(fight) !== 'over') shownTo(fight, 'on');
     mode = 'fight';
     paint(0);
@@ -652,18 +647,8 @@ export function mount(root, api) {
     fightView.play(fight, { from: (u) => from.get(u) ?? null }).then(() => { if (mine === runs && mode === 'fight') done(); });
   }
 
-  /** The playback is over, or was skipped: half-time, or the end. */
-  function done() {
-    runs++;
-    shownTo(battle, 'over');
-    tips.close();
-    if (battle.won !== null) return lookBack();
-    fightView.clear();
-    mode = 'now'; battle = null;
-    paint(0);
-    wake(LONG_WAKE);
-    tellSeats();
-  }
+  /** The playback is over, or was skipped. */
+  function done() { shownTo(battle, 'over'); tips.close(); lookBack(); }
 
   /** After a fight that was lost: which wild ones were still standing, and with how much health. */
   function standing(battle) {
@@ -761,12 +746,12 @@ export function mount(root, api) {
     calmDown();
     pops.replaceChildren();
     for (const e of state.log) played.add(e.id);
-    watched = partOf(state.battle);
+    watched = nightOf(state.battle);
     const last = state.battle, idle = !state.teams[me].ready && state.log.filter((e) => e.seat === me).at(-1)?.type === 'ready'; // idle: I have done nothing since the last fight
     if (back && last) {
       const how = shownTo(last);
       if (how === 'on' || (!how && idle)) return start(last); // I have not seen how it ended: it plays
-      if (idle && last.won !== null && state.phase !== 'half') { battle = last; return lookBack(false); }
+      if (idle) { battle = last; return lookBack(false); }
     }
     if (state.phase === 'over' && last) { battle = last; return lookBack(false); }
     mode = 'now'; battle = null;
@@ -811,12 +796,12 @@ export function mount(root, api) {
     update(next, info = {}) {
       const from = state, clean = vetted(next);
       real = next;
-      if (info.pending && from && partOf(clean.battle) !== partOf(from.battle)) return; // I am ready, and so is my partner, as far as I know. The host has the last word before a fight begins
+      if (info.pending && from && nightOf(clean.battle) !== nightOf(from.battle)) return; // I am ready, and so is my partner, as far as I know. The host has the last word before a fight begins
       state = clean;
       album.note(state);
       if (state.route.length) lookAhead();
-      const fought = state.battle && partOf(state.battle) !== watched;
-      const same = mode === 'fight' && from && partOf(state.battle) === watched; // this is the fight that is being played, whatever has come after it
+      const fought = state.battle && nightOf(state.battle) !== watched;
+      const same = mode === 'fight' && from && nightOf(state.battle) === watched; // this is the fight that is being played, whatever has come after it
       if (!from || (info.initial && !same && JSON.stringify(state) !== JSON.stringify(from))) return jump(!from);
       const entries = state.log.filter((e) => !played.has(e.id)), both = PICKING.includes(from.phase) && state.phase !== from.phase;
       if (both && info.pending) { state = { ...from, picks: taking(from, entries) }; paintOffer(); return paintBar(); } // the same goes for what we take: my partner may still have changed their mind

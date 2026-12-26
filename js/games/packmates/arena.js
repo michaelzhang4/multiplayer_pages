@@ -52,7 +52,15 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
     const big = Math.min(H * (tall ? 0.5 : 0.8), W * (tall ? 0.64 : 0.44)), foot = tall ? Math.min(H * 0.5 + big * 0.62, H - strip - num * 4.4) : H - num * 4.1;
     // Where something is said without covering the numbers of those who fight: { x: its middle, y: its upper edge (`up`: its lower one), wide }
     const right = W - big * 1.05 - W * 0.04, say = !together ? { x: W / 2, y: h + 4, wide: W * 0.94 } : tall ? { x: W - big / 2 - 2, y: foot - big * 0.95, up: true, wide: big - 6 } : { x: (W * 0.17 + right) / 2, y: h + 4, wide: right - W * 0.17 };
-    return { W, H, h, tall, shelf, num, strip, one, big, foot, say, wait: tall ? bench : one * 0.62, small: clamp(tall ? bench * 0.25 : one * 0.135, 12, 26) };
+    return { W, H, h, tall, shelf, num, strip, one, big, foot, say, sign: clamp(shelf * 1.15, 34, 58), wait: tall ? bench : one * 0.62, small: clamp(tall ? bench * 0.25 : one * 0.135, 12, 26) };
+  }
+  /**
+   * Where something is said while the fight goes on, so that it covers no numbers and no hit, and how large the letters are: beside the signs in the corner,
+   * and on an upright phone above the head of the big one, below whoever waits there.
+   */
+  function aside() {
+    const { tall, say, big, shelf, wait, small, sign } = m, wide = tall ? say.wide : Math.max(big * 0.66, 240), size = clamp(Math.min(wide / 14, H * 0.045), 14, 28);
+    return { wide, size, ...(tall ? { x: say.x, y: Math.max(shelf + wait * 1.12 + small * 2, say.y - size * 4.7) } : { x: W - 8 - rules.size * (sign + 8) - sign * 0.4, y: 8, left: true }) };
   }
   let read = null;
   /** [width, height, left, top] of the stage. Read once for whatever happens in one go: reading again after a change would make the browser lay out everything. */
@@ -69,12 +77,12 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
     if (fitted === `${W}.${H}.${together}`) return;
     fitted = `${W}.${H}.${together}`;
     m = sizes(W, H, together);
-    const { tall, shelf, num } = m;
+    const { tall, shelf, num, sign } = m;
     root.classList.toggle('is-tall', tall);
     root.classList.toggle('is-together', together);
     root.style.setProperty('--num', px(num));
     root.style.setProperty('--shelf', px(shelf));
-    root.style.setProperty('--sign', px(clamp(shelf * 1.15, 34, 58)));
+    root.style.setProperty('--sign', px(sign));
     root.style.setProperty('--bar', px(Math.min(W * (tall ? 0.23 : 0.17), num * 9)));
   }
 
@@ -252,13 +260,13 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
 
   let set = ['', ''];
   /** Who holds which relic, which rules there are, and what it looks like here. */
-  function furnish({ held, ruled, region, boss, step, half = false, big = false }) {
+  function furnish({ held, ruled, region, boss, step, roared = false, big = false }) {
     together = big;
     pearly = held.map((ids) => ids.includes('pearl'));
     if (root.dataset.region !== region) root.dataset.region = region;
     if (root.dataset.step !== String(step)) root.dataset.step = step;
     measure();
-    land.show({ region, boss, step, use: 'fight', together, half: half ? 2 : 1 });
+    land.show({ region, boss, step, use: 'fight', together, angry: roared });
     for (const { seat, name } of boards) name.textContent = seat === me ? 'You' : nameFor(seat);
     const next = [JSON.stringify(held), JSON.stringify(ruled)], [other, rule2] = next.map((x, i) => x !== set[i]);
     set = next;
@@ -290,7 +298,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
   return {
     root, scene, land, layers: { back, front, pops }, mood, signs, shout, boards, lines, cast, relics, rules,
     get W() { return W; }, get H() { return H; }, get m() { return m; }, get together() { return together; },
-    room, expected, make, put, plan, gather, mark, arrange, clearing, keep, dent, get guest() { return guest; },
+    room, expected, make, put, plan, gather, mark, arrange, clearing, aside, keep, dent, get guest() { return guest; },
     /** It is over. They have won, and `hero` landed the last blow; or they have lost, and stand where they stood in the evening. */
     celebrate(teams, hero = null) { party = teams; star = hero; root.classList.add('is-party'); mark(); }, comfort(teams) { party = teams; tired = true; mark(); }, spend(key) { relics.get(key)?.classList.add('is-spent'); }, where, under, spot, everybody, boardOf, leave, drop, furnish, clear,
     stop() { watch.disconnect(); land.stop(); root.remove(); },

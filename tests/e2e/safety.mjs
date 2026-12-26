@@ -24,9 +24,15 @@ async function room(game, state = null, options = null) {
   const host = await open('host'), guest = await open('guest');
   for (const p of [host, guest]) await p.waitForFunction(() => window.__mp?.state, null, { timeout: 15000 });
   if (state) {
-    await host.addInitScript(() => {
-      const wanted = localStorage.getItem('test:state'), key = wanted && Object.keys(localStorage).find((k) => k.startsWith('mp:room:'));
-      if (key) { const saved = JSON.parse(localStorage.getItem(key)); saved.match.state = JSON.parse(wanted); localStorage.setItem(key, JSON.stringify(saved)); localStorage.removeItem('test:state'); }
+    await host.addInitScript(() => { // both pages share this storage, and the other one may save its copy at any moment: so the state only goes in when this page looks for the match, until it saves the match itself
+      const wanted = localStorage.getItem('test:state'), { getItem, setItem } = Storage.prototype;
+      if (!wanted) return;
+      localStorage.removeItem('test:state');
+      Storage.prototype.getItem = function (key) {
+        const text = getItem.call(this, key), saved = text && String(key).startsWith('mp:room:') ? JSON.parse(text) : null;
+        return saved?.match ? JSON.stringify({ ...saved, match: { ...saved.match, state: JSON.parse(wanted) } }) : text;
+      };
+      Storage.prototype.setItem = function (key, text) { if (String(key).startsWith('mp:room:')) Object.assign(Storage.prototype, { getItem, setItem }); setItem.call(this, key, text); };
     });
     await host.evaluate((s) => localStorage.setItem('test:state', s), JSON.stringify(state));
     await host.reload();
@@ -584,7 +590,7 @@ const checks = {
     await r.host.evaluate(({ EVIL, run }) => {
       const { transport, session, state: mine } = window.__mp, many = (v, n = 400) => Array(n).fill(v), names = Object.keys(run);
       const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
-      const bad = [EVIL, null, -1, 1e300, 0.5, [], {}, many(EVIL), many({ u: EVIL, id: EVIL }), '__proto__', 'constructor', true, false, 'half', 'over', 'camp', 'spoils', 'cinderpaw', 'moonarch', 'mirror', 'coin', 's0', 3, 9];
+      const bad = [EVIL, null, -1, 1e300, 0.5, [], {}, many(EVIL), many({ u: EVIL, id: EVIL }), '__proto__', 'constructor', true, false, 'over', 'camp', 'spoils', 'cinderpaw', 'moonarch', 'mirror', 'coin', 's0', 3, 9];
       let seed = 7, k = 0;
       const random = (n) => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 3266489917) >>> 0; return seed % n; };
       /** One to three places of an honest state, somewhere in it, are something else now. What it tells has only just happened. */
@@ -592,7 +598,7 @@ const checks = {
         const name = names[random(names.length)], s = structuredClone(run[name]), said = [name];
         for (let times = 1 + random(3); times; times--) {
           let at = s, path = [];
-          for (;;) { const keys = Object.keys(at), key = keys[random(keys.length)]; path.push(key); if (at[key] && typeof at[key] === 'object' && Object.keys(at[key]).length && random(5)) { at = at[key]; continue; } at[key] = bad[random(bad.length)]; said.push(`${path.join('.')} = ${JSON.stringify(at[key])?.slice(0, 24)}`); break; }
+          for (;;) { const keys = Object.keys(at), key = keys[random(keys.length)]; path.push(key); if (at[key] && typeof at[key] === 'object' && Object.keys(at[key]).length && random(5)) { at = at[key]; continue; } at[key] = structuredClone(bad[random(bad.length)]); said.push(`${path.join('.')} = ${JSON.stringify(at[key])?.slice(0, 24)}`); break; }
         }
         if (Array.isArray(s.log)) for (const e of s.log) if (e && typeof e.id === 'string') e.id = `${e.id[0]}.${1000 + k * 20 + Number(e.id.slice(2)) % 20}`;
         return { ...s, probe: said.join(', ') };
@@ -631,7 +637,7 @@ const checks = {
       for (const u of [...things, foe, ...odd]) all.push({ type: 'buy', u, seat: 1, at: 0 }, { type: 'buy', u, onto: own }, { type: 'move', u, seat: 1, at: 0 }, { type: 'sell', u }, { type: 'pin', u }, { type: 'feed', u, to: own }, { type: 'give', id: u });
       for (const x of odd) all.push({ type: 'move', u: own, seat: x, at: 0 }, { type: 'move', u: own, onto: x }, { type: 'move', u: own, seat: 1, at: x ?? 99 }, { type: 'roll', n: x }, { type: 'coin', morning: x }, { type: 'ready', on: true, morning: x }, { type: 'ready', on: true, morning: s.morning - 1 }, { type: 'pick', id: x }, { type: 'please', u: x ?? EVIL }, { type: x }, x);
       for (const { id } of theirs.relics) all.push({ type: 'give', id });
-      all.push({ type: 'pick', id: 'coins' }, { type: 'ready', on: true, morning: s.morning, half: true }, { type: 'pin', u: own }, { type: 'sell', u: foe }, { type: 'coin', morning: s.morning + 1 });
+      all.push({ type: 'pick', id: 'coins' }, { type: 'pin', u: own }, { type: 'sell', u: foe }, { type: 'coin', morning: s.morning + 1 });
       for (const a of all) { try { api.dispatch(a); } catch { /* it does not even leave the page */ } }
       const t = window.__mp.transport, { match } = window.__mp.session; // and past its own page
       for (const [i, a] of all.entries()) try { t.send({ t: 'act', id: `odd${i}`, m: match.id, a, action: a, seat: 0, n: i, v: 1 }); } catch { /* cannot be sent */ }
@@ -671,12 +677,12 @@ async function packmatesRun() {
   let s = setup({ seed: 'safety', startingSeat: 0, options: { level: 3 } });
   const keep = () => { out[`${s.phase}:${s.day}`] ??= s; };
   while (s.phase !== 'over') {
-    const picking = s.offer.length > 0, half = s.phase === 'half';
+    const picking = s.offer.length > 0;
     keep();
     for (const [seat, a] of advise(s).acts) s = reduce(s, a, { seat, now: 0 });
     if (picking) continue;
     out[`done.${s.phase}:${s.day}`] = s;
-    for (const seat of [0, 1]) s = reduce(s, { type: 'ready', on: true, morning: s.morning, ...(half && { half: true }) }, { seat, now: 0 });
+    for (const seat of [0, 1]) s = reduce(s, { type: 'ready', on: true, morning: s.morning }, { seat, now: 0 });
   }
   keep();
   return out;

@@ -9,7 +9,7 @@ import { BEATS, PETS, STEPS, TYPES, WILD } from './roster.js';
 import { ARROW } from './versus.js';
 
 const INK = '#1b1636', ME = 'var(--p0)', FRIEND = 'var(--p1)';
-const CAST = { cinderpaw: [1, 2, 3], finlet: [1, 3], squoak: [1], sporling: [1], fizzlet: [1], tockling: [1], voidling: [1], kilnling: [1], lapup: [1], embercrow: [1], beamouth: [1], rockabilla: [1], moonarch: [1], anchorus: [1], nautilstrom: [1] };
+const CAST = { cinderpaw: [1, 2, 3], finlet: [1, 3], sporling: [1], tockling: [1], kilnling: [1], twigator: [1], embercrow: [1], beamouth: [1], rockabilla: [1], moonarch: [1], anchorus: [1], nautilstrom: [1] };
 await Promise.all(Object.entries(CAST).flatMap(([id, forms]) => forms.map((form) => loadCreature(id, form))));
 
 const each = (list, fn) => list.map(fn).join('');
@@ -49,14 +49,14 @@ const page = (id, title, text, draw) => ({ id, title, text, art: () => picture(d
 const Word = (n) => NUMBERS[n].replace(/^./, (c) => c.toUpperCase());
 
 export default [
-  page('begin', 'Your first morning', 'Drag a pet to your side, or onto one of its kind: it grows. Anything can go over to your friend, and when both press Ready, the fight begins.', () =>
+  page('begin', 'Your first morning', 'Drag a pet to your side, or onto one of its kind: it grows. Only your shop sells your starter, and only your friend\'s sells theirs.', () =>
     land('sea', 'beamouth', 0, 0, 480, 88, 'upper') + land('sea', 'beamouth', 0, 88, 480, 90) + shop(176, 94) + set(8, 8, 'Friend', FRIEND, 66) + set(8, 96, 'You', ME, 42)
-    + `<ellipse cx="62" cy="160" rx="34" ry="9" fill="#ffffff80" stroke="${INK}" stroke-width="4"/>` + one('finlet', 176, 172, 88) + one('tockling', 214, 84, 74)
-    + one('cinderpaw', 62, 264, 86) + one('finlet', 176, 264, 84) + one('squoak', 290, 264, 86) + each([106, 222, 334], (x) => price(x, 200, PRICE))
+    + `<ellipse cx="62" cy="160" rx="34" ry="9" fill="#ffffff80" stroke="${INK}" stroke-width="4"/>` + one('finlet', 176, 172, 88) + one('sporling', 214, 84, 74)
+    + one('twigator', 62, 264, 86) + one('finlet', 176, 264, 84) + one('embercrow', 290, 264, 86) + each([106, 222, 334], (x) => price(x, 200, PRICE))
     + arrow(62, 184, 62, 150) + arrow(176, 186, 176, 156) + label(232, 138, '+1', { size: 26, color: '#ffe08a' }) + arrow(290, 184, 290, 60)
     + `<rect x="364" y="194" width="108" height="42" rx="13" fill="#8fe39b" stroke="${INK}" stroke-width="3"/>${sign('tick', 384, 215, 22, '#17131f')}${dark(424, 221, 'Ready')}` + pointer(452, 224)),
 
-  page('goal', 'Three lands', 'Three fights wait in each land, the last against its boss, and you share your hearts. Each land has its gift, its boss\'s rule and stronger pets in the shop.', () =>
+  page('goal', 'Three lands', 'Three fights wait in each land, and you share your hearts. The last is against its boss, whose rule gets stronger when half its health is gone.', () =>
     each([['sea', 'beamouth'], ['volcano', 'rockabilla'], ['sky', 'moonarch']], ([region, boss], i) => `<svg x="${i * 160}" y="0" width="160" height="270" overflow="hidden">${land(region, boss, 0, 0, 160, 270)}${one(boss, 84, 236, 150)}</svg><rect x="${i * 160 + 36}" y="8" width="88" height="46" rx="14" fill="${INK}"/>${put(landSign(region), i * 160 + 59, 31, 36)}${put(ruleSign(WILD[boss].rule), i * 160 + 101, 31, 36)}`)
     + each([160, 320], (x) => `<path d="M${x} 0V270" stroke="${INK}" stroke-width="5"/>${arrow(x - 24, 246, x + 26, 246)}`) + `<rect x="8" y="230" width="96" height="34" rx="17" fill="${INK}"/>` + each([28, 56, 84], (x) => sign('health', x, 247, 24, '#ff5d7a'))),
 
@@ -76,14 +76,14 @@ export default [
     + strong('water', 250, 110, 62, true) + label(172, 60, '-8', { size: 36, color: '#ff8a7a' }) + label(352, 40, '-6', { size: 30, color: '#ffffff' })),
 
   page('help', 'Nobody is alone', 'Whoever has beaten their enemies runs over to help. When a line falls, its enemies go over, too.', () =>
-    boards('volcano', 'rockabilla') + one('fizzlet', 104, 118, 84) + one('cinderpaw', 196, 118, 100, { form: 2 }) + arrow(214, 122, 214, 184, { bend: -0.2 }) + one('finlet', 118, 254, 88) + one('anchorus', 372, 254, 128) + ring(340, 64, 30, '#7ddc8f') + sign('tick', 340, 64, 34, '#7ddc8f')),
+    boards('volcano', 'rockabilla') + one('embercrow', 104, 118, 84) + one('cinderpaw', 196, 118, 100, { form: 2 }) + arrow(214, 122, 214, 184, { bend: -0.2 }) + one('finlet', 118, 254, 88) + one('anchorus', 372, 254, 128) + ring(340, 64, 30, '#7ddc8f') + sign('tick', 340, 64, 34, '#7ddc8f')),
 
   page('night', 'Overnight', 'A moon shows what a pet gets in the evening, when both are ready. Eggs and pinned goods stay for tomorrow, your coins do not.', () =>
     land('sea', 'beamouth', 0, 0, 480, 178) + `<rect width="480" height="178" fill="#141238" opacity=".62"/><circle cx="404" cy="46" r="26" fill="#ffe9ad"/><circle cx="415" cy="39" r="22" fill="#2b3157"/>` + one('tockling', 140, 166, 108) + one('finlet', 268, 166, 112)
     + `<rect x="232" y="112" width="92" height="30" rx="15" fill="#cfd8ff" stroke="${INK}" stroke-width="3"/>${put(MORE_SIGNS.evening, 250, 127, 22, '#1c2358')}${dark(290, 134, '+1/+1')}` + arrow(178, 92, 226, 92, { bend: 0.3 })
-    + shop(176, 94) + put(egg('leaf', 'whole', `pmg${++drawn}`), 92, 224, 66) + one('cinderpaw', 224, 262, 82) + put(SIGNS.pin, 262, 200, 30, '#ff8a7a') + sign('coin', 364, 224, 50, '#ffcf4a') + `<path d="M338 250 390 198" stroke="${INK}" stroke-width="13" stroke-linecap="round"/><path d="M338 250 390 198" stroke="#ff6b5e" stroke-width="7" stroke-linecap="round"/>`),
+    + shop(176, 94) + put(egg('leaf', 'whole', `pmg${++drawn}`), 92, 224, 66) + one('twigator', 224, 262, 82) + put(SIGNS.pin, 262, 200, 30, '#ff8a7a') + sign('coin', 364, 224, 50, '#ffcf4a') + `<path d="M338 250 390 198" stroke="${INK}" stroke-width="13" stroke-linecap="round"/><path d="M338 250 390 198" stroke="#ff6b5e" stroke-width="7" stroke-linecap="round"/>`),
 
-  page('spoils', 'After the fight', 'You each take one of four things, and the pet that did the most grows. Halfway through a boss fight, change places and give a snack.', () =>
+  page('spoils', 'After the fight', 'You each take one of four things, and the pet that did the most grows. Every new land has its gift and stronger pets in the shop.', () =>
     `<rect width="480" height="270" fill="#35305f"/>` + sign('star', 168, 32, 34, '#ffd23f') + one('finlet', 218, 56, 52) + label(290, 41, '+1/+1', { size: 24, color: '#ffe08a' }) + each([0, 1, 2, 3], (i) => card(20 + i * 113, 80, 101, 128)) + put(TABLE.coins, 70, 140, 74) + put(egg('water', 'whole', `pmg${++drawn}`), 183, 140, 76) + put(trophy('pearl', `pmg${++drawn}`), 296, 140, 84) + put(TABLE.honeypot, 409, 140, 74)
     + flag(163, 196, 'You', ME, 46) + flag(263, 196, 'Friend', FRIEND)),
 ];

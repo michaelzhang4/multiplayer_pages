@@ -2,7 +2,7 @@
 //
 // There are two boards. On each one a line of pets and a line of wild ones face each other, and one big creature can stand on both at once. It ends when
 // one side is gone. If the wild ones of a board are gone, its pets walk over and go to the front there. If its pets are gone, the wild ones walk over
-// and queue up. A boss that is down to half of its health stops the battle once: half-time.
+// and queue up. A boss that is down to half of its health roars once, and from then on its rule is stronger.
 //
 // THE ORDER. It is written down here only, and it is the same for both sides. Where several act at the same moment, it goes pets before wild ones, board 0
 // before board 1, front before back.
@@ -15,7 +15,7 @@
 //            5  the ruler: quake, rain, lightning, whirl
 //            6  relics: lava lamp, storm jar, rock drum, whirl shell
 //            7  help: mend, drum, and Regalgae grows
-//            8  walks, half-time
+//            8  walks, and last of all the roar of a boss
 //
 // A HIT is what a creature does to another one, with the type of whoever hits. Shells, lids, nutshells and the like are for hits. What a ruler or a relic
 // does is no hit: it takes health, and nothing holds it back.
@@ -53,13 +53,12 @@
 //   { t: 'trick', key: 'back', by, board, who, order }   { t: 'trick', key: 'regrow', by, gives }
 //   { t: 'help', gives }                                          for the partner's first
 //   { t: 'walk', side, who, to, order }                           to: the board they go to
-//   { t: 'half', who }                                            the boss roars. Without `half` in the input it ends here
-//   { t: 'again', order, fed: [{ id, to }], gives }               after half-time: both lines as they stand now, and what the snacks gave
-//   { t: 'rule', rule, half: true, … }                            its rule from now on. lure: order, shell: who, eclipse, rebirth and the last bosses: units, the boss as it is now
+//   { t: 'roar', who }                                            the boss is down to half of its health. That comes once at most, and right after it:
+//   { t: 'rule', rule, angry: true, … }                           its rule from now on. lure: order, shell: who, eclipse, rebirth and the last bosses: units, the boss as it is now
 //   { t: 'end', won }
 //
 // The bots fight millions of battles, so without a log this does nothing that it does not need.
-import { APPLE, BEATS, CHILI, PETS, RELICS, RULES, SPROUT, STRONG, TIMES, TYPES, WILD, formOf, helpings } from './roster.js';
+import { BEATS, CHILI, PETS, RELICS, RULES, SPROUT, STRONG, TIMES, TYPES, WILD, formOf } from './roster.js';
 
 export const PLACES = 4;          // of a line fight. The fifth place is for a pet that rests
 const FURY = 25;                  // from this clash on the wild ones hit harder every time, so that no battle lasts for ever
@@ -72,11 +71,11 @@ const NOTHING = able(null, 0);
 const PET = Object.fromEntries(Object.entries(PETS).map(([id, p]) => [id, TIMES.map((n) => able(p.can, n))]));
 const FOE = Object.fromEntries(Object.entries(WILD).map(([id, w]) => [id, able(w.can, 1)]));
 const HARD = Object.fromEntries(TYPES.map((a) => [a, Object.fromEntries(TYPES.map((b) => [b, BEATS[a].includes(b)]))]));
-const LATER = Object.fromEntries(Object.entries(RULES).map(([id, r]) => [id, { ...r, ...r.half }]));
+const LATER = Object.fromEntries(Object.entries(RULES).map(([id, r]) => [id, { ...r, ...r.angry }]));
 const NONE = Object.fromEntries(Object.keys(RELICS).map((id) => [id, 0]));
 const bag = (ids) => { if (!ids.length) return NONE; const out = { ...NONE }; for (const id of ids) out[id] = RELICS[id]; return out; };
 
-const unit = (u, id, seat, type, steps, atk, hp, can) => ({ u, id, seat, type, as: null, steps, atk, hp, full: hp, can, nut: 0, shell: 0, pearl: 0, lives: can.lives, ice: false, fresh: true, kite: false, sprouts: 0, by: null, used: false });
+const unit = (u, id, seat, type, steps, atk, hp, can) => ({ u, id, seat, type, as: null, steps, atk, hp, full: hp, can, nut: 0, shell: 0, pearl: 0, lives: can.lives, ice: false, fresh: true, kite: false, sprouts: 0, by: null });
 
 /** The first four of a line, with what they have eaten and what the evening brings. */
 function ranks(line, gives, seat) {
@@ -85,7 +84,6 @@ function ranks(line, gives, seat) {
     const p = line[i], x = unit(p.u, p.id, seat, PETS[p.id].type, p.steps, p.atk + CHILI * p.chili, p.hp, PET[p.id][formOf(p.steps)]);
     for (const g of gives) if (g.to === p.u) { x.atk += g.atk; x.hp += g.hp; x.full += g.hp; }
     x.nut = p.nut;
-    x.used = p.used === true;
     x.as = p.as ?? null;
     team.push(x);
   }
@@ -96,24 +94,16 @@ const alive = (list) => { for (const x of list) if (x.hp > 0) return x; return n
 const names = (list) => list.map((x) => x.u);
 const shown = (x) => ({ u: x.u, id: x.id, form: formOf(x.steps), type: x.type, atk: x.atk, hp: x.hp });
 
-/** What a snack at half-time does to whoever gets it. */
-export function snack(id, pet, day) {
-  const n = helpings(pet);
-  return { atk: id === 'chili' ? CHILI * n : 0, hp: id === 'apple' ? APPLE[Math.floor(day / 3)] * n : 0, nut: id === 'nut' ? 1 : 0 };
-}
-
 /**
  * @param {{ u, id, steps, atk, hp, chili, nut, as }[][]} o.lines   by seat, front first, as they stand when both are ready. `as`: the type it has on top tonight
  * @param {{ by, to, atk, hp }[][]} o.evening                       by seat: what evening() of roster.js says
  * @param {string[][]} o.relics                                     by seat
  * @param {{ together: boolean, boards: { u, id, atk, hp }[][] }} o.foes   by board, front first. Together: the same one on both
  * @param {string[]} o.rules                                        of the floor, that of its own boss first
- * @param {number} o.day                                            0 to 8
- * @param {{ lines: string[][], fed: ({ id, to } | null)[] } | null} o.half   what the players did at half-time: who stands where, and who got which snack
  * @param {boolean} log   false: only the outcome
- * @returns {{ won, half, clashes, pets, foes, steps, mid }}   half: it has stopped at half-time. pets, by board, and foes: who is left. mid: from this step on it is the second half
+ * @returns {{ won, clashes, pets, foes, steps }}   pets, by board, and foes: who is left
  */
-export function fight({ lines, evening = [[], []], relics, foes: { together, boards }, rules = [], day = 0, half = null }, log = true) {
+export function fight({ lines, evening = [[], []], relics, foes: { together, boards }, rules = [] }, log = true) {
   const steps = log ? [] : null, bags = [bag(relics[0]), bag(relics[1])], lid = [bags[0].lid, bags[1].lid], mirror = [bags[0].mirror, bags[1].mirror], feather = [bags[0].feather, bags[1].feather], charge = [0, 0];
   // Everybody stands in one of these four lines: pets on board 0 and 1, foes on board 0 and 1
   const pets = [ranks(lines[0], evening[0], 0), ranks(lines[1], evening[1], 1)], foes = [herd(boards[0])];
@@ -121,9 +111,9 @@ export function fight({ lines, evening = [[], []], relics, foes: { together, boa
   const all = [pets[0], pets[1], foes[0], foes[1]];
   const big = together ? foes[0][0] : null, boss = big && WILD[big.id].kind === 'boss' ? WILD[big.id].rule : null, whole = big ? big.hp : 0;
   const risen = [false, false, false, false], hunting = rules.includes('hunt'), dark = rules.includes('eclipse'), reborn = rules.includes('rebirth');
-  let n = 0, second = false, mid = 0;
+  let n = 0, angry = false;
 
-  const ruled = (rule) => (second && rule === boss ? LATER : RULES)[rule];
+  const ruled = (rule) => (angry && rule === boss ? LATER : RULES)[rule];
   const line = (k) => ({ side: k < 2 ? 'pets' : 'foes', board: k % 2, us: names(all[k].filter((x) => x.hp > 0)) });
   const wild = (fn) => { for (const x of foes[0]) fn(x); if (!together) for (const x of foes[1]) fn(x); };
   const firstIn = (list, seat) => { for (const x of list) if (x.seat === seat && x.hp > 0) return x; return null; };
@@ -409,24 +399,11 @@ export function fight({ lines, evening = [[], []], relics, foes: { together, boa
     }
   }
 
-  /** The second half begins: the lines as the players have put them, what they fed, and the rule of the boss twice as strong. */
-  function again() {
-    const here = [...pets[0], ...pets[1]], taken = new Set(), sides = [[], []];
-    for (let seat = 0; seat < 2; seat++) for (const u of half.lines[seat]) { const x = here.find((y) => y.u === u); if (x && !taken.has(x)) { taken.add(x); sides[seat].push(x); } }
-    for (const x of here) if (!taken.has(x)) sides[x.seat].push(x); // nobody gets lost
-    for (let seat = 0; seat < 2; seat++) { pets[seat].splice(0, pets[seat].length, ...sides[seat]); for (const x of sides[seat]) x.seat = seat; }
-    const fed = [], gives = [];
-    for (const f of half.fed) {
-      const x = f && here.find((y) => y.u === f.to);
-      if (!x) continue;
-      const { atk, hp, nut } = snack(f.id, x, day);
-      x.nut += nut;
-      if (atk || hp) give(f.id, x, atk, hp, gives);
-      fed.push({ id: f.id, to: f.to });
-    }
-    second = true;
-    if (steps) { mid = steps.length; steps.push({ t: 'again', order: [line(0), line(1)], fed, gives }); }
-    const now = { half: true };
+  /** The boss has lost half of its health: it roars, and from now on its rule is stronger. */
+  function roar() {
+    const now = { angry: true };
+    angry = true;
+    if (steps) steps.push({ t: 'roar', who: [big.u] });
     if (boss === 'lure') return lure(now);
     if (boss === 'shell') return shells(now);
     const { heal } = RULES[boss];
@@ -451,12 +428,9 @@ export function fight({ lines, evening = [[], []], relics, foes: { together, boa
     if (over()) break;
     helps();
     walks();
-    if (!boss || second || big.hp * 2 > whole) continue;
-    if (steps) steps.push({ t: 'half', who: [big.u] });
-    if (!half) return { won: false, half: true, clashes: n, pets, foes: [big], steps: steps ?? [], mid };
-    again();
+    if (boss && !angry && big.hp * 2 <= whole) roar();
   }
   const left = together ? foes[0].slice() : foes[0].concat(foes[1]), won = !left.length;
   if (steps) steps.push({ t: 'end', won });
-  return { won, half: false, clashes: n, pets, foes: left, steps: steps ?? [], mid };
+  return { won, clashes: n, pets, foes: left, steps: steps ?? [] };
 }

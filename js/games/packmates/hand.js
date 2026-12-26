@@ -20,7 +20,7 @@ export const gainText = (atk, hp) => (atk && hp ? `+${atk}/+${hp}` : `+${atk || 
 export const gainSign = (atk, hp) => (atk && hp ? '' : atk ? 'attack' : 'health');
 
 /**
- * @param {object} v   what view.js shares: the parts of the page, and what is going on: { state, live, camp, lineOf, foesAt, find, usable, after, act, taken, come, appear, awake, busy }.
+ * @param {object} v   what view.js shares: the parts of the page, and what is going on: { state, camp, lineOf, foesAt, find, usable, after, act, taken, come, appear, awake, busy }.
  *   tell(u, action, dragged): my partner sees what I hold, and what would come of it if I let go now. refusal(action): why the rules do not take it, one sentence.
  *   no(node, sentence): that shakes, and the sentence stands at it
  */
@@ -36,7 +36,7 @@ export function createHand(v) {
   /** Where the chosen thing could go: [{ node, action, kind }]. All of these get their mark. `by` tap: two pets do not change places, and nobody is offered for another one. */
   function placesFor(u, by) {
     const list = [], tap = by === 'tap', add = (node, kind, action) => { const ok = !!node && !!v.after(action); if (ok) list.push({ node, kind, action }); return ok; }, f = u === 'coin' ? { place: 'coin', seat: coinSeat } : v.find(u);
-    if (!f || !v.live() || !v.usable(f)) return list;
+    if (!f || !v.camp() || !v.usable(f)) return list;
     const { morning } = v.state();
     if (f.place === 'coin') add(lanes[other].node, 'over', { type: 'coin', morning });
     if (f.place === 'relic') add(by === 'drag' ? lanes[other].node : lanes[other].shelf, 'over', { type: 'give', id: u });
@@ -48,14 +48,14 @@ export function createHand(v) {
       line.forEach((p, i) => {
         const node = scene.get(p.u)?.node;
         if (p.u === u) return;
-        if (v.camp() && canMatch(p, f.x)) { matches.push([node, 'match', { type, u, onto: p.u }]); if (f.place === 'egg' && !tap && line.length < ROOM) add(node, 'place', { type, u, onto: p.u }); } // whoever puts an egg there has guessed right
+        if (canMatch(p, f.x)) { matches.push([node, 'match', { type, u, onto: p.u }]); if (f.place === 'egg' && !tap && line.length < ROOM) add(node, 'place', { type, u, onto: p.u }); } // whoever puts an egg there has guessed right
         else if (!tap && !add(node, 'place', { type, u, seat, at: i }) && type === 'move' && seat !== f.seat) add(node, 'offer', { type: 'offer', u, for: p.u }); // no room over there: one for the other
       });
       spots.forEach((spot, i) => { if (i >= line.length && (i < ROOM - 1 || end === i)) add(spot, 'place', { type, u, seat, at: end }); }); // on the pillow only somebody who will rest there
     }
     if (f.place !== 'egg' || !list.length) for (const m of matches) add(...m); // an egg does not tell who is in it, unless there is no other place for it
     // An egg lies in the shop already, so letting go of it there must not sell it: only the button does
-    if (v.camp() && (f.place === 'line' || (f.place === 'egg' && by !== 'drag'))) add(by === 'drag' ? markets[me].node : sellButton, 'sell', { type: 'sell', u });
+    if (f.place === 'line' || (f.place === 'egg' && by !== 'drag')) add(by === 'drag' ? markets[me].node : sellButton, 'sell', { type: 'sell', u });
     return list;
   }
 
@@ -70,20 +70,19 @@ export function createHand(v) {
     const next = v.after(action), gains = new Map(), gold = [0, 0], eggs = [0, 0];
     if (!next) return null;
     for (const g of next.log.at(-1).did) if (g.gold) gold[g.seat] += g.gold; else if (g.egg) eggs[g.seat]++; else { const x = gains.get(g.to) ?? [0, 0]; gains.set(g.to, [x[0] + g.atk, x[1] + g.hp]); }
-    return { gains, gold, eggs, moons: v.camp() ? moonsOf(next) : [], lines: next.phase === 'half' ? next.half.lines : next.teams.map((t) => t.line) };
+    return { gains, gold, eggs, moons: moonsOf(next), lines: next.teams.map((t) => t.line) };
   }
   function clearGifts() {
     for (const t of scene.tokens.values()) t.gift();
     for (const m of markets) { m.plus.textContent = ''; render(m.hatch); }
-    if (v.camp()) showMoons(moonsOf(v.state()));
-    if (v.live()) duels();
+    if (v.camp()) { showMoons(moonsOf(v.state())); duels(); }
   }
   function showGifts(what) {
     if (!what) return;
     for (const [u, [a, h]] of what.gains) scene.get(u)?.gift([gainText(a, h), gainSign(a, h)]);
     what.gold.forEach((n, seat) => { markets[seat].plus.textContent = n ? `+${n}` : ''; });
     what.eggs.forEach((n, seat) => render(markets[seat].hatch, n > 0 && [el('i', { html: SIGNS.egg }), `+${n}`]));
-    if (v.camp()) showMoons(what.moons);
+    showMoons(what.moons);
     duels(what.lines);
   }
   /** The two that meet first, on both boards: now, or in the lines as they would be. */
@@ -152,7 +151,7 @@ export function createHand(v) {
     paintAsk();
     wrap.classList.toggle('is-choosing', !!chosen && !theirs && !wild);
     wrap.dataset.chosen = chosen ? (u === 'coin' ? 'coin' : f.place) : '';
-    if (v.live()) marks(chosen ? about(f) : {});
+    if (v.camp()) marks(chosen ? about(f) : {});
     if (!chosen || theirs) for (const b of [sellButton, pinButton]) v.appear(b, false);
     if (!chosen) return clearGifts();
     (u === 'coin' ? markets[coinSeat].purse : scene.get(u).node).classList.add('is-chosen');
@@ -226,7 +225,7 @@ export function createHand(v) {
     if (dropped && ev.detail) return; // that was the end of a drag
     ev.stopPropagation();
     const node = u === 'coin' ? markets[seat].purse : scene.get(u)?.node;
-    if (!v.live() || !v.taken(ev)) { if (ev.detail) tips.open(node); return; }
+    if (!v.camp() || !v.taken(ev)) { if (ev.detail) tips.open(node); return; }
     const keys = !ev.detail, x = chosen && targetAt(node); // whoever has no mark is only looked at, whatever I hold
     if (x) return void perform(x, keys);
     if (chosen === u && (u !== 'coin' || coinSeat === seat)) return choose(null);
@@ -238,7 +237,7 @@ export function createHand(v) {
   }
   /** A free place, or the whole of a board or shop. A press beside everything lets go of what was chosen. */
   function pressPlace(ev) {
-    if ((dropped && ev.detail) || !v.live()) return;
+    if ((dropped && ev.detail) || !v.camp()) return;
     ev.stopPropagation();
     const x = chosen && v.taken(ev) && targetAt(ev.currentTarget.classList.contains('pm-spot') ? ev.currentTarget : ev.target);
     if (x) perform(x, !ev.detail); else if (chosen) choose(null);
@@ -275,7 +274,7 @@ export function createHand(v) {
     dropped = false;
     const node = ev.target.closest?.('.pm-one, .pm-purse');
     drag = null;
-    if (!node || tips.covers || !v.live() || !v.awake() || ev.button !== 0) return;
+    if (!node || tips.covers || !v.camp() || !v.awake() || ev.button !== 0) return;
     const u = node.classList.contains('pm-purse') ? 'coin' : node.dataset.u, f = u === 'coin' ? { place: 'coin', seat: node === markets[me].purse ? me : other } : v.find(u);
     if (f && f.place !== 'foe' && v.usable(f)) drag = { u, node, id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false, coin: null, seen: -Infinity };
   });
@@ -359,7 +358,7 @@ export function createHand(v) {
   stage.addEventListener('pointerover', (ev) => {
     if (drag || ev.pointerType === 'touch') return;
     if (chosen && targets.length) return aim(targetAt(ev.target));
-    if (chosen || !v.live()) return;
+    if (chosen || !v.camp()) return;
     const node = ev.target.closest?.('.pm-one'), f = node && v.find(node.dataset.u);
     if (f?.place === 'food' && v.usable(f)) return showFood(node.dataset.u);
     clearGifts();

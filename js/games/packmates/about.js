@@ -1,8 +1,8 @@
 // Everything Packmates says about its pets, their food, the relics, the wild ones and the lands. One short sentence each, and every number in it comes
 // from roster.js. What the code calls wild is an enemy in every sentence. Each sentence is said to the one who looks: `owner` is whoever has the thing, `friend` is the partner of the owner. One of them is 'you', the
 // other one a name.
-import { APPLE, BEATS, CHILI, FOODS, FORGE, GIFTS, HARDER, MAX, PETS, RELICS, RIPE, RULES, SOUP, SPROUT, STEPS, STRONG, TAILWIND, WILD, abilityOf, formOf, isPet, isWild, power, typeOf } from './roster.js';
-import { NO_ROOM, PURSE, ROLL, ROOM, canMatch, goldOf, heartsOf, offered, reduce } from './logic.js';
+import { BEATS, CHILI, FOODS, FORGE, GIFTS, HARDER, MAX, PETS, RELICS, RIPE, RULES, SOUP, SPROUT, STEPS, STRONG, TAILWIND, WILD, abilityOf, formOf, isPet, isWild, power, typeOf } from './roster.js';
+import { NO_ROOM, PURSE, ROLL, ROOM, canMatch, heartsOf, offered, reduce } from './logic.js';
 
 const NAMES = {
   cinderpaw: ['Cinderpaw', 'Bruinder', 'Ursuvius'], fizzlet: ['Fizzlet', 'Pandazzle', 'Pandemonium'], tindino: ['Tindino', 'Raptorch', 'Velocinder'],
@@ -24,9 +24,10 @@ export const typeName = (type) => TYPE[type] ?? '';
 export const strongLine = (type) => `Strong against ${BEATS[type].map((id) => TYPE[id]).join(' and ')}.`;
 const damage = (times) => `${['no', 'normal', 'double', 'triple', 'four times the', 'five times the'][times]} damage`;
 export const STRONG_LINE = `Strong hits do ${damage(1 + STRONG)}.`;
-export const tierName = (id) => (PETS[id].tier ? `Tier ${PETS[id].tier}` : 'Starter');
 
 const whose = (who) => (who === 'you' ? 'your' : `${who}'s`), Whose = (who) => (who === 'you' ? 'Your' : `${who}'s`);
+/** `starter`: whose starter it is, 'you' or a name. Only their shop ever has it. */
+export const tierName = (id, starter = '') => (PETS[id].tier ? `Tier ${PETS[id].tier}` : starter ? `${Whose(starter)} starter` : 'Starter');
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const OFTEN = ['', 'twice', 'three times', 'four times', 'five times'];
 
@@ -72,9 +73,8 @@ export const FOOD = {
   seaweed: ['Seaweed roll', () => as('seaweed')],
   icepop: ['Ice pop', () => as('icepop')],
   candy: ['Rock candy', () => as('candy')],
-  apple: ['Apple', (floor = 0) => `+${APPLE[floor]} health until the fight is over.`],
 };
-export const foodLine = (id, floor) => FOOD[id][1](floor);
+export const foodLine = (id) => FOOD[id][1]();
 
 // ---------------------------------------------------------------- relics
 
@@ -127,18 +127,18 @@ const LANDS = {
 /** What the land gives, by region and by the name of the gift: [name, sentence]. */
 export const GIFT = { ...LANDS, ...Object.fromEntries(Object.entries(GIFTS).map(([region, gift]) => [region, LANDS[gift]])) };
 
-/** The rule of a boss: [name, sentence, what changes after half-time]. It holds for all four lines, ours and theirs, and says so. */
+/** The rule of a boss: [name, sentence, what changes when the boss has lost half of its health, see angryLine]. It holds for all four lines, ours and theirs, and says so. */
 const { whirl, quake, rain, lightning, hunt, eclipse } = RULES;
 export const RULE = {
-  lure: ['Lure', 'Battle begins: the last in every line, enemies too, comes to the front.', 'Lured again: the last in every line comes to the front.'],
-  whirl: ['Whirlpool', `After clash ${from(whirl.every)} the first in line, enemies too, goes to the back.`, 'Now after every clash.'],
-  shell: ['Shells', 'The first hit on every pet and every enemy does nothing.', 'New shells for all.'],
-  rebirth: ['Rebirth', 'The first to fall in every line, enemies too, rises with half its health.', 'It rises from the ashes. Every line can rise once more.'],
-  eclipse: ['Eclipse', `Strong hits do ${damage(1 + eclipse.strong)}, yours and theirs.`, `The boss is ${TYPE[eclipse.type]} now.`],
-  quake: ['Quake', `After clash ${from(quake.every)} all pets and enemies take ${quake.n} damage.`, `Now all of them take ${quake.half.n} damage.`],
-  rain: ['Rain', `After each clash all who wait in line, enemies too, get +${rain.n} health.`, `The boss is healed. Now all who wait get +${rain.half.n} health.`],
-  lightning: ['Lightning', `After clash ${from(lightning.every)} whoever has the most attack, pet or enemy, takes ${lightning.n} damage.`, 'The boss is healed. Now lightning strikes after every clash.'],
-  hunt: ['Night hunt', `Whoever beats somebody, pet or enemy, gets +${hunt.n}/+${hunt.n}.`, `The boss is healed. Now whoever beats somebody gets +${hunt.half.n}/+${hunt.half.n}.`],
+  lure: ['Lure', 'Battle begins: the last in every line, enemies too, comes to the front.', 'The last ones come to the front again.'],
+  whirl: ['Whirlpool', `After clash ${from(whirl.every)} the first in line, enemies too, goes to the back.`, 'The whirlpool turns after every clash.'],
+  shell: ['Shells', 'The first hit on every pet and every enemy does nothing.', 'All get new shells.'],
+  rebirth: ['Rebirth', 'The first to fall in every line, enemies too, rises with half its health.', 'It rises, and every line can rise once more.'],
+  eclipse: ['Eclipse', `Strong hits do ${damage(1 + eclipse.strong)}, yours and theirs.`, `It turns into ${TYPE[eclipse.type]}.`],
+  quake: ['Quake', `After clash ${from(quake.every)} all pets and enemies take ${quake.n} damage.`, `Each quake does ${quake.angry.n} damage.`],
+  rain: ['Rain', `After each clash all who wait in line, enemies too, get +${rain.n} health.`, `It is healed. The rain gives +${rain.angry.n} health.`],
+  lightning: ['Lightning', `After clash ${from(lightning.every)} whoever has the most attack, pet or enemy, takes ${lightning.n} damage.`, 'It is healed. Lightning strikes after every clash.'],
+  hunt: ['Night hunt', `Whoever beats somebody, pet or enemy, gets +${hunt.n}/+${hunt.n}.`, `It is healed. Whoever beats somebody gets +${hunt.angry.n}/+${hunt.angry.n}.`],
 };
 
 const TRICK = {
@@ -155,7 +155,8 @@ const TRICK = {
 };
 /** What a wild one can do, or null. Bosses have their rule instead. */
 export const trickLine = (id) => { const [[key, n] = []] = Object.entries(WILD[id]?.can ?? {}); return key ? TRICK[key](n) : null; };
-export const ruleLine = (rule, half = false) => RULE[rule][half ? 2 : 1];
+/** What is different once the boss has lost half of its health. `when`: 'Now', or whose half that is. */
+export const angryLine = (rule, when = 'At half its health:') => `${when} ${RULE[rule][2][0].toLowerCase()}${RULE[rule][2].slice(1)}`;
 
 // ---------------------------------------------------------------- what is won, and the levels
 
@@ -185,25 +186,25 @@ export const PIN_LINE = 'Stays in the shop until you take the pin off.';
 const stronger = (level) => Math.round((HARDER[level - 1] - 1) * 100);
 /** What each level adds to the ones before it. */
 export const LEVEL = {
-  1: 'The first way up.', 2: `${goldOf(2)} coins, and enemies ${stronger(2)} % stronger.`, 3: `${goldOf(3)} coins, two bosses rule each land, enemies ${stronger(3)} % stronger.`, 4: `Enemies are ${stronger(4)} % stronger.`, 5: `${heartsOf(5)} hearts.`,
+  1: 'The first way up.', 2: `Enemies are ${stronger(2)} % stronger.`, 3: `Two bosses rule each land, and enemies are ${stronger(3)} % stronger.`, 4: `Enemies are ${stronger(4)} % stronger.`, 5: `${heartsOf(5)} hearts.`,
 };
 
 // ---------------------------------------------------------------- cards: { title, type?, tier?, note?, atk?, hp?, lines }
 
 /**
  * @param {string} friend  the partner of whoever has it: 'you', or a name
- * @param {boolean} shop   not mine yet. half: it stands on the board at half-time
+ * @param {boolean} shop   not mine yet. fighting: it is in the middle of a fight. starter: see tierName
  */
-export function petCard(pet, friend, { shop = false, half = false } = {}) {
+export function petCard(pet, friend, { shop = false, fighting = false, starter = '' } = {}) {
   if (!isPet(pet.id)) return { title: nameOf(pet.id), type: SPROUT.type, atk: pet.atk, hp: pet.hp, lines: [] };
   const steps = pet.steps ?? 0, form = formOf(steps), left = STEPS[form] - steps, lines = [ability({ id: pet.id, steps }, friend)];
-  if (!shop && !half) lines.push(form < 3 ? `${left === 1 ? 'One match' : `${left} matches`} to ${nameOf(pet.id, form + 1)}.` : `Each further match: +${RIPE}/+${RIPE}.`);
+  if (!shop && !fighting) lines.push(form < 3 ? `${left === 1 ? 'One match' : `${left} matches`} to ${nameOf(pet.id, form + 1)}.` : `Each further match: +${RIPE}/+${RIPE}.`);
   if (pet.used && !shop && power(pet, 'gourmet')) lines.push('It has eaten today.');
   if (pet.chili) lines.push(`Chili: +${CHILI * pet.chili} attack tonight.`);
   if (pet.nut) lines.push(`Nutshell: the ${pet.nut === 1 ? 'next hit does' : `next ${pet.nut} hits do`} half.`);
   if (pet.as) lines.push(`Its hits count as ${TYPE[pet.as]} too, tonight.`);
-  if (pet.sent) lines.push(half ? 'It has come over and stays here now.' : CAME);
-  return { title: nameOf(pet.id, form), type: PETS[pet.id].type, tier: PETS[pet.id].tier, note: tierName(pet.id), atk: pet.atk, hp: pet.hp, lines };
+  if (pet.sent) lines.push(CAME);
+  return { title: nameOf(pet.id, form), type: PETS[pet.id].type, tier: PETS[pet.id].tier, note: tierName(pet.id, starter), atk: pet.atk, hp: pet.hp, lines };
 }
 const CAME = 'It has come over today. It can go back tomorrow.';
 const IN_EGG = ['A pet, for nothing.', 'A pet in its second form, for nothing.', 'A pet in its last form, for nothing.'];
@@ -215,16 +216,16 @@ export function eggFrom(u, pets, friend) {
   if (parent) return `From ${friend}: ${pet ? nameOf(pet.id, form - 1) : 'a pet'} evolved.`;
   return u.startsWith('d') ? 'From the relic Dragon egg.' : u.startsWith('x') ? 'Won in a fight.' : '';
 }
-/** `cost`: what it costs right here. Nothing for a treat, and for what lies on the beach. `floor`: 0 to 2, only for the apple. */
-export const foodCard = (id, cost = FOODS[id].cost, floor = 0) => ({ title: FOOD[id][0], note: cost ? many(cost, 'coin') : '', lines: [foodLine(id, floor)] });
+/** `cost`: what it costs right here. Nothing for a treat, and for what lies on the beach. */
+export const foodCard = (id, cost = FOODS[id].cost) => ({ title: FOOD[id][0], note: cost ? many(cost, 'coin') : '', lines: [foodLine(id)] });
 export const relicCard = (relic, friend, owner) => ({
   title: RELIC[relic.id][0],
   lines: [relicLine(relic.id, friend, owner), relic.id === 'dragonegg' && relic.n > 0 && (relic.n < R.dragonegg ? `${relic.n} of ${R.dragonegg} matches so far.` : 'Tomorrow its egg lies in the shop.'), relic.sent && CAME, !relic.sent && relic.used && 'Used today.'].filter(Boolean),
 });
-/** A wild one. A boss tells its rule, an elite its trick. */
+/** A wild one. A boss tells its rule and what will change it, or has changed it already (`angry`), an elite its trick. */
 export function foeCard(foe) {
-  const { rule } = WILD[foe.id], line = rule ? ruleLine(rule) : trickLine(foe.id);
-  return { title: nameOf(foe.id), type: typeOf(foe), atk: foe.atk, hp: foe.hp, lines: line ? [line] : [] };
+  const { rule } = WILD[foe.id], trick = trickLine(foe.id);
+  return { title: nameOf(foe.id), type: typeOf(foe), atk: foe.atk, hp: foe.hp, lines: rule ? [RULE[rule][1], angryLine(rule, foe.angry ? 'Now' : undefined)] : trick ? [trick] : [] };
 }
 
 // ---------------------------------------------------------------- no

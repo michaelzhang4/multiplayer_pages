@@ -1,6 +1,6 @@
 // How strong is what in Packmates? Pairs of bots play whole runs through the real rules, all on the same seeds, and tell what has helped them.
 //   node dev/packmates-bots.mjs [--bots=good,alone,blind,careless] [--runs=200] [--from=0] [--level=1] [--workers=2] [--seconds=110] [--out=file] [--chance]
-//                               [--set="CAST = 3; PETS.finlet.hp = 9; some text ~> another one"] [--love=finlet] [--ban=finlet] [--without=coin,buy,feed,move,relic] [--probe]
+//                               [--set="GOLD = 9; PETS.finlet.hp = 9; some text ~> another one"] [--love=finlet] [--ban=finlet] [--without=coin,buy,feed,move,relic] [--probe]
 //   node dev/packmates-bots.mjs --read=file,file       adds up what earlier ones have written
 //
 //   good      shares everything, looks ahead to the next fights, knows the types. But overlooks two ideas out of five, as people do
@@ -8,8 +8,8 @@
 //   casual    two friends in the evening: like good, but overlooks three ideas out of four, and is often wrong about what a thing is worth
 //   alone     like good, but nothing ever goes over to the partner
 //   blind     like good, but does not know that there are types
-//   careless  takes what looks big, matches what it sees on both sides, puts helpers behind fighters, feeds anybody, also at half-time, and never looks at
-//             the fight, the types, the coins of the partner, or what a relic does
+//   careless  takes what looks big, matches what it sees on both sides, puts helpers behind fighters, feeds anybody, and never looks at the fight,
+//             the types, the coins of the partner, or what a relic does
 //   helpers, balanced, growth, evolver, late, coins, storm, giant, crowd, food, guests, wall      like good, but in love with a plan from the first day on
 //
 // How strong two teams are is measured by fighting: the level says how many times stronger the wild ones could be before the fight is lost, as a logarithm.
@@ -49,7 +49,7 @@ if (changes.length) {
     },
   });
 }
-const { FIGHT_IDS, FOODS, IDS, MAX, PETS, RELIC_IDS, RULES, STARTERS, TIERS, WILD, evening, formOf, grown, power } = await import('../js/games/packmates/roster.js');
+const { FIGHT_IDS, FOODS, IDS, MAX, PETS, RELIC_IDS, RULES, STARTERS, WILD, evening, formOf, grown, power } = await import('../js/games/packmates/roster.js');
 const { fight } = await import('../js/games/packmates/fight.js');
 const { DAYS, PLACES, PRICE, ROLL, ROOM, canEat, canMatch, floorOf, foesOf, heartsOf, reduce, setup } = await import('../js/games/packmates/logic.js');
 
@@ -82,7 +82,7 @@ const BOTS = { good: {}, casual: { eye: 0.25, blur: 0.8 }, best: { eye: 1, caref
 const FRONT = {
   finlet: 9, nebkit: 8, voidling: 7, prismite: 6.5, cinderpaw: 6, inkpip: 6, voltray: 5.5, tindino: 5.2, twigator: 5, rosebuddy: 5, snaplet: 4.8, narlet: 4.5, squoak: 4.3, fusling: 4.2, sporling: 4,
   snipkin: 3, kilnling: 3.2, embercrow: 2.5, fizzlet: 2, lapup: 2, coilbit: 1.5, beatkin: 1, foalm: 0.8, tockling: 0.9,
-};
+}, front = (id) => FRONT[id] ?? 4; // whoever is not in this list yet stands in the middle
 /** What a relic will still bring that does not show in a battle, in coins. `left`: fights to come. */
 const COINS = { piggy: (left) => left, dice: (left) => left * 0.7, mat: (left) => left * 1.5, cocoon: (left) => left * 0.8, bottle: (left) => left * 1.5, phone: (left) => left * 1.5, anvil: (left) => left * 1.5, sauce: (left) => left * 0.5, dragonegg: (left) => (left > 3 ? 12 : left > 2 ? 8 : 0), chime: (left) => left * 2, chart: (left) => left, pillow: (left) => left * 1.5 };
 const TEAMWORK = new Set(['mat', 'bottle', 'phone', 'chime']);
@@ -105,7 +105,6 @@ const MIND = {
   steps: [0, 2.2, 0, 1.5, 3.3, 0],   // on the way to an evolution
   ...options.mind,
 };
-const CALM = { lines: [[], []], fed: [null, null] }; // a half-time in which nobody does anything
 const weaker = (p) => p.atk + p.hp + 5 * formOf(p.steps) + 2 * p.steps; // the weakest one has to go
 const health = (rows, many = Infinity) => { let n = 0; for (const row of rows) for (let i = 0; i < row.length && i < many; i++) if (row[i].hp > 0) n += row[i].hp; return n; };
 /** The same wild ones, exp(x) times as strong. */
@@ -150,7 +149,7 @@ function player(name, rng, tell = () => {}, weigh = null, choose = null, leave =
     add(boss + 3, MIND.next);
     return out;
   }
-  const input = (lines, relics, f, foes) => ({ lines: bot.types === false ? lines.map((l) => l.map((p) => (p.as ? { ...p, as: null } : p))) : lines, evening: lines.map((l) => evening(l, 3)), relics, foes, rules: f.rules, day: f.day, half: CALM });
+  const input = (lines, relics, f, foes) => ({ lines: bot.types === false ? lines.map((l) => l.map((p) => (p.as ? { ...p, as: null } : p))) : lines, evening: lines.map((l) => evening(l, 3)), relics, foes, rules: f.rules });
   /** The lines as they will have grown in so many days, if nothing else happens. */
   function later(lines, days) {
     if (!days) return lines;
@@ -219,7 +218,7 @@ function player(name, rng, tell = () => {}, weigh = null, choose = null, leave =
     if (no.has('coin') || spare(s, 1 - seat) < short) return null;
     return Array.from({ length: short }, () => [1 - seat, { type: 'coin', morning: s.morning }]);
   }
-  const place = (line, id) => { const i = line.findIndex((p) => FRONT[p.id] < FRONT[id]); return i < 0 ? line.length : i; };
+  const place = (line, id) => { const i = line.findIndex((p) => front(p.id) < front(id)); return i < 0 ? line.length : i; };
   /** Everything that lies there for seat: [thing, cost]. */
   function* things(s, seat) {
     const { shop, relics } = s.teams[seat], phone = generous && relics.find((r) => r.id === 'phone');
@@ -354,24 +353,7 @@ function player(name, rng, tell = () => {}, weigh = null, choose = null, leave =
     return s;
   }
 
-  // ---------------------------------------------------------------- half-time, and what lies there to be picked
-
-  function half(s) {
-    const { morning, won, hearts, stars, star, ...battle } = s.battle, look = (x) => margin({ ...battle, half: { lines: x.half.lines.map((l) => l.map((p) => p.u)), fed: x.half.fed } });
-    let now = look(s);
-    for (let round = 0; round < 6; round++) {
-      let top = null;
-      for (const seat of [0, 1]) {
-        const { lines, snacks } = s.half, sides = no.has('move') ? [seat] : [seat, 1 - seat], all = [];
-        for (const p of lines[seat]) for (const side of sides) for (let at = 0; at <= lines[side].length; at++) all.push({ type: 'move', u: p.u, seat: side, at });
-        for (const x of snacks[seat]) for (const side of sides) for (const p of lines[side]) all.push({ type: 'feed', u: x.u, to: p.u });
-        for (const a of all) { const next = notices() && go(s, [[seat, a]]); if (!next) continue; const v = look(next); if (v > now + 0.005) { now = v; top = [seat, a]; } }
-      }
-      if (!top) break;
-      s = really(s, [top]);
-    }
-    return s;
-  }
+  // ---------------------------------------------------------------- what lies there to be picked
 
   /** A starter is what one likes. A relic is looked at, but nobody can tell exactly what it will bring. */
   function pick(s) {
@@ -396,7 +378,7 @@ function player(name, rng, tell = () => {}, weigh = null, choose = null, leave =
       try { return fn(s); } finally { all.forEach((x, i) => { x.type = was[i]; }); }
     };
   }
-  return { camp: blindly(camp), half: blindly(half), pick };
+  return { camp: blindly(camp), pick };
 }
 
 /** Fills its line with whatever looks big, and never thinks about the fight. */
@@ -419,7 +401,6 @@ function careless(rng, tell) {
       }
       return s;
     },
-    half(s) { for (const seat of [0, 1]) if (s.half.lines[seat].length) s = really(s, seat, { type: 'feed', u: rng.pick(s.half.snacks[seat]).u, to: rng.pick(s.half.lines[seat]).u }); return s; },
     pick(s) { for (const [seat, id] of rng.shuffle(s.offer).slice(0, 2).entries()) s = really(s, seat, { type: 'pick', id }); return s; },
   };
 }
@@ -433,7 +414,6 @@ const meet = (name, rng, ...hears) => (BOTS[name].careless ? careless(rng, hears
 export function advise(s, name = 'good', without = ['swap']) {
   const acts = [], bot = meet(name, createRng(`advice:${s.seed}:${s.morning}:${s.phase}`), (seat, a) => acts.push([seat, a]), null, null, without);
   if (s.offer.length) { bot.pick(s); return { acts, lines: null }; }
-  if (s.phase === 'half') { bot.half(s); return { acts, lines: null }; }
   return { acts, lines: linesOf(bot.camp(s)).map((l) => l.map((p) => p.u)) };
 }
 
@@ -441,17 +421,17 @@ export function advise(s, name = 'good', without = ['swap']) {
 
 const MANY = 10; // whoever has lost so many fights does not get to the end
 
-/** How hard the big one was: for each half its clashes, its hits that did harm, what they took, and what made the others come to nothing. */
-const HALF = () => ({ clashes: 0, hits: 0, harm: 0, ice: 0, shell: 0, pearl: 0, lid: 0, mirror: 0 });
+/** How hard the big one was, before it has roared and after that: its clashes, its hits that did harm, what they took, and what made the others come to nothing. */
+const STAGE = () => ({ clashes: 0, hits: 0, harm: 0, ice: 0, shell: 0, pearl: 0, lid: 0, mirror: 0 });
 function bites(steps, u) {
-  const halves = [HALF()];
+  const stages = [STAGE()];
   for (const e of steps) {
-    if (e.t === 'again') halves.push(HALF());
-    const x = halves.at(-1);
+    if (e.t === 'roar') stages.push(STAGE());
+    const x = stages.at(-1);
     if (e.t === 'clash') { x.clashes++; if (e.miss.includes(u)) x.ice++; }
     for (const h of e.hits ?? []) if (h.by === u) { if (h.n > 0) { x.hits++; x.harm += h.n; } else for (const k of h.how ?? []) if (k in x) x[k]++; }
   }
-  return halves;
+  return stages;
 }
 function run(seed, name, level) {
   const r = { seed, name, level, starters: [], picks: [], fights: [], bought: {}, matched: {}, seen: {}, evolved: [], ate: {}, sent: { pet: 0, coin: 0, relic: 0, food: 0 }, rolls: 0, sold: 0, swaps: 0, pins: 0, waste: 0, eggs: [], hatched: 0, eggsSold: 0, noRoom: 0, worth: {}, kinds: {}, torn: [0, 0], looks: [] };
@@ -459,14 +439,14 @@ function run(seed, name, level) {
   const tell = (seat, a, was, is) => {
     const { did } = is.log.at(-1);
     if (a.type === 'buy') bump(a.onto ? r.matched : r.bought, is.teams.flatMap((t) => t.line).find((p) => p.u === (a.onto ?? a.u)).id);
-    if (a.type === 'feed' && was.phase === 'camp') bump(r.ate, [...was.teams.flatMap((t) => [...t.shop.foods, ...t.shop.treats]), was.beach].find((x) => x?.u === a.u).id);
+    if (a.type === 'feed') bump(r.ate, [...was.teams.flatMap((t) => [...t.shop.foods, ...t.shop.treats]), was.beach].find((x) => x?.u === a.u).id);
     if (a.type === 'roll') { r.rolls++; look([...is.teams[seat].shop.pets, ...is.teams[seat].shop.foods].filter((x) => x && !x.pinned)); }
     const egg = was.teams[seat].shop.eggs.some((x) => x.u === a.u);
     if (a.type === 'sell') { if (egg) r.eggsSold++; else r.sold++; } else if (egg) r.hatched++;
     if (a.type === 'pin') r.pins++;
     if (a.type === 'swap') r.swaps++;
     if (a.type === 'pick') { if (was.phase === 'starter') r.starters.push(a.id); else r.picks.push([was.phase === 'relic' ? -1 : was.battle.day, a.id]); }
-    for (const g of did) { if (g.by === 'evolve') r.evolved.push([was.day, g.form]); if (g.full) r.noRoom++; }
+    for (const g of did) { if (g.by === 'evolve') r.evolved.push([was.day, g.form, is.teams.flatMap((t) => t.line).find((p) => p.u === g.to)?.id]); if (g.full) r.noRoom++; }
   };
   const weigh = (s_, u, a, x) => {
     const lies = s_.teams.flatMap((t) => [...t.shop.pets, ...t.shop.foods]).find((y) => y?.u === u);
@@ -478,7 +458,8 @@ function run(seed, name, level) {
   // Torn: something of another kind would have been nearly as good
   const choose = (s_, kinds) => { const [a, b] = Object.entries(kinds).sort((x, y) => y[1] - x[1]); if (!a || a[1] <= 0) return; bump(r.kinds, a[0]); r.torn[1]++; if (b && b[1] > 0.7 * a[1]) r.torn[0]++; };
   const bot = meet(name, createRng(`bots:${seed}:${name}`), tell, weigh, choose);
-  let s = { ...setup({ seed: `bots${seed}`, options: { level } }), hearts: 99 }, met = -1, level_ = 0, helped = null;
+  let s = { ...setup({ seed: `bots${seed}`, options: { level } }), hearts: 99 };
+  const offered = s.offer;
   while (s.phase !== 'over' && r.fights.filter((f) => !f.won).length < MANY) {
     if (s.offer.length) {
       const picks = r.picks.length;
@@ -487,28 +468,22 @@ function run(seed, name, level) {
       if (options.chance) for (let i = picks; i < r.picks.length; i++) if (s.teams[i - picks].relics.at(-1)?.id === r.picks[i][1] && !fate.int(6)) { r.picks[i][1] = 'none'; s = { ...s, teams: s.teams.map((t, k) => (k === i - picks ? { ...t, relics: t.relics.slice(0, -1) } : t)) }; }
       continue;
     }
-    const half = s.phase === 'half';
-    if (half) { s = bot.half(s); helped = fight({ ...s.battle, half: CALM }, false).won; } else {
-      if (met !== s.morning) { met = s.morning; for (const t of s.teams) look([...t.shop.pets, ...t.shop.foods].filter((x) => x && !x.pinned)); }
-      s = bot.camp(s);
-      helped = null;
-      r.waste += s.teams[0].gold + s.teams[1].gold;
-      r.eggs.push(Math.max(...s.teams.map((t) => t.shop.eggs.length)));
-      r.looks.push(s.teams.map((t) => t.line.map((p) => p.id + formOf(p.steps)).sort().join()).join('|'));
-      const input = { lines: linesOf(s), evening: s.teams.map((t) => evening(t.line, t.gold)), relics: namesOf(s), foes: s.foes, rules: s.route[floorOf(s.day)].rules, day: s.day, half: CALM };
-      level_ = levelOf(input);
-      if (options.probe) for (const id of RELIC_IDS) if (!input.relics.flat().includes(id)) (r.lent ??= []).push([id, s.day, levelOf({ ...input, relics: input.relics.map((l, i) => (i === (s.morning + id.length) % 2 ? [...l, id] : l)) }, level_) - level_]);
-    }
+    for (const t of s.teams) look([...t.shop.pets, ...t.shop.foods].filter((x) => x && !x.pinned));
+    s = bot.camp(s);
+    r.waste += s.teams[0].gold + s.teams[1].gold;
+    r.eggs.push(Math.max(...s.teams.map((t) => t.shop.eggs.length)));
+    r.looks.push(s.teams.map((t) => t.line.map((p) => p.id + formOf(p.steps)).sort().join()).join('|'));
+    const input = { lines: linesOf(s), evening: s.teams.map((t) => evening(t.line, t.gold)), relics: namesOf(s), foes: s.foes, rules: s.route[floorOf(s.day)].rules };
+    const level_ = levelOf(input);
+    if (options.probe) for (const id of RELIC_IDS) if (!input.relics.flat().includes(id)) (r.lent ??= []).push([id, s.day, levelOf({ ...input, relics: input.relics.map((l, i) => (i === (s.morning + id.length) % 2 ? [...l, id] : l)) }, level_) - level_]);
     const { day, morning } = s, { fights, rules } = s.route[floorOf(day)];
-    for (const seat of [0, 1]) s = reduce(s, { type: 'ready', on: true, morning, half }, { seat });
-    if (s.phase === 'half') continue;
+    for (const seat of [0, 1]) s = reduce(s, { type: 'ready', on: true, morning }, { seat });
     const x = fight(s.battle), left = x.pets.flat(), { lines, foes } = s.battle, only = (list, seat) => [0, 1].map((i) => (i === seat ? list[i] : []));
     // Would each of them have beaten its own board?
     const alone = foes.together ? null : [0, 1].map((seat) => fight({ ...s.battle, lines: only(lines, seat), foes: { together: false, boards: only(foes.boards, seat) } }, false).won);
     r.fights.push({
-      day, id: fights[day % 3], rules: rules.join('+'), won: s.battle.won, clashes: x.clashes, half, level: Math.round(level_ * 100) / 100, left: left.length,
+      day, id: fights[day % 3], rules: rules.join('+'), won: s.battle.won, clashes: x.clashes, roared: x.steps.some((e) => e.t === 'roar'), level: Math.round(level_ * 100) / 100, left: left.length,
       saved: alone && x.won && alone.includes(false),
-      turned: helped === null ? null : s.battle.won && !helped,
       ...(foes.together && { bites: bites(x.steps, foes.boards[0][0].u) }),
     });
     // The trophy of a boss is picked by nobody. It has a place of its own in the list, between the days
@@ -520,7 +495,7 @@ function run(seed, name, level) {
     }
   }
   for (const t of s.tally) for (const kind of ['pet', 'coin', 'food', 'relic']) r.sent[kind] += t.gifts[kind];
-  return { ...r, cast: s.cast.flat(), route: s.route.map((f) => f.boss), offered: s.starters, end: s.teams.map((t) => t.line.map((p) => [p.id, formOf(p.steps), p.atk, p.hp])) };
+  return { ...r, route: s.route.map((f) => f.boss), offered, end: s.teams.map((t) => t.line.map((p) => [p.id, formOf(p.steps), p.atk, p.hp])) };
 }
 
 // ---------------------------------------------------------------- what comes out
@@ -547,20 +522,22 @@ function report(all, name) {
   const early = (d) => rows.map((r) => r.evolved.filter(([x]) => x === d).length);
   put('evolutions', `${mean(rows.map((r) => r.evolved.filter(([d]) => d < DAYS - 1).length)).toFixed(1)} before the last boss, last forms ${mean(rows.map((r) => r.evolved.filter(([, f]) => f === 3).length)).toFixed(1)}. By day ${days.map((d) => mean(early(d)).toFixed(1)).join(' ')}. One on floor 1 in ${percent(mean(rows.map((r) => (r.evolved.some(([d]) => d < 3) ? 1 : 0))))} %`);
   put('last forms by day', `${days.map((d) => mean(rows.map((r) => r.evolved.filter(([x, f]) => x === d && f === 3).length)).toFixed(1)).join(' ')}. The first one before the volcano ends in ${percent(mean(rows.map((r) => (r.evolved.some(([d, f]) => f === 3 && d < 6) ? 1 : 0))))} %, two or more in ${percent(mean(rows.map((r) => (r.evolved.filter(([d, f]) => f === 3 && d < 6).length > 1 ? 1 : 0))))} %`);
+  const grew = (form) => percent(mean(rows.flatMap((r) => r.starters.map((id) => (r.evolved.some(([, f, who]) => who === id && f >= form) ? 1 : 0)))));
+  put('starters', `${grew(2)} % of them reach their second form, ${grew(3)} % their last one`);
   put('eggs a run', `hatched ${mean(rows.map((r) => r.hatched)).toFixed(1)}  sold ${mean(rows.map((r) => r.eggsSold)).toFixed(1)}  no room ${mean(rows.map((r) => r.noRoom)).toFixed(2)}  lying there in the evening: ${[0, 1, 2, 3].map((k) => `${k}: ${percent(mean(rows.flatMap((r) => r.eggs.map((x) => (x === k ? 1 : 0)))))} %`).join('  ')}`);
   put('a day', `rolls ${daily((r) => r.rolls)}  gold left ${daily((r) => r.waste)}  sent: pets ${daily((r) => r.sent.pet)} coins ${daily((r) => r.sent.coin)} food ${daily((r) => r.sent.food)} relics ${daily((r) => r.sent.relic)}  swaps ${daily((r) => r.swaps)}  sold ${daily((r) => r.sold)}  pins ${daily((r) => r.pins)}  ms ${mean(rows.map((r) => r.ms ?? 0)).toFixed(0)}`);
   thrills(rows);
 }
 /** Is it exciting? Only fights that were really fought count here. */
 function thrills(rows) {
-  const fights = rows.flatMap(fought), share = (list, f) => percent(mean(list.map((x) => (f(x) ? 1 : 0)))), split = fights.filter((f) => f.saved !== null), bosses = fights.filter((f) => f.turned !== null), triumphs = rows.filter(won);
+  const fights = rows.flatMap(fought), share = (list, f) => percent(mean(list.map((x) => (f(x) ? 1 : 0)))), split = fights.filter((f) => f.saved !== null), triumphs = rows.filter(won);
   put('close', `three pets or fewer left in ${share(fights, (f) => f.left <= 3)} % of the fights, in ${share(fights.filter((f) => f.won), (f) => f.left <= 3)} % of those that were won. Left by day ${days.map((d) => mean(fights.filter((f) => f.day === d && f.won).map((f) => f.left)).toFixed(1)).join(' ')}. 6 to 14 clashes: ${share(fights, (f) => f.clashes >= 6 && f.clashes <= 14)} %`);
-  put('rescues', `one team wins it for the other, who would have lost its own board, in ${share(split, (f) => f.saved)} % of the split fights. Half-time turns ${share(bosses, (f) => f.turned)} % of the boss fights around`);
+  put('rescues', `one team wins it for the other, who would have lost its own board, in ${share(split, (f) => f.saved)} % of the split fights`);
   // Only fights that were won: did the big one bite at all?
-  const beaten = fights.filter((f) => f.won && f.bites?.some((h) => h.clashes)), half = (l, i) => l.map((f) => f.bites[i]).filter(Boolean), sums = (l, k) => mean(l.map((h) => h[k]));
+  const beaten = fights.filter((f) => f.won && f.bites?.some((h) => h.clashes)), stage = (l, i) => l.map((f) => f.bites[i]).filter(Boolean), sums = (l, k) => mean(l.map((h) => h[k]));
   for (const [what, step] of [['elites', 1], ['bosses', 2]]) {
     const each = [0, 1, 2].map((floor) => beaten.filter((f) => f.day === 3 * floor + step)).filter((l) => l.length > 4);
-    put(`${what} bite`, each.map((l) => [0, 1].map((i) => half(l, i)).filter((h) => h.length).map((h) => `${sums(h, 'clashes').toFixed(1)} clashes ${sums(h, 'hits').toFixed(1)} hits, under two in ${share(h, (x) => x.hits < 2)} %, ${sums(h, 'harm').toFixed(0)} harm (ice ${sums(h, 'ice').toFixed(1)} ${['shell', 'pearl', 'lid', 'mirror'].map((k) => `${k} ${sums(h, k).toFixed(1)}`).join(' ')})`).join(' / ')).join('  |  '));
+    put(`${what} bite`, each.map((l) => [0, 1].map((i) => stage(l, i)).filter((h) => h.length).map((h) => `${sums(h, 'clashes').toFixed(1)} clashes ${sums(h, 'hits').toFixed(1)} hits, under two in ${share(h, (x) => x.hits < 2)} %, ${sums(h, 'harm').toFixed(0)} harm (ice ${sums(h, 'ice').toFixed(1)} ${['shell', 'pearl', 'lid', 'mirror'].map((k) => `${k} ${sums(h, k).toFixed(1)}`).join(' ')})`).join(' / ')).join('  |  '));
   }
   const looks = rows.flatMap((r) => r.looks.slice(2).map((x, i) => x === r.looks[i] && x === r.looks[i + 1])), kinds = {};
   for (const r of rows) for (const [k, n] of Object.entries(r.kinds)) kinds[k] = (kinds[k] ?? 0) + n;
@@ -573,7 +550,7 @@ function places(rows) {
   const fights = rows.flatMap((r) => days.map((d) => first(r, d)).filter(Boolean));
   for (const day of days) {
     const here = fights.filter((f) => f.day === day);
-    put(`day ${day}`, FIGHT_IDS.filter((id) => here.some((f) => f.id === id)).map((id) => { const x = here.filter((f) => f.id === id), lost = mean(x.map((f) => (f.won ? 0 : 1))); return `${id} lost ${percent(lost)}±${percent(error(lost, x.length))} level ${mean(x.map((f) => f.level)).toFixed(2)} clashes ${mean(x.map((f) => f.clashes)).toFixed(0)}${day % 3 === 2 ? ` half-time ${percent(mean(x.map((f) => (f.half ? 1 : 0))))}` : ''}`; }).join('   '));
+    put(`day ${day}`, FIGHT_IDS.filter((id) => here.some((f) => f.id === id)).map((id) => { const x = here.filter((f) => f.id === id), lost = mean(x.map((f) => (f.won ? 0 : 1))); return `${id} lost ${percent(lost)}±${percent(error(lost, x.length))} level ${mean(x.map((f) => f.level)).toFixed(2)} clashes ${mean(x.map((f) => f.clashes)).toFixed(0)}${day % 3 === 2 ? ` roared ${percent(mean(x.map((f) => (f.roared ? 1 : 0))))}` : ''}`; }).join('   '));
   }
   put('hearts by ruler', [0, 1, 2].map((floor) => Object.keys(RULES).filter((rule) => WILD[RULES[rule].boss].region === ['sea', 'volcano', 'sky'][floor]).map((rule) => { const x = rows.map((r) => r.fights.filter((f) => floorOf(f.day) === floor)).filter((y) => y[0]?.rules.split('+')[0] === rule).map((y) => y.filter((f) => !f.won).length); return `${rule} ${mean(x).toFixed(2)}±${spread(x).toFixed(2)}`; }).join('  ')).join('  |  '));
 }
@@ -584,7 +561,6 @@ function things(rows) {
   put('worth of a level', `${percent(slope)} points`);
   const show = (label, ids, has) => put(label, ids.map((id) => { const a = rows.filter((r) => has(r, id)).map(force), b = rows.filter((r) => !has(r, id)).map(force); return a.length > 4 ? `${id} ${points(mean(a) - mean(b))}±${percent(slope * Math.hypot(spread(a), spread(b)))}` : ''; }).join('  '));
   show('with starter', STARTERS.flat(), (r, id) => r.starters.includes(id));
-  show('in the cast', TIERS.flat(), (r, id) => r.cast.includes(id));
   // A relic is compared with nothing at the same place of the run, over the fights that were still to come
   const later = (r, d) => mean(days.filter((day) => day > d).map((day) => first(r, day)?.level).filter((v) => v !== undefined)), slots = [...new Set(rows.flatMap((r) => r.picks.map(([d]) => d)))];
   const base = Object.fromEntries(slots.map((d) => { const l = rows.flatMap((r) => r.picks.filter(([day, id]) => day === d && id === 'none').map(() => later(r, d))); return [d, l.length > 4 ? [mean(l), spread(l)] : null]; }));
@@ -605,18 +581,18 @@ function goods(rows) {
   put('new ones taken, %', IDS.map((id) => `${id} ${percent(total('bought', id) / total('seen', id))}`).join('  '));
   put('as a match, %', IDS.map((id) => `${id} ${percent(total('matched', id) / total('seen', id))}`).join('  '));
   put('food taken, %', Object.keys(FOODS).filter((id) => total('seen', id)).map((id) => `${id} ${percent(total('ate', id) / total('seen', id))}`).join('  '));
-  put('there at the end, %', IDS.map((id) => { const could = rows.filter((r) => won(r) && (r.cast.includes(id) || PETS[id].tier === 0)); return `${id} ${[1, 3].map((f) => percent(mean(could.map((r) => (r.end.flat().some(([x, form]) => x === id && form >= f) ? 1 : 0))))).join('/')}`; }).join('  '));
+  put('there at the end, %', IDS.map((id) => { const could = rows.filter((r) => won(r) && (PETS[id].tier > 0 || r.starters.includes(id))); return `${id} ${[1, 3].map((f) => percent(mean(could.map((r) => (r.end.flat().some(([x, form]) => x === id && form >= f) ? 1 : 0))))).join('/')}`; }).join('  '));
 }
 /** On the same seeds, how many points more the first one wins. */
 function versus(all, a, b) {
   const other = new Map(all.filter((r) => r.name === b).map((r) => [r.seed, r])), both = all.filter((r) => r.name === a && other.has(r.seed)).map((r) => [r, other.get(r.seed)]), x = both.map(([p, q]) => won(p) - won(q)), f = both.map(([p, q]) => force(p) - force(q));
   if (x.length) console.log(`${a} against ${b}: ${signed(100 * mean(x), 1)} points ± ${(100 * spread(x)).toFixed(1)}, level ${signed(mean(f), 2)} ± ${spread(f).toFixed(2)}`);
 }
-/** Where each plan is at its best: how much stronger than the other plans it is with this boss, this starter on offer, or this pet in the run. */
+/** Where each plan is at its best: how much stronger than the other plans it is with this boss, or this starter on offer. */
 function plans(all) {
   const names = Object.keys(PLANS).filter((name) => all.some((r) => r.name === name)), seeds = [...new Set(all.map((r) => r.seed))].map((seed) => all.filter((r) => r.seed === seed && PLANS[r.name])).filter((l) => l.length === names.length);
   if (names.length < 3) return;
-  const conditions = { ...Object.fromEntries(Object.values(RULES).map(({ boss }) => [boss, (r) => r.route.includes(boss)])), ...Object.fromEntries(STARTERS.flat().map((id) => [id, (r) => r.offered.includes(id)])), ...Object.fromEntries(TIERS.flat().map((id) => [id, (r) => r.cast.includes(id)])) };
+  const conditions = { ...Object.fromEntries(Object.values(RULES).map(({ boss }) => [boss, (r) => r.route.includes(boss)])), ...Object.fromEntries(STARTERS.flat().map((id) => [id, (r) => r.offered.includes(id)])) };
   console.log(`\nplans, on ${seeds.length} seeds`);
   const table = names.map((name) => {
     const rows = all.filter((r) => r.name === name), more = (l) => l.map((group) => force(group.find((r) => r.name === name)) - mean(group.map(force)));

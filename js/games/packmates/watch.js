@@ -15,9 +15,9 @@ const SIDE = 100;      // the picture has this size, and everything else is `sca
  * @param {object} o
  * @param {(u: string) => object | null} o.find    something on the table by its name
  * @param {(seat: number) => object[]} o.lineOf
- * @param {() => boolean} o.live                    whether there is a table at all
+ * @param {() => boolean} o.camp                    whether there is a table at all
  */
-export function createWatch({ api, other, stage, scene, lanes, markets, find, lineOf, live }) {
+export function createWatch({ api, other, stage, scene, lanes, markets, find, lineOf, camp }) {
   // ---------------------------------------------------------------- telling my partner what I do
 
   let told = '', timer = 0, last = null;
@@ -59,7 +59,7 @@ export function createWatch({ api, other, stage, scene, lanes, markets, find, li
   }
 
   function paint() {
-    const home = held && live() && (held.u === 'coin' || find(held.u)) ? nodeOf(held.u) : null, to = home && goal(held.a), at = to?.node ?? home;
+    const home = held && camp() && (held.u === 'coin' || find(held.u)) ? nodeOf(held.u) : null, to = home && goal(held.a), at = to?.node ?? home;
     if (!at?.isConnected || !at.getClientRects().length) return hide();
     const s = stage.getBoundingClientRect(), m = scene.middle(at), carried = !!to || held.d, w = to?.lane || to?.small ? 40 : Math.max(26, m.w), up = to?.onto ? w * 0.42 : carried && !to ? w * 0.3 : 0;
     clearTimeout(leaving);
@@ -84,7 +84,7 @@ export function createWatch({ api, other, stage, scene, lanes, markets, find, li
 
   const off = api.on('pm.hand', (m) => {
     const u = name(m?.u);
-    if (!u || !live()) { if (shown) { held = null; clearTimeout(leaving); leaving = setTimeout(hide, LINGER); } return; }
+    if (!u || !camp()) { if (shown) { held = null; clearTimeout(leaving); leaving = setTimeout(hide, LINGER); } return; }
     held = { u, a: m.a ?? null, d: m.d === true };
     paint();
   });

@@ -1,4 +1,4 @@
-// The cast of Packmates: 24 pets, their food, the relics, 27 wild ones in their three lands, and every fight there is. Numbers only. about.js says it
+// The cast of Packmates: the pets, their food, the relics, 27 wild ones in their three lands, and every fight there is. Numbers only. about.js says it
 // in words, logic.js and fight.js carry it out.
 
 /** Who is strong against whom. Strong means double damage, and nothing is ever weaker. */
@@ -8,7 +8,7 @@ export const BEATS = {
 export const TYPES = Object.keys(BEATS);
 export const STRONG = 1;           // so much more
 export const isType = (id) => typeof id === 'string' && Object.hasOwn(BEATS, id);
-/** The type of a pet or a wild one. Obscuram has another one after half-time, and carries it with it. */
+/** The type of a pet or a wild one. Obscuram gets another one in the middle of its fight, and carries it with it. */
 export const typeOf = (x) => x.type ?? PETS[x.id]?.type ?? WILD[x.id]?.type ?? SPROUT.type;
 /** Would a hit of `by` on `to` be a strong one? Pets and wild ones, in either direction. */
 export const isStrong = (by, to) => { const type = typeOf(to); return BEATS[typeOf(by)].includes(type) || (isType(by.as) && BEATS[by.as].includes(type)) || !!PETS[by.id]?.can.prism; };
@@ -16,7 +16,7 @@ export const isStrong = (by, to) => { const type = typeOf(to); return BEATS[type
 // ---------------------------------------------------------------- the pets
 
 /**
- * tier      0 for a starter, else the floor from which on it is in the shops
+ * tier      the floor from which on it is in the shops, or 0 for a starter: that one is only in the shop of whoever has chosen it
  * atk, hp   of a new one. After its first floor it gains GROW of each with every floor
  * can       one thing each, with its number in the first form. The second form does twice as much, the last one three times, see timesOf
  *           In the camp and in the evening, for good:
@@ -135,13 +135,10 @@ export const FOODS = {
   seaweed: { cost: 2, land: 'sea', as: 'leaf' },      // these three answer the types that live there
   icepop: { cost: 2, land: 'volcano', as: 'water' },
   candy: { cost: 2, land: 'sky', as: 'stone' },
-  apple: { cost: 0 },                                 // more health until the battle is over. Only at half-time
 };
 export const FOOD_IDS = Object.keys(FOODS);
 export const CHILI = 3;
 export const SOUP = 2;
-export const APPLE = [4, 8, 12];                      // by floor
-export const SNACKS = ['apple', 'chili', 'nut'];
 export const isFood = (id) => typeof id === 'string' && Object.hasOwn(FOODS, id);
 /** What the shops of a floor have to eat. */
 export const larder = (floor) => FOOD_IDS.filter((id) => FOODS[id].floor <= floor || FOODS[id].land === REGIONS[floor]);
@@ -210,27 +207,27 @@ export const FORGE = 2;            // the first match of each player there gives
 export const TAILWIND = 2;         // the first guest of each player there gains this much attack and health for good
 
 /**
- * The rule of a boss holds for all three fights of its floor and for both sides. `half`: what is different after half-time.
- *   lure       battle begins: the last of each line comes to the front. After half-time once more
+ * The rule of a boss holds for all three fights of its floor and for both sides. `angry`: what is different once the boss itself has lost half of its health.
+ *   lure       battle begins: the last of each line comes to the front. When the boss roars once more
  *   whirl      after the first clash and every second one from there the first of each line goes to the back. Then after every one
- *   shell      the first hit on everybody does nothing. New shells at half-time
- *   rebirth    the first to fall on each side of each board rises again. At half-time the phoenix does, and everybody else may once more
- *   eclipse    strong hits do even more. After half-time it is Fire
+ *   shell      the first hit on everybody does nothing. New shells when the boss roars
+ *   rebirth    the first to fall on each side of each board rises again. When the phoenix roars it does so too, and everybody else may once more
+ *   eclipse    strong hits do even more. Once it has roared it is Fire
  *   quake      after the first clash and then every so many everybody takes n damage
  *   rain       after every clash whoever waits in line gains n health
  *   lightning  after the first clash and then every so many it strikes whoever has the most attack of all, for n
  *   hunt       whoever beats somebody gains n attack and health
  */
-export const RULES = { // heal: this part of its health the boss has when the second half begins. The last ones have all of it again
+export const RULES = { // heal: this part of its health the boss has again when it roars. The last ones have all of it
   lure: { boss: 'beamouth' },
-  whirl: { boss: 'nautilstrom', every: 2, half: { every: 1 } },
+  whirl: { boss: 'nautilstrom', every: 2, angry: { every: 1 } },
   shell: { boss: 'tortoracle' },
   rebirth: { boss: 'ashcendant', part: 0.5, heal: 0.5 },
   eclipse: { boss: 'obscuram', strong: 2, type: 'fire' },
-  quake: { boss: 'rockabilla', every: 3, n: 2, half: { n: 4 } },
-  rain: { boss: 'rocumulus', n: 2, half: { n: 4 }, heal: 1 },
-  lightning: { boss: 'thunderhart', every: 2, n: 8, half: { every: 1 }, heal: 1 },
-  hunt: { boss: 'moonarch', n: 2, half: { n: 4 }, heal: 1 },
+  quake: { boss: 'rockabilla', every: 3, n: 2, angry: { n: 4 } },
+  rain: { boss: 'rocumulus', n: 2, angry: { n: 4 }, heal: 1 },
+  lightning: { boss: 'thunderhart', every: 2, n: 8, angry: { every: 1 }, heal: 1 },
+  hunt: { boss: 'moonarch', n: 2, angry: { n: 4 }, heal: 1 },
 };
 export const RULE_IDS = Object.keys(RULES);
 

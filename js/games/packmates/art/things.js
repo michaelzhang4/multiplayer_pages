@@ -299,9 +299,6 @@ const crystal = (turn, k, light, main, dark) => at(`rotate(${turn} 24 33) transl
 const CANDY = draw(`${cord('#fff3dc', 7.4, 3, 'M24 30V45')}
   ${crystal(-66, .72, '#ffd6ef', '#ff9ad6', '#d95aa8')}${crystal(66, .72, '#d9f4ff', '#8fd3ff', '#4a90e0')}${crystal(-33, .85, '#f3dcff', '#cf98ff', '#9457e6')}${crystal(33, .85, '#ffd6ef', '#ff9ad6', '#d95aa8')}${crystal(0, .98, '#f3dcff', '#c58aff', '#8446dc')}${spark(40, 6, 4.5, '#ffe27a')}${spark(7, 9, 3.2, '#ffe27a')}`, DUSK, 2.2, '0 1.2 48 48');
 
-const APPLE = draw(`<path d="M24 15c0-5 1-8.5 4-11.5" stroke-width="2.8"/>${o('#ff4a4a', 'M24 14.5c7-5.5 18.5-2 18.5 10 0 10-7 20.8-13.8 20.8-2.5 0-3.1-1-4.7-1s-2.2 1-4.7 1c-6.8 0-13.8-10.8-13.8-20.8C5.5 12.5 17 9 24 14.5z', `${f('#c9263f', 'M42.5 24.5c0 10-7 20.8-13.8 20.8-2.5 0-3.1-1-4.7-1-1.6 0-2.2 1-4.6 1 13.3-7.2 18.7-18.6 16.2-32.5 3.9 1.6 6.9 5.6 6.9 11.7z')}${f('#98183c', 'M42 26h.4c-.6 9.5-7.2 19.3-13.7 19.3-.4 0-.8 0-1.1-.1C34.8 41.3 40.3 35.5 42 26z')}${f('#ff8a5c', 'M7 25c0-9 6-12.5 12-11-6 2.5-8 8-7 16-3 0-5-2-5-5z')}${l('#ffe0cf', 2.6, 'M11.5 23.5c.2-3.5 1.7-5.6 4.2-6.6')}`)}
-  ${o('#7be060', 'M27.5 10.5C29 5 35 2.8 41 5c-1.5 5.5-8 8-13.5 5.5z', `${f('#3fae52', 'M27.9 10.7 41 5c-1.5 5.4-7.7 7.9-13.1 5.7z')}`)}<path d="M20.5 15.5c2 1.5 5 1.5 7 0" stroke-width="1.7"/>`);
-
 // ---------------------------------------------------------------- eggs (0 0 48 48), the same as the ones that hatch in moments/egg.js. Every type has a
 // pattern and something of its own that grows on top, so that one knows it without its colour
 
@@ -381,7 +378,6 @@ const INNER_SIGNS = {
   easy: s('M12 11c4 0 7.6 4 6.6 7.6-1 3.2-4.1 1.4-6.6 1.4s-5.6 1.8-6.6-1.4C4.4 15 8 11 12 11zM4 7.2A2.4 2.9 0 1 0 4 13 2.4 2.9 0 1 0 4 7.2zM9 2A2.5 3.2 0 1 0 9 8.4 2.5 3.2 0 1 0 9 2zm6 0a2.5 3.2 0 1 0 0 6.4A2.5 3.2 0 1 0 15 2zm5 5.2A2.4 2.9 0 1 0 20 13a2.4 2.9 0 1 0 0-5.8z'),
   elite: s('M4 1.5C4 6.5 6 8 8.5 8h7C18 8 20 6.5 20 1.5c3.5 5 2.5 10-1 11.5 0 5-3 9.5-7 9.5S5 18 5 13C1.5 11.5.5 6.5 4 1.5zm3.5 11 3.5 2-1 2c-1.5 0-2.5-1.5-2.5-4zm9 0-3.5 2 1 2c1.5 0 2.5-1.5 2.5-4z'),
   boss: s('M3 18 1.2 5.5l6.3 5L12 2l4.5 8.5 6.3-5L21 18zm.5 1.8h17v2.7H3.5z'),
-  half: s('M8.3 7.5H22.6v4.8l-7.3 1.4a7.1 7.1 0 1 1-7-6.2zm0 4.2a2.9 2.9 0 1 0 0 5.8 2.9 2.9 0 1 0 0-5.8z') + k(2.2, 'M4.8 4.3 3.6 2M9.5 3.8V1.3m4.7 3L15.4 2'),
   // what a land gives
   flotsam: `<g transform="rotate(-14 12 9)">${s('M7 1.5H17a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3.5a2 2 0 0 1 2-2zM8.9 4l7.6 7.6V4zM7.5 5.4V13h7.6z')}</g>` + k(2.8, 'M1.8 20c2.5-2.4 5-2.4 7.5 0s5 2.4 7.5 0 4-2.1 5.4-1'),
   forge: s('M7 9H22.5v3c-3.7.5-5.5 1.8-6 3.5 0 1.8 1.3 2.8 3.5 3.3V22H7.5V18.8c2.1-.5 3.5-1.5 3.5-3.3-.5-1.8-4.5-2.2-9.5-5.2C3 9.3 5 9 7 9z') + k(2.2, 'M8.5 5.5 7 3m7 2V1.8m5.5 3.7L21 3'),
@@ -403,7 +399,7 @@ const INNER_SIGNS = {
   again: k(2.8, 'M19.5 12a7.5 7.5 0 1 1-3-6M17 2.5v4H13'),
 };
 /** The names of the demo, and other words for the same. */
-const ALSO = { heart: 'health', sword: 'attack', dice: 'roll', ask: 'wish', sleep: 'rest', moon: 'rest', whirlpool: 'whirl', shells: 'shell', nighthunt: 'hunt', halftime: 'half' };
+const ALSO = { heart: 'health', sword: 'attack', dice: 'roll', ask: 'wish', sleep: 'rest', moon: 'rest', whirlpool: 'whirl', shells: 'shell', nighthunt: 'hunt' };
 
 export const RULES = ['lure', 'whirl', 'shell', 'rebirth', 'eclipse', 'quake', 'rain', 'lightning', 'hunt'];
 export const SIGNS = Object.fromEntries(Object.entries(INNER_SIGNS).map(([name, inner]) => [name, frame(mono(inner))]));
@@ -466,7 +462,7 @@ export const THINGS = {
   lavalamp: LAMP, mirror: MIRROR, sauce: SAUCE, anvil: ANVIL, dragonegg: EGG,
   jar: JAR, chime: CHIME, pillow: PILLOW, kite: KITE, chart: CHART,
   lighthouse: LANTERN, whirlshell: SHELL, pearl: PEARL, feather: FEATHER, horn: HORN, rockdrum: DRUM, raincloud: CLOUD, antler: ANTLER, dragonmoon: MOON,
-  berry: BERRY, chili: CHILI, nut: NUT, honey: HONEY, soup: SOUP, seaweed: SEAWEED, icepop: ICEPOP, candy: CANDY, apple: APPLE,
+  berry: BERRY, chili: CHILI, nut: NUT, honey: HONEY, soup: SOUP, seaweed: SEAWEED, icepop: ICEPOP, candy: CANDY,
   coins: COINS, egg: ANY_EGG, basket: BASKET,
 };
 /** Which land something comes from. The rest is from home. */

@@ -5,19 +5,18 @@
 //
 // state = {
 //   seed, level,                    1 to 5
-//   phase                           'starter' and 'relic' (each picks one), 'camp', 'half' (half-time of a boss fight), 'spoils' (each picks one), 'over'
+//   phase                           'starter' and 'relic' (each picks one), 'camp', 'spoils' (each picks one), 'over'
 //   day                             0 to 8, the fight that comes next. In 'spoils' it is the next one already, battle.day is the one that was won
 //   morning                         counts the camps. A lost fight comes again, so there can be more of them than days
 //   hearts, won                     won: true or false at the end, null before
 //   route: [{ region, boss, rules: [rule, …], fights: [easy, elite, boss], turned: [bool, …] }]     three floors, all known from the start
-//   starters: [id, id, id], cast: [[id, …], [id, …], [id, …]]                                       the pets of this run: tier 1, 2 and 3
+//   starters: [id | null, id | null]                                                                 by seat, whom each of us has chosen. Only their own shop ever has it
 //   offer: [id, …], picks: [id | null, id | null]                                                   what lies there to be picked, and who wants what
 //   finds: null | { egg: item, basket: [item, item], honey: item, soup: item, berry: [item, item, item] }     after an easy fight: what is in the things that may lie there
 //   teams: [team, team]             by seat
 //   beach: item | null              at the sea: one thing, for whoever takes it first
 //   foes: { together, boards: [[foe], [foe]] }                                                      the next fight. together: the same creature on both boards
-//   half: null | { lines: [[pet], [pet]], foes, snacks: [[item, item], [item, item]], fed: [null | { id, to }, …] }     only in 'half', see halfTime()
-//   battle: null | { …what fight() takes, morning, won, hearts, stars: [u | null, u | null], star, trophy }     the last fight. won is null at half-time.
+//   battle: null | { …what fight() takes, day, morning, won, hearts, stars: [u | null, u | null], star, trophy }     the last fight.
 //                                   hearts: after it. stars: the best pet of each gets star/star for good. trophy: null | { id, seat, blow }, the power of a boss
 //                                   and who has got it: whoever landed the last blow, or if that was nobody's pet (blow: false) whoever did more damage
 //   tally: [{ … }, { … }]           by seat, for the awards, see TALLY
@@ -46,19 +45,15 @@
 //   { type: 'sell', u }                                         a pet of my line, or an egg: one coin for each form
 //   { type: 'roll', n }   { type: 'pin', u }   { type: 'coin', morning }   { type: 'give', id }   { type: 'please', u }
 //   { type: 'ready', on, morning }                              once both have said it: evening, battle
-// At half-time:
-//   { type: 'move', u, seat, at }                               a pet that stands on my side. Each can go over once
-//   { type: 'feed', u, to }                                     one of my two snacks, for any pet
-//   { type: 'ready', on, morning, half: true }                  once both have said it: the second half
 //
 // `log` holds the last few actions with what they did, in the order in which it happened, so that both pages can show it:
 // { id, type, seat, u, to, did: [{ by, to, atk, hp, form? } | { by, gold, seat, full? } | { by, egg, seat }] }. `by` is a pet, a relic, a food, a gift of the
 // land, 'match', 'evolve' (then with the new form), or 'egg' (from the spoils). egg: the name of the one that now lies in the shop of `seat`. full: there was no
 // room for an egg, so its owner got gold. `id` counts the actions of one player, so it stays the same when the host puts one of the partner's actions first.
 import { createRng } from '../../core/rng.js';
-import { PLACES, fight, snack } from './fight.js';
+import { PLACES, fight } from './fight.js';
 import {
-  CHILI, EGGS, EVOLVE, FIGHT_IDS, FINDS, FOODS, FORGE, HARDER, MAX, REGIONS, RELICS, RIPE, SIMPLE, SLOW, SNACKS, SOUP, SPOILS, STARTERS, STEPS, TAILWIND, TIERS, WILD,
+  CHILI, EGGS, EVOLVE, FIGHT_IDS, FINDS, FOODS, FORGE, HARDER, MAX, REGIONS, RELICS, RIPE, SIMPLE, SLOW, SOUP, SPOILS, STARTERS, STEPS, TAILWIND, TIERS, WILD,
   boardsOf, born, evening, formOf, grown, helpings, isFood, isPet, isRelic, kept, larder, power, wildOf,
 } from './roster.js';
 
@@ -66,17 +61,16 @@ export { PLACES };
 export const ROOM = PLACES + 1;    // the last place is for a pet that rests
 export const DAYS = 9;
 export const LEVELS = 5;
+export const GOLD = 10;            // every morning, on every level
 export const PRICE = 3;            // of any pet
 export const ROLL = 1;
 export const OFFER = 4;            // relics to choose from. Each player takes one
 export const PURSE = 5;            // the coins among the spoils
-export const CAST = 3;             // so many of the five pets of a tier are in a run
 export const NEST = 3;             // so many eggs lie in a shop at most
 export const NO_ROOM = 2;          // the coins for one more
 export const STAR = [1, 1, 2];     // by floor: what the best pet of a fight gains
 export const STOCK = [{ pets: 3, foods: 1 }, { pets: 3, foods: 2 }, { pets: 4, foods: 2 }]; // by floor
-/** Level 2: one coin less, stronger wild ones. 3: one coin less again, a second ruler, stronger ones again. 4: even stronger ones. 5: fewer hearts. Each one has all that comes before it. */
-export const goldOf = (level) => Math.max(5, 8 - level);
+/** Level 2: stronger wild ones. 3: even stronger ones, and a second ruler. 4: the strongest ones. 5: fewer hearts. Each one has all that comes before it. */
 export const heartsOf = (level) => (level >= 5 ? 2 : 3);
 const TOLD = 8;                    // actions in the log
 const FLOTSAM = ['berry', 'chili', 'nut', 'seaweed', 'honey', 'soup'];
@@ -104,8 +98,8 @@ export function foesOf({ route, level }, day) {
   return { together, boards: together ? [named[0], named[0].map((m) => ({ ...m }))] : turned[stepOf(day)] ? [named[1], named[0]] : named };
 }
 
-/** What the shops of a floor can have. */
-export const kindsOf = (s, floor) => [...s.starters, ...s.cast.slice(0, floor + 1).flat()];
+/** Who can come into the shop of a player on a floor: everybody of the tiers so far, and the own starter. Each is as likely as the others. */
+export const kindsOf = ({ starters }, floor, seat) => [...TIERS.slice(0, floor + 1).flat(), starters[seat]].filter(Boolean);
 const petItem = (u, id, floor, steps = 0) => ({ u, id, ...born(id, floor, steps), steps });
 
 /** The shop of a player after `n` rolls. What is pinned stays in its place. */
@@ -117,21 +111,21 @@ export function stock(s, seat, n) {
   };
   return {
     n,
-    pets: fill(shop.pets, STOCK[floor].pets, kindsOf(s, floor), (i, id) => petItem(`p${s.morning}.${seat}.${n}.${i}`, id, floor)),
+    pets: fill(shop.pets, STOCK[floor].pets, kindsOf(s, floor, seat), (i, id) => petItem(`p${s.morning}.${seat}.${n}.${i}`, id, floor)),
     foods: fill(shop.foods, STOCK[floor].foods, larder(floor), (i, id) => ({ u: `f${s.morning}.${seat}.${n}.${i}`, id })),
     eggs: shop.eggs, treats: shop.treats,
   };
 }
 
-/** Flotsam: a pet or something to eat. */
+/** Flotsam: a pet or something to eat. It lies there for both, so it is nobody's starter. */
 function washedUp(s) {
   if (REGIONS[floorOf(s.day)] !== 'sea') return null;
   const rng = rngFor(s, 'beach', s.morning), u = `b${s.morning}`;
-  return rng.int(2) ? petItem(u, rng.pick(kindsOf(s, 0)), 0) : { u, id: rng.pick(FLOTSAM) };
+  return rng.int(2) ? petItem(u, rng.pick(TIERS[0]), 0) : { u, id: rng.pick(FLOTSAM) };
 }
 
 /** The pet in an egg is one tier above the floor. */
-const hatchling = (s, u, floor, steps = 0) => petItem(u, rngFor(s, 'egg', u).pick(s.cast[Math.min(2, floor + 1)]), floor, steps);
+const hatchling = (s, u, floor, steps = 0) => petItem(u, rngFor(s, 'egg', u).pick(TIERS[Math.min(2, floor + 1)]), floor, steps);
 /** An egg comes to a player. If there is no room for it, coins do: nothing that somebody gives is ever lost. */
 function lay(s, seat, egg, by, did) {
   const t = s.teams[seat], { eggs } = t.shop;
@@ -180,12 +174,11 @@ export function setup({ seed, options, startingSeat = 0 } = {}) {
     morning: 0,
     hearts: 0,
     won: null,
-    route: [], starters: [], cast: [],
+    route: [], starters: [null, null],
     offer: [], picks: [null, null], finds: null,
     teams: SEATS.map(() => ({ gold: 0, line: [], relics: [], shop: { n: 0, pets: [], foods: [], eggs: [], treats: [] }, ready: false, wish: null, offer: null, gifted: false, saved: 0 })),
     beach: null,
     foes: { together: false, boards: [[], []] },
-    half: null,
     battle: null,
     tally: SEATS.map(TALLY),
     log: [],
@@ -194,9 +187,7 @@ export function setup({ seed, options, startingSeat = 0 } = {}) {
   };
   s.hearts = heartsOf(s.level);
   s.route = REGIONS.map((_, floor) => routeOf(s, floor));
-  s.starters = STARTERS.map((three, i) => rngFor(s, 'starter', i).pick(three));
-  s.cast = TIERS.map((five, i) => { const drawn = rngFor(s, 'cast', i).shuffle(five).slice(0, CAST); return five.filter((id) => drawn.includes(id)); });
-  s.offer = s.starters.slice();
+  s.offer = STARTERS.map((three, i) => rngFor(s, 'starter', i).pick(three));
   s.foes = foesOf(s, 0);
   return s;
 }
@@ -215,42 +206,30 @@ function dawn(s, gained, did) {
     const hatches = egg && egg.n >= RELICS.dragonegg;
     if (hatches) t.relics = t.relics.filter((r) => r !== egg);
     for (const r of t.relics) { r.sent = false; r.used = false; }
-    Object.assign(t, { gold: goldOf(s.level) + (holds(t, 'piggy') ? RELICS.piggy : 0) + t.saved + gained[seat], saved: 0, ready: false, wish: null, offer: null, gifted: false });
+    Object.assign(t, { gold: GOLD + (holds(t, 'piggy') ? RELICS.piggy : 0) + t.saved + gained[seat], saved: 0, ready: false, wish: null, offer: null, gifted: false });
     t.shop = stock(s, seat, 0);
     if (hatches) lay(s, seat, hatchling(s, `d${s.morning}`, 2, STEPS[2]), 'dragonegg', did);
   }
   s.beach = washedUp(s);
 }
 
-/** Both are ready: evening, then the battle. */
+/** Both are ready: evening, the battle, and what comes of it. */
 function night(s, did) {
   const input = {
     lines: s.teams.map((t) => t.line.map((p) => ({ ...p }))), evening: s.teams.map((t) => evening(t.line, t.gold)), relics: s.teams.map((t) => t.relics.map((r) => r.id)),
-    foes: s.foes, rules: s.route[floorOf(s.day)].rules, day: s.day, half: null,
+    foes: s.foes, rules: s.route[floorOf(s.day)].rules,
   };
   s.teams.forEach((t, seat) => { t.saved = kept(t.line, t.gold); t.gold = 0; t.line = grown(t.line, input.evening[seat]); t.ready = false; t.wish = null; t.offer = null; });
   s.beach = null;
   const r = fight(input);
-  s.battle = { ...input, morning: s.morning, won: null, hearts: s.hearts, stars: [null, null], star: 0, trophy: null };
-  if (r.half) halfTime(s, r); else after(s, r, did);
-}
-
-/** The boss has lost half of its health. Whoever still stands does so with what it has now, and can be moved and fed. After the battle all of this is forgotten. */
-function halfTime(s, r) {
-  const stands = ({ u, id, steps, atk, hp, full, nut, as, shell, lives, seat, used }) => ({ u, id, steps, atk, hp, full, nut, as, shell: shell > 0, lives, home: seat, sent: false, used });
-  const foe = ({ u, id, type, atk, hp, full }) => ({ u, id, type, atk, hp, full });
-  s.phase = 'half';
-  s.half = {
-    lines: r.pets.map((line) => line.map(stands)), foes: { together: true, boards: SEATS.map(() => r.foes.map(foe)) },
-    snacks: SEATS.map((seat) => rngFor(s, 'snacks', s.morning, seat).shuffle(SNACKS).slice(0, 2).map((id, i) => ({ u: `a${s.morning}.${seat}.${i}`, id }))), fed: [null, null],
-  };
+  s.battle = { ...input, day: s.day, morning: s.morning, won: r.won, hearts: s.hearts, stars: [null, null], star: 0, trophy: null };
+  after(s, r, did);
 }
 
 /** The battle is over. */
 function after(s, r, did) {
   const { battle } = s, { won } = r, floor = floorOf(s.day), was = s.tally.map((t) => t.damage);
   count(s, r);
-  s.half = null;
   if (won) {
     battle.star = STAR[floor];
     battle.stars = SEATS.map((seat) => { const u = best(battle.lines[seat], r.steps); const pet = s.teams[seat].line.find((p) => p.u === u); if (pet) { pet.atk += battle.star; pet.hp += battle.star; } return u; });
@@ -260,9 +239,7 @@ function after(s, r, did) {
       s.teams[battle.trophy.seat].relics.push(relicOf(battle.trophy.id));
     }
   } else s.hearts--;
-  battle.won = won;
   battle.hearts = s.hearts;
-  for (const t of s.teams) t.ready = false;
   if (!s.hearts || (won && s.day === DAYS - 1)) { s.phase = 'over'; s.won = won; return; }
   if (won) { s.day++; spoils(s); } else dawn(s, [0, 0], did);
 }
@@ -316,7 +293,7 @@ const copy = (s) => ({
 
 /** Two of a kind, but never two last forms: one of them would be lost. */
 export const canMatch = (a, b) => a.id === b.id && a.u !== b.u && (a.steps < MAX || b.steps < MAX);
-export const canEat = (pet, id) => (FOODS[id].as ? pet.as !== FOODS[id].as : id !== 'apple');
+export const canEat = (pet, id) => !FOODS[id].as || pet.as !== FOODS[id].as;
 
 function gain(pet, by, atk, hp, did, more) {
   if (!atk && !hp) return;
@@ -443,6 +420,7 @@ const PICK = {
     if (picks.includes(null)) return { ...state, picks };
     const s = { ...copy(state), picks }, { finds } = s;
     if (s.phase === 'starter') {
+      s.starters = picks;
       s.teams.forEach((t, i) => { t.line = [petOf({ u: `s${i}`, id: picks[i], ...born(picks[i], 0) })]; });
       s.phase = 'relic';
       s.offer = pile(s, 0);
@@ -578,8 +556,8 @@ const CAMP = {
     return { ...state, teams: change(state.teams, seat, { wish: state.teams[seat].wish === u ? null : u }) };
   },
 
-  ready(state, { on, morning, half }, seat, did) {
-    if (typeof on !== 'boolean' || half || morning !== state.morning || state.teams[seat].ready === on) return state; // a click meant for the day before
+  ready(state, { on, morning }, seat, did) {
+    if (typeof on !== 'boolean' || morning !== state.morning || state.teams[seat].ready === on) return state; // a click meant for the day before
     const s = copy(state);
     s.teams[seat].ready = on;
     if (s.teams[0].ready && s.teams[1].ready) night(s, did);
@@ -587,41 +565,7 @@ const CAMP = {
   },
 };
 
-const HALF = {
-  move(state, { u, seat: side, at }, seat) {
-    const { half } = state, pet = half.lines[seat].find((p) => p.u === u), over = side !== seat;
-    if (!pet || (side !== 0 && side !== 1) || (over && pet.sent)) return state;
-    const lines = half.lines.map((line) => line.filter((p) => p !== pet));
-    if (!Number.isInteger(at) || at < 0 || at > lines[side].length || (over && lines[side].length >= ROOM) || (!over && at === half.lines[seat].indexOf(pet))) return state;
-    lines[side].splice(at, 0, over ? { ...pet, sent: true } : pet);
-    return { ...state, half: { ...half, lines }, teams: state.teams.map((t, i) => (t.ready && (i === seat || i === side) ? { ...t, ready: false } : t)) };
-  },
-
-  /** One of my two snacks, and then the other one is gone, too. */
-  feed(state, { u, to }, seat, did) {
-    const { half } = state, item = half.snacks[seat].find((x) => x.u === u), there = SEATS.find((i) => half.lines[i].some((p) => p.u === to));
-    if (!item || half.fed[seat] || there === undefined) return state;
-    const lines = half.lines.map((line) => line.map((p) => {
-      if (p.u !== to) return p;
-      const { atk, hp, nut } = snack(item.id, p, state.day), q = { ...p, nut: p.nut + nut };
-      gain(q, item.id, atk, hp, did);
-      return { ...q, full: q.full + hp };
-    }));
-    return { ...state, half: { ...half, lines, snacks: half.snacks.map((two, i) => (i === seat ? [] : two)), fed: half.fed.map((f, i) => (i === seat ? { id: item.id, to } : f)) }, teams: state.teams.map((t) => (t.ready ? { ...t, ready: false } : t)) };
-  },
-
-  ready(state, { on, morning, half }, seat, did) {
-    if (typeof on !== 'boolean' || half !== true || morning !== state.morning || state.teams[seat].ready === on) return state;
-    const teams = change(state.teams, seat, { ready: on });
-    if (!teams[0].ready || !teams[1].ready) return { ...state, teams };
-    const s = copy({ ...state, teams });
-    s.battle = { ...s.battle, half: { lines: s.half.lines.map((line) => line.map((p) => p.u)), fed: s.half.fed } };
-    after(s, fight(s.battle), did);
-    return s;
-  },
-};
-
-const DO = { starter: PICK, relic: PICK, spoils: PICK, camp: CAMP, half: HALF };
+const DO = { starter: PICK, relic: PICK, spoils: PICK, camp: CAMP };
 
 export const view = (state) => state; // nothing is hidden: you always see what your partner does
 export const isOver = (state) => state.phase === 'over';

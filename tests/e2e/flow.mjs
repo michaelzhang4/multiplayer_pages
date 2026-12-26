@@ -934,13 +934,9 @@ const scenarios = {
       s = await shopping(s, 0, s.morning === 1);
       s = await shopping(s, 1);
       await ready();
-      for (;;) { // a boss has two halves
-        await Promise.all(g.both.map((p) => p.until((root) => document.querySelector(root)?.dataset.mode === 'fight', PM, 30000)));
-        for (const p of g.both) await p.click('skip'); // it ends when both want that
-        s = await calm('spoils', 'lost', 'half', 'over');
-        if (s.phase !== 'half') break;
-        await ready();
-      }
+      await Promise.all(g.both.map((p) => p.until((root) => document.querySelector(root)?.dataset.mode === 'fight', PM, 30000)));
+      for (const p of g.both) await p.click('skip'); // it ends when both want that
+      s = await calm('spoils', 'lost', 'over');
       fights++;
       if (s.phase === 'spoils') s = await picks(s.offer, 'camp');
       else if (s.phase === 'camp') { for (const p of g.both) await press(p, () => p.click('next'), (root) => document.querySelector(root).dataset.phase === 'camp', PM); s = await calm('camp'); }

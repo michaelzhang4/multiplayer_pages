@@ -6,8 +6,10 @@ import { advise } from '../../dev/packmates-bots.mjs';
 import { startServer } from '../../dev/serve.mjs';
 import { onlyNamed } from './named.mjs';
 import { OLD } from '../../js/games/packmates/art/creatures.js';
-import { ROOM, canMatch, floorOf, heartsOf, reduce, setup } from '../../js/games/packmates/logic.js';
-import { CHILI, PETS, SOUP, STEPS, formOf } from '../../js/games/packmates/roster.js';
+import { angryLine, nameOf } from '../../js/games/packmates/about.js';
+import { fight } from '../../js/games/packmates/fight.js';
+import { DAYS, ROOM, canMatch, floorOf, heartsOf, reduce, setup } from '../../js/games/packmates/logic.js';
+import { CHILI, PETS, REGIONS, SOUP, STEPS, WILD, WILD_IDS, formOf } from '../../js/games/packmates/roster.js';
 
 const PORT = Number(process.env.PACKMATES_PORT ?? 5284);
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
@@ -91,7 +93,7 @@ async function both(g, atLeast = 0, timeout = 30000) {
     if (Date.now() > end) assert.fail(`the seats never agreed on action ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
   }
 }
-/** The page shows this phase (camp, half, spoils, lost, over …) and takes clicks. */
+/** The page shows this phase (camp, spoils, lost, over …) and takes clicks. */
 async function shows(seat, phase) { await seat.bringToFront?.(); return seat.waitForSelector(`${ROOT}[data-phase="${phase}"][data-awake="true"]`, { timeout: 90000 }); }
 const at = (id) => `${ROOT} [data-testid="${id}"]`;
 const named = (u) => `${ROOT} [data-u="${u}"]`;
@@ -109,16 +111,16 @@ const seen = (seat) => seat.evaluate((root) => {
 }, ROOT);
 /** The same out of the state. */
 function meant(s, seat) {
-  const open = s.phase === 'camp', half = s.phase === 'half', foes = half ? s.half.foes : s.foes, live = open || half;
+  const open = s.phase === 'camp', { foes } = s;
   const wild = (row) => row.map((m) => ({ u: m.u, id: m.id, form: 1, atk: m.atk, hp: m.hp }));
   const side = (i) => {
-    const t = s.teams[i], line = half ? s.half.lines[i] : t.line;
+    const t = s.teams[i];
     return {
-      line: live ? line.map((p) => ({ u: p.u, id: p.id, form: formOf(p.steps), atk: p.atk + (open ? CHILI * p.chili : 0), hp: p.hp })) : [], foes: live && !foes.together ? wild(foes.boards[i]) : [], relics: live ? t.relics.map((r) => r.id) : [],
-      shop: open ? [...t.shop.pets, ...t.shop.foods, ...t.shop.eggs, ...t.shop.treats].filter(Boolean).map((x) => x.u) : half ? s.half.snacks[i].map((x) => x.u) : [], gold: t.gold,
+      line: open ? t.line.map((p) => ({ u: p.u, id: p.id, form: formOf(p.steps), atk: p.atk + CHILI * p.chili, hp: p.hp })) : [], foes: open && !foes.together ? wild(foes.boards[i]) : [], relics: open ? t.relics.map((r) => r.id) : [],
+      shop: open ? [...t.shop.pets, ...t.shop.foods, ...t.shop.eggs, ...t.shop.treats].filter(Boolean).map((x) => x.u) : [], gold: t.gold,
     };
   };
-  return { mine: side(seat), theirs: side(1 - seat), big: live && foes.together ? wild(foes.boards[0]) : [], beach: open && s.beach ? [s.beach.u] : [], hearts: s.hearts, step: s.phase === 'spoils' || s.won ? (s.battle.day % 3) + 1 : s.day % 3, offer: s.offer };
+  return { mine: side(seat), theirs: side(1 - seat), big: open && foes.together ? wild(foes.boards[0]) : [], beach: open && s.beach ? [s.beach.u] : [], hearts: s.hearts, step: s.phase === 'spoils' || s.won ? (s.battle.day % 3) + 1 : s.day % 3, offer: s.offer };
 }
 /** Both screens show the state, each from its own side, once every number has risen. */
 async function compare(g, s) {
@@ -127,7 +129,7 @@ async function compare(g, s) {
     const want = meant(s, seat);
     for (const end = Date.now() + 8000; ; await pause(30)) {
       const shown = await seen(g.seats[seat]);
-      if (!['camp', 'half'].includes(s.phase)) for (const x of ['mine', 'theirs']) shown[x].gold = want[x].gold; // the purses are not on screen
+      if (s.phase !== 'camp') for (const x of ['mine', 'theirs']) shown[x].gold = want[x].gold; // the purses are not on screen
       for (const x of [...Object.values(shown), ...Object.values(want)]) x.shop?.sort(); // what costs nothing keeps its place, also when something before it is gone
       if (JSON.stringify(shown) === JSON.stringify(want)) break;
       if (Date.now() > end) assert.deepEqual(shown, want, `day ${s.day}, ${s.phase}, seat ${seat}`);
@@ -136,7 +138,7 @@ async function compare(g, s) {
 }
 
 const isGrown = (s, u) => formOf(s.teams.flatMap((t) => [...t.line, ...t.shop.eggs]).find((p) => p.u === u).steps ?? 0) > 1;
-const linesOf = (s) => (s.phase === 'half' ? s.half.lines : s.teams.map((t) => t.line));
+const linesOf = (s) => s.teams.map((t) => t.line);
 /** With the mouse from one thing onto another. */
 async function drag(page, from, to) {
   await page.locator(from).hover({ timeout: 20000 });
@@ -185,7 +187,7 @@ function clickable(s, a) {
   const x = [...s.teams.flatMap((t) => [...t.line, ...t.shop.pets, ...t.shop.eggs]), s.beach].find((y) => y?.u === a.u);
   if (a.onto) return true;
   const there = linesOf(s)[a.seat][a.at];
-  return !there || there.u === a.u || s.phase === 'half' || !canMatch(there, x);
+  return !there || there.u === a.u || !canMatch(there, x);
 }
 /** What a good player would do in this phase, up to the moment before both are ready. */
 async function advised(g, s) {
@@ -199,17 +201,16 @@ async function advised(g, s) {
 }
 /** Both are ready, and both watch what comes of it. */
 async function battle(g, s) {
-  const half = s.phase === 'half';
-  for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning, ...(half && { half: true }) });
-  for (const seat of g.seats) await shows(seat, s.phase === 'over' ? 'over' : s.phase === 'half' ? 'half' : s.battle.won ? 'spoils' : 'lost');
+  for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+  for (const seat of g.seats) await shows(seat, s.phase === 'over' ? 'over' : s.battle.won ? 'spoils' : 'lost');
   if (s.phase === 'camp') for (const seat of g.seats) await click(seat, 'next');
   return s;
 }
 
 // ---------------------------------------------------------------- states, fingers, and what a page may not do
 
-/** A run that two bots play among themselves, with the state at every moment: camp:4, bought:4, half:5, picked:spoils:3, over:0 … How far they get changes
- *  with every number in the rules, so this looks for a run in which all these moments happen. */
+/** A run that two bots play among themselves, with the state at every moment: camp:4, bought:4, picked:spoils:3, over:0 … How far they get changes
+ *  with every number in the rules, so this looks for a run in which all these moments happen. bought:4 is the evening before the last try: it leads to spoils:4. */
 function record(level, ...needed) {
   for (let i = 0; i < 80; i++) { const run = played(`first${i || ''}`, level); if (needed.every((m) => run[m])) return run; }
   return assert.fail(`level ${level}: no run has ${needed}`);
@@ -221,13 +222,13 @@ function played(seed, level) {
   let s = setup({ seed, startingSeat: 0, options: { level } });
   const out = {}, keep = (name) => { out[name] ??= s; }, go = (seat, a) => { s = reduce(s, a, { seat, now: 0 }); };
   while (s.phase !== 'over') {
-    const day = s.phase === 'spoils' ? s.battle.day : s.day, half = s.phase === 'half', picking = s.offer.length > 0, { acts, lines } = advise(s);
+    const day = s.phase === 'spoils' ? s.battle.day : s.day, picking = s.offer.length > 0, { acts, lines } = advise(s);
     keep(`${s.phase}:${day}`);
     for (const [i, [seat, a]] of acts.entries()) { go(seat, a); if (picking && !i) keep(`picked:${s.phase}:${day}`); }
     if (picking) continue;
     if (lines) for (const seat of [0, 1]) lines[seat].forEach((u, i) => { const l = s.teams[seat].line, p = l.find((x) => x.u === u); if (p && l[i].u !== u && !canMatch(l[i], p)) go(seat, { type: 'move', u, seat, at: i }); });
-    keep(`${half ? 'fed' : 'bought'}:${day}`);
-    for (const seat of [0, 1]) go(seat, { type: 'ready', on: true, morning: s.morning, ...(half && { half: true }) });
+    out[`bought:${day}`] = s;
+    for (const seat of [0, 1]) go(seat, { type: 'ready', on: true, morning: s.morning });
   }
   keep('over:0');
   runs.set(`${seed}.${level}`, out);
@@ -243,6 +244,35 @@ const full = (s) => ({ ...s, teams: s.teams.map((t, seat) => {
   const pets = t.shop.pets.filter(Boolean), name = (what, i) => `f${seat}.${what}${i}`, line = t.line.map((p) => ({ ...p, sent: false }));
   return { ...t, line, offer: { u: line.at(-1).u, for: s.teams[1 - seat].line[0].u }, shop: { n: t.shop.n, pets: Array.from({ length: 5 }, (_, i) => ({ ...pets[i % pets.length], u: name('p', i), pinned: i === 1 })), foods: ['chili', 'nut', 'soup'].map((id, i) => ({ id, u: name('f', i) })), eggs: pets.slice(0, 3).map(({ pinned, ...p }, i) => ({ ...p, u: name('e', i) })), treats: ['berry', 'honey'].map((id, i) => ({ id, u: name('t', i) })) } };
 }) });
+const BOSSES = WILD_IDS.filter((id) => WILD[id].kind === 'boss'), HALVED = 200;
+/** The morning before this boss, for two lines that no boss is strong against. With these numbers they win. */
+function facing(s, id, { atk = 7, hp = HALVED } = {}) {
+  const floor = REGIONS.indexOf(WILD[id].region), day = floor * 3 + 2, line = (seat) => [0, 1, 2].map((i) => ({ ...s.teams[seat].line[0], u: `k${seat}.${i}`, id: 'kilnling', steps: 0, atk: 10, hp: 100, chili: 0, nut: 0, as: null, sent: false }));
+  const route = s.route.map((f, i) => (i === floor ? { ...f, boss: id, rules: [WILD[id].rule], fights: [...f.fights.slice(0, 2), id] } : f));
+  return { ...s, day, route, foes: { together: true, boards: [0, 1].map(() => [{ u: `w${day}.0.0`, id, atk, hp }]) }, teams: s.teams.map((x, seat) => ({ ...x, line: line(seat), relics: [] })) };
+}
+/** Writes down what a page shows when a beat of a fight against a boss begins: its health, whether it and the land look angry, the sentence that stands there, and what that lies on. And for how long one can read it. */
+const follow = (page) => page.evaluate((root) => {
+  const q = (x) => document.querySelector(`${root} ${x}`), box = (n) => n.getBoundingClientRect(), text = (n) => (n?.innerText ?? '').replace(/\s+/g, ' ').trim(), word = () => q('.pmb-banner.is-now');
+  const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+  const rest = (n) => { const b = box(n), w = n.offsetWidth, h = n.offsetHeight; return new DOMRect(b.x + (b.width - w) / 2, b.y + (b.height - h) / 2, w, h); }; // without the swing with which it comes
+  const lies = () => {
+    for (const n of document.querySelectorAll(`${root} :is(.pmb-scene, .pmb-nums)`)) for (const a of n.getAnimations()) a.finish(); // at this speed some are still on their way, and the ground may shake
+    const w = word(), at = w && rest(w), room = box(q('.pmb'));
+    const on = [...document.querySelectorAll(`${root} :is(.pmb-num, .pmb-type, .pmb-name, .pmb-sign)`)].filter((n) => box(n).width && meet(at, box(n))).map((n) => `it lies on ${n.className} ${text(n)} (${[at, box(n)].map((b) => [b.left, b.top, b.right, b.bottom].map(Math.round)).join(" and ")})`);
+    if (at.left < room.left || at.right > room.right || at.top < room.top) on.push('it hangs over the edge');
+    if ([...w.querySelectorAll('span')].some((n) => n.scrollWidth > n.offsetWidth + 1 || box(n).right > box(w).right - 3)) on.push('it is too narrow for its words');
+    return on;
+  };
+  window.__beats = []; window.__word = {};
+  window.__mp.beat = (step) => {
+    const beat = { t: step.t, angry: !!step.angry, hp: Number(q('.pmb-nums.is-big .is-hp span')?.textContent ?? 0), mad: [!!q('.pmb-one.is-big.is-angry'), !!q('.pmb .pm-land.is-angry')], word: step.t === 'clash' ? text(word()) : '', news: text(q('[data-testid="news"]')) };
+    window.__beats.push(beat.word ? { ...beat, lies: lies() } : beat);
+  };
+  let there = null;
+  new MutationObserver(() => { const w = word(); if (w && !there) window.__word.came = performance.now(); if (!w && there) window.__word.gone = performance.now(); there = w; }).observe(q('.pmb-shout'), { childList: true });
+}, ROOT);
+
 /** The same teams, but so few that the fight is lost. With the last heart it was the last one. */
 const weak = (s, hearts) => ({ ...s, hearts, teams: s.teams.map((t) => ({ ...t, line: t.line.slice(-1).map((p) => ({ ...p, atk: 1, hp: 1 })) })) });
 
@@ -327,7 +357,7 @@ function misfits(root) {
   }
   const raft = wrap.querySelector('.pm-beach .pm-one');
   if (raft && seen(raft)) for (const m of wrap.querySelectorAll('.pm-lane :is(.pm-one__stand, .pm-num, .pm-one__type i)')) {
-    if (!seen(m)) continue;
+    if (!seen(m) || raft.contains(m)) continue; // against a boss it lies in the head of a lane
     const a = raft.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
     if (over > 9) wrong.push(`the raft lies ${Math.round(over)} px on ${say(m.closest('.pm-one'))} (${m.className})`);
   }
@@ -336,7 +366,6 @@ function misfits(root) {
     const a = n.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
     if (over > 5) wrong.push(`what is wanted lies ${Math.round(over)} px on the ${m.textContent} of ${say(m.closest('.pm-one'))}`);
   }
-  if (wrap.dataset.phase === 'half') for (const n of wrap.querySelectorAll('.pm-market.is-mine .is-food')) if (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) wrong.push(`the words of ${say(n)} are cut`);
   const page = wrap.querySelector('.pmm-end__page');
   if (page && page.scrollHeight > page.clientHeight + 1 && (page.clientHeight > 330 || getComputedStyle(page).overflowY !== 'auto')) wrong.push(`the page of the end scrolls: ${page.scrollHeight} in ${page.clientHeight}`);
   return [...new Set(wrong)];
@@ -354,8 +383,8 @@ const parts = {
       if (s.offer.length) { for (const [seat, a] of advise(s).acts) s = await act(g, s, seat, a); continue; }
       s = await advised(g, s);
       await compare(g, s);
-      if (s.phase === 'camp') fights++;
-      if (['camp:0', 'camp:4', 'half:5', 'camp:7'].includes(`${s.phase}:${s.day}`)) await snap(g.seats[1], `run-${s.phase}-${s.day}`);
+      fights++;
+      if ([0, 4, 7].includes(s.day)) await snap(g.seats[1], `run-${s.phase}-${s.day}`);
       s = await battle(g, s);
     }
     assert.equal(s.hearts, s.won ? s.hearts : 0);
@@ -404,7 +433,7 @@ const parts = {
   },
 
   'a reload of either page at any moment': async (t) => {
-    const names = ['starter:0', 'picked:starter:0', 'relic:0', 'camp:1', 'picked:spoils:2', 'bought:4', 'half:5', 'spoils:5', 'camp:6', 'over:0'], g = await pair(t, { width: 1280, height: 800 }), run = record(1, ...names);
+    const names = ['starter:0', 'picked:starter:0', 'relic:0', 'camp:1', 'picked:spoils:2', 'bought:4', 'spoils:5', 'camp:6', 'over:0'], g = await pair(t, { width: 1280, height: 800 }), run = record(1, ...names);
     await both(g);
     for (const name of names) {
       const s = await put(g, run[name]); // the page of the host has just been loaded again
@@ -478,7 +507,7 @@ const parts = {
     await next({ type: 'move', u: first.u, ...(canMatch(last, first) ? { onto: last.u } : { seat: 0, at: end }) });
     const gone = line().at(-1);
     await hand.drag(await here(`pet-mine-${line().length - 1}`), await here('shop-mine'));
-    if (isGrown(s, gone.u)) { await me.waitForSelector(`${at('sell')}.is-sure:not(.is-coming)`); assert.equal(await me.locator(at('sell')).textContent(), 'Sellfor 3?'); await hand.tap(await here('sell')); }
+    if (isGrown(s, gone.u)) { await me.waitForSelector(`${at('sell')}.is-sure:not(.is-coming)`); const coins = reduce(s, { type: 'sell', u: gone.u }, { seat: 0, now: 0 }).teams[0].gold - s.teams[0].gold; assert.equal(await me.locator(at('sell')).textContent(), `Sellfor ${coins}?`); await hand.tap(await here('sell')); }
     await next({ type: 'sell', u: gone.u });
     // Whoever looks at one after the other moves nothing: neither pets, nor food, nor a relic
     const card = () => me.evaluate((r) => document.querySelector(`${r} .pm-tip:not([hidden]) b`)?.textContent ?? '', ROOT), chosen = () => me.evaluate((r) => document.querySelector(`${r} .is-chosen`)?.dataset.u ?? '', ROOT), still = JSON.stringify(s);
@@ -495,7 +524,7 @@ const parts = {
     const food = s.teams[0].shop.foods.findIndex(Boolean), eats = s.teams[0].line.findIndex((p) => reduce(s, { type: 'feed', u: s.teams[0].shop.foods[food].u, to: p.u }, { seat: 0, now: 0 }) !== s), meal = { type: 'feed', u: s.teams[0].shop.foods[food].u, to: s.teams[0].line[eats].u };
     await hand.tap(await here(`food-mine-${food}`)); await hand.tap(await here(`pet-mine-${eats}`)); await next(meal);
     for (const seat of [0, 1]) {
-      const n = structuredClone(s), i = n.teams[0].shop.pets.findIndex((x) => !x), k = n.teams[seat].line.findIndex((p) => p.steps < 2), twin = n.teams[seat].line[k], side = seat ? 'theirs' : 'mine';
+      const n = structuredClone(s), i = n.teams[0].shop.pets.findIndex((x) => !x), k = n.teams[seat].line.length - 1, twin = Object.assign(n.teams[seat].line[k], { steps: 0 }), side = seat ? 'theirs' : 'mine';
       n.teams[0].shop.pets[i] = { u: `p9.${seat}.9.${i}`, id: twin.id, atk: 3, hp: 5, steps: 0, pinned: false }; n.teams[0].gold = 9; n.last.n += 1; // where the one lay that I have just bought
       s = await put(g, n);
       await me.bringToFront();
@@ -586,7 +615,7 @@ const parts = {
     assert.equal((await said(me)).length, 1);
     assert.equal(JSON.stringify(await stateOf(me)), JSON.stringify(s));
     // The pillow is for a fifth one. It says so, instead of sending somebody to the end of the line
-    await begin(moment((x) => x.phase === 'half' && x.half.lines[0].length === 3, 3));
+    await begin(moment((x) => x.phase === 'camp' && x.teams[0].line.length === 3, 3));
     for (const [i, n] of [[2, 1], [0, 2]]) {
       await hand.drag(await middle(me, `pet-mine-${i}`), await middle(me, 'spot-mine-4'));
       assert.deepEqual([(await said(me, n)).at(-1), JSON.stringify(await stateOf(me))], ['Only a fifth pet rests here.', JSON.stringify(s)]);
@@ -642,6 +671,7 @@ const parts = {
     await key('Enter');
     s = await both(g, s.last.n + 1);
     assert.ok(s.log.at(-1).u === mine.u && !s.teams[0].line.some((p) => p.u === mine.u), `it went up to the other board: ${path}, ${JSON.stringify(s.log.at(-1))}`);
+    await settled(me);
     await shows(me, s.phase);
     // A coin, a pin, a sale
     if (s.teams[0].gold) { await focus('gold-mine'); await key('Enter', 'ArrowUp'); assert.equal(await focused(), 'lane-theirs'); await key('Enter'); await next({ type: 'coin', morning: s.morning }); await key('Escape'); }
@@ -750,8 +780,8 @@ const parts = {
     for (const size of [{ width: 390, height: 844, touch: true }, { width: 1280, height: 720 }, { width: 844, height: 390, touch: true }]) {
       const g = await pair(t, { ...size, speed: 1 }), [me] = g.seats;
       await both(g);
-      for (const [phase, state] of [['half', run['bought:2']], ['lost', weak(run['bought:1'], 3)], ['spoils', run['bought:0']]]) {
-        const name = `${phase}, ${size.width}x${size.height}`, spots = [];
+      for (const [phase, state] of [['spoils', facing(run['bought:2'], 'beamouth')], ['lost', weak(run['bought:1'], 3)], ['spoils', run['bought:0']]]) {
+        const name = `day ${state.day}, ${phase}, ${size.width}x${size.height}`, spots = [];
         let s = await put(g, state);
         for (const [seat, page] of g.seats.entries()) { await shows(page, 'camp'); const a = { type: 'ready', on: true, morning: s.morning }; s = reduce(s, a, { seat, now: 0 }); await page.evaluate((x) => window.__mp.api.dispatch(x), a); }
         await both(g, s.last.n);
@@ -784,6 +814,58 @@ const parts = {
       }
       await g.close?.();
     }
+  },
+
+  'a boss roars, and nothing stops: from Ready to the result nobody presses anything': async (t) => {
+    const plain = moment((x) => x.phase === 'camp' && x.day === 0);
+    for (const [size, ids] of [[{ width: 360, height: 640, touch: true }, BOSSES], [{ width: 640, height: 360, touch: true }, BOSSES], [{ width: 1280, height: 720 }, ['beamouth', 'ashcendant', 'rocumulus']]]) {
+      const g = await pair(t, { ...size, speed: 8 });
+      await both(g);
+      for (const id of ids) {
+        let s = await put(g, facing(plain, id));
+        for (const page of g.seats) await follow(page);
+        for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+        for (const page of g.seats) await shows(page, s.phase);
+        const { steps } = fight(s.battle), name = `${id}, ${size.width}x${size.height}`, sentence = angryLine(WILD[id].rule, 'Now');
+        assert.deepEqual([s.battle.won, s.phase, steps.filter((e) => e.t === 'roar').length], [true, s.battle.day === DAYS - 1 ? 'over' : 'spoils', 1], name);
+        for (const page of g.seats) {
+          const beats = await page.evaluate(() => window.__beats), i = beats.findIndex((b) => b.t === 'roar'), next = beats[i + 2];
+          assert.deepEqual(beats.map((b) => b.t), steps.map((e) => e.t), `${name}: all of it is shown, one after the other`);
+          assert.ok(beats.slice(0, i).every((b) => b.t !== 'clash' || b.hp * 2 > HALVED) && beats[i].hp * 2 <= HALVED, `${name}: it roars at half of its health: ${beats.map((b) => b.hp)}`);
+          assert.deepEqual([beats[i + 1].angry, beats.filter((b) => b.angry).length, beats[i + 1].news], [true, 1, `${nameOf(id)}: ${sentence}`], name);
+          assert.deepEqual([next.t, next.mad, next.word, next.lies], ['clash', [true, true], sentence, []], `${name}: and while the next clash goes on, one can read why`);
+        }
+      }
+      await t.contexts.pop().close();
+    }
+  },
+
+  'after the roar: whoever comes back, and whoever watches it again': async (t) => {
+    const g = await pair(t, { width: 390, height: 844, touch: true, speed: 1 }), [me, friend] = g.seats, roared = (page) => page.waitForFunction(() => window.__beats?.some((b) => b.t === 'roar'), null, { timeout: 60000, polling: 30 });
+    await both(g);
+    // It is healed when it roars, and too strong for us
+    let s = await put(g, facing(moment((x) => x.phase === 'camp' && x.day === 0), 'thunderhart', { atk: 40, hp: 300 }));
+    for (const page of g.seats) await follow(page);
+    for (const seat of [0, 1]) s = await act(g, s, seat, { type: 'ready', on: true, morning: s.morning });
+    assert.deepEqual([s.battle.won, s.phase], [false, 'camp']);
+    await friend.bringToFront();
+    await roared(friend);
+    await me.reload(); await ready(me);
+    await me.waitForSelector(`${ROOT}[data-mode="fight"]`, { timeout: 15000 });
+    await follow(me);
+    await me.waitForSelector(`${ROOT} .pmb-one.is-big.is-angry`, { state: 'attached', timeout: 15000 }); // whoever comes back finds it as angry as it is by now
+    assert.equal(await me.locator(`${ROOT} .pmb .pm-land.is-fight`).evaluate((n) => n.classList.contains('is-angry')), true);
+    for (const page of [friend, me]) await shows(page, 'lost');
+    const stays = await friend.evaluate(() => window.__word.gone - window.__word.came);
+    assert.ok(stays > 2900 && stays < 4200, `the sentence is there for ${stays} ms`);
+    // Once more, alone: the same fight with the same roar, and it goes on to its end by itself
+    await me.evaluate((n) => { window.__mp.speed = n; window.__beats = []; }, SPEED);
+    await click(me, 'again');
+    await me.waitForSelector(`${ROOT}[data-mode="fight"]`);
+    await shows(me, 'lost');
+    assert.deepEqual(await me.evaluate(() => window.__beats.map((b) => b.t)), fight(s.battle).steps.map((e) => e.t));
+    for (const page of g.seats) await click(page, 'next');
+    await compare(g, s);
   },
 
   'what my friend is doing, and waiting for them': async (t) => {
@@ -884,9 +966,9 @@ const parts = {
       for (const page of g.seats) await page.waitForSelector(`${ROOT}[data-mode="fight"]`, { timeout: 8000 });
       return s;
     };
-    for (const [name, state] of [['won', run['bought:0']], ['lost', weak(run['bought:1'], 3)]]) {
+    for (const [name, state, won] of [['won', run['bought:0'], true], ['a boss', facing(run['bought:2'], 'beamouth'), true], ['lost', weak(run['bought:1'], 3), false]]) {
       const before = await (async () => { const s = await put(g, state); await compare(g, s); return top(me); })(), s = await begin(state);
-      assert.equal(s.battle.won, name === 'won');
+      assert.equal(s.battle.won, won);
       for (const page of g.seats) { await page.bringToFront(); await pause(500); const now = await top(page); assert.deepEqual([now.mode, now.done, now.hearts, now.count], ['fight', before.done, before.hearts, before.count], `${name}: nothing at the top has changed yet`); assert.ok(!now.seats.some((x) => /choosing|shopping/.test(x)), `${name}: ${now.seats}`); }
       // Whoever comes back in the middle of it sees it from the beginning
       for (const page of g.seats) {
@@ -896,10 +978,10 @@ const parts = {
         assert.deepEqual([now.done, now.hearts, now.count], [before.done, before.hearts, before.count], `${name}: neither after a reload`);
       }
       for (const page of g.seats) { await page.bringToFront(); await click(page, 'skip'); } // it ends when both want that
-      for (const page of g.seats) { await page.bringToFront(); await shows(page, name === 'won' ? 'spoils' : 'lost'); const now = await top(page); assert.deepEqual([now.done, now.hearts], name === 'won' ? [before.done + 1, before.hearts] : [before.done, before.hearts - 1]); }
+      for (const page of g.seats) { await page.bringToFront(); await shows(page, won ? 'spoils' : 'lost'); const now = await top(page); assert.deepEqual([now.done, now.hearts], won ? [before.done + 1, before.hearts] : [before.done, before.hearts - 1]); }
       // And whoever has seen it does not see it again
-      await friend.reload(); await ready(friend); await shows(friend, name === 'won' ? 'spoils' : 'lost');
-      if (name === 'lost') for (const page of g.seats) await click(page, 'next');
+      await friend.reload(); await ready(friend); await shows(friend, won ? 'spoils' : 'lost');
+      if (!won) for (const page of g.seats) await click(page, 'next');
     }
   },
 
@@ -912,18 +994,18 @@ const parts = {
     // And with it on again: so that this part knows what it is listening to
     await g.seats[0].bringToFront();
     await g.seats[0].locator('[data-testid="toggle-sound"]').click();
-    await click(g.seats[0], 'ready');
+    await click(g.seats[0], s.phase === 'spoils' ? `pick-${s.offer[0]}` : 'ready');
     await pause(400);
     assert.ok((await heard())[0] > 0, 'it sounds again');
   },
 
   'everything fits, on every screen and beside the chat': async (t) => {
-    const ours = ['starter:0', 'relic:0', 'camp:0', 'bought:2', 'half:5', 'spoils:6', 'over:0'], theirs = ['camp:4', 'bought:4', 'bought:7'], run = record(1, ...ours), hard = record(5, ...theirs), big = (s) => s.phase === 'camp' && s.foes.together && s.day % 3 === 1 && s.teams.every((x) => x.relics.length > 2), odd = { elite: moment(big), full: full(moment((s) => s.phase === 'camp' && s.day > 6 && s.teams.every((x) => x.shop.pets.filter(Boolean).length > 2))) }, touch = [[360, 640], [390, 664], [390, 844], [430, 932], [844, 390], [667, 375], [640, 360]], mouse = [[1024, 700], [1280, 720], [1440, 900], [1920, 1080], [2560, 1440], [768, 1024], [840, 760]], only = flag('size')?.split('=')[1].split('x').map(Number), wrong = [];
+    const ours = ['starter:0', 'relic:0', 'camp:0', 'bought:2', 'spoils:6', 'over:0'], theirs = ['camp:4', 'bought:4', 'bought:7'], run = record(1, ...ours), hard = record(5, ...theirs), big = (s) => s.phase === 'camp' && s.foes.together && s.day % 3 === 1 && s.teams.every((x) => x.relics.length > 2), odd = { elite: moment(big), full: full(moment((s) => s.phase === 'camp' && s.day > 6 && s.teams.every((x) => x.shop.pets.filter(Boolean).length > 2))) }, touch = [[360, 640], [390, 664], [390, 844], [430, 932], [844, 390], [667, 375], [640, 360]], mouse = [[1024, 700], [1280, 720], [1440, 900], [1920, 1080], [2560, 1440], [768, 1024], [840, 760]], only = flag('size')?.split('=')[1].split('x').map(Number), wrong = [];
     for (const [w, h] of [...touch, ...mouse]) {
       if (only && (only[0] !== w || only[1] !== h)) continue;
       const g = await pair(t, { width: w, height: h, touch: touch.some((s) => s[0] === w && s[1] === h) }), page = g.seats[1];
       await both(g);
-      for (const [states, name] of [[run, 'starter:0'], [run, 'relic:0'], [run, 'camp:0'], [run, 'bought:2'], [hard, 'camp:4'], [hard, 'bought:4'], [run, 'half:5'], [run, 'spoils:6'], [hard, 'bought:7'], [odd, 'elite'], [odd, 'full'], [run, 'over:0']]) {
+      for (const [states, name] of [[run, 'starter:0'], [run, 'relic:0'], [run, 'camp:0'], [run, 'bought:2'], [hard, 'camp:4'], [hard, 'bought:4'], [run, 'spoils:6'], [hard, 'bought:7'], [odd, 'elite'], [odd, 'full'], [run, 'over:0']]) {
         const s = await put(g, states[name]);
         await shows(page, s.phase);
         if (name === 'full') await compare(g, s); // nothing of it was thrown away on the way
@@ -996,17 +1078,16 @@ const parts = {
   },
 
   'without movement': async (t) => {
-    const g = await pair(t, { width: 390, height: 844, touch: true, reducedMotion: 'reduce', speed: 6 }), run = record(1, 'camp:2', 'bought:2', 'half:2', 'spoils:2', 'over:0');
+    const g = await pair(t, { width: 390, height: 844, touch: true, reducedMotion: 'reduce', speed: 6 }), run = record(1, 'camp:2', 'bought:2', 'spoils:2', 'over:0');
     const moving = (page) => page.evaluate((r) => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().duration > 1 && document.querySelector(r).contains(a.effect?.target)).map((a) => `${a.animationName ?? a.transitionProperty ?? 'animate'} on ${a.effect.target.getAttribute('class')}`), ROOT);
     await both(g);
-    for (const name of ['starter:0', 'camp:2', 'half:2', 'spoils:2', 'over:0']) {
+    for (const name of ['starter:0', 'camp:2', 'spoils:2', 'over:0']) {
       const s = await put(g, run[name]);
       await compare(g, s);
       await pause(500);
       assert.deepEqual(await moving(g.seats[1]), [], `${name}: everything stands still`);
     }
     let s = await put(g, run['bought:2']);
-    s = await battle(g, s);
     s = await battle(g, s);
     for (const [seat, id] of s.offer.slice(0, 2).entries()) s = await act(g, s, seat, { type: 'pick', id });
     await compare(g, s);

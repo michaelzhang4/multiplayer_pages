@@ -30,7 +30,7 @@ function told(it, has, have) {
   }
   if (has) return [nameOf(it.id, it.form), ability({ id: it.id, steps: [0, 2, 5][it.form - 1] })];
   const before = it.form > 1 && have.has(`${it.id}.${it.form - 1}`);
-  return ['Not met yet', before ? `${nameOf(it.id, it.form - 1)} grows into it.` : `${TYPE[it.type]}. ${it.form > 1 ? 'Somebody grows into it.' : 'It waits for you in a shop, or in an egg.'}`];
+  return ['Not met yet', before ? `${nameOf(it.id, it.form - 1)} grows into it.` : `${TYPE[it.type]}. ${it.form > 1 ? 'Somebody grows into it.' : PETS[it.id].tier ? 'It waits for you in a shop, or in an egg.' : 'You can choose it when a run begins.'}`];
 }
 
 const sentence = (title, words) => el('p', {}, el('b', {}, title), words ? ` ${words}` : '');

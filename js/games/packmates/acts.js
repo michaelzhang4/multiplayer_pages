@@ -4,7 +4,7 @@
 // The size of things is measured in `one`, the side of a pet that stands in front. Times are for the first time that somebody sees it: `known` makes it
 // faster from then on.
 import { el } from '../../core/dom.js';
-import { nameOf } from './about.js';
+import { angryLine, nameOf } from './about.js';
 import { drawing } from './arena.js';
 import { EASE } from './fx.js';
 import { lettered } from './moments/text.js';
@@ -15,9 +15,10 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** So far a beaten big one sinks into the ground, in parts of its size. */
 export const DOWN = 0.075;
+const READ_MS = 3200; // so long one can read what is different after a roar
 
 export function createActs(kit) {
-  const { arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, banner, say } = kit;
+  const { arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, banner, plate, say } = kit;
   const one = () => arena.m.one, big = (s) => Math.max(s.w, one() * 0.62);
   const hurry = (key) => { pace.hurry = Math.min(2.1, Math.max(kit.tempo, kit.tempo * kit.known(key))); };
   const units = (list) => list.map((x) => U(x?.to ?? x)).filter(Boolean);
@@ -427,7 +428,7 @@ export function createActs(kit) {
   // ---------------------------------------------------------------- before the first clash
 
   /** Everybody comes onto the board. */
-  async function enter({ from, short, others }) {
+  async function enter({ from, others }) {
     const [W, , left, top] = arena.room(), { m } = arena;
     flown = 0;
     furious = false;
@@ -437,7 +438,7 @@ export function createActs(kit) {
       for (const [unit, at] of arena.plan()) {
         if (!which.includes(unit)) continue;
         const r = unit.kind === 'pet' && from?.(unit.u), side = unit.kind === 'pet' ? -1 : 1, i = lines.pets.concat(lines.foes).find((line) => line.includes(unit))?.indexOf(unit) ?? 0;
-        if (unit.big) { arena.put(unit, short ? at : { ...at, y: -unit.size * 0.1 }); if (!short) unit.nums.style.opacity = 0; }
+        if (unit.big) { arena.put(unit, { ...at, y: -unit.size * 0.1 }); unit.nums.style.opacity = 0; }
         else arena.put(unit, r?.width ? { ...at, x: r.left - left + r.width / 2, y: r.bottom - top, s: Math.max(0.2, r.width / unit.size) } : { ...at, x: side < 0 ? -unit.size * (0.7 + 0.35 * i) : W + unit.size * (0.7 + 0.35 * i) });
       }
     };
@@ -446,7 +447,7 @@ export function createActs(kit) {
     await pace.frame(); // that is one frame, and the rest is made ready behind it
     await others();
     if (arena.everybody().length > here.length) ready(arena.everybody().filter((x) => !here.includes(x)));
-    say(short ? 'The second half' : 'The fight begins');
+    say('The fight begins');
     sound('stampede');
     const all = moves(), giant = all.filter(([unit]) => unit.big), rest = all.filter(([unit]) => !unit.big).sort((a, b) => b[0].at.z - a[0].at.z);
     const last = glide(rest, { ms: 460, gap: 40, up: m.h * 0.16, land: (unit) => fx.dust({ x: unit.at.x, y: unit.at.y }, unit.size * unit.at.s, 2) });
@@ -454,7 +455,6 @@ export function createActs(kit) {
     const { rules } = kit.battle, boss = arena.lines.big, own = boss && WILD[boss.id].kind === 'boss';
     const signs = () => rules.flatMap((rule) => [el('i', { html: kit.ruleSign(rule) }), el('span', {}, kit.RULE[rule][0])]);
     await pace.frame();
-    if (short) return wait(last + 200);
     if (boss) { // it drops from the sky, and everybody jumps
       await wait(last * 0.8);
       glide(giant, { ms: 420, e: IN });
@@ -728,12 +728,10 @@ export function createActs(kit) {
       await wait(430);
     },
   };
-  /** After half-time: the sign grows, and says what is different from now on. */
-  async function stronger(step) {
-    const { rule } = step, boss = arena.lines.big, s = spot(boss);
-    kit.half();
-    sound('bass');
-    sign(rule, 1.8, 900);
+  /** The boss has roared: what that does to the boss itself. If nothing happens yet, there is a moment to read. */
+  async function stronger({ rule, units: now = [], order = [], who = [] }) {
+    if (![...now, ...order, ...who].length) await wait(650);
+    const boss = arena.lines.big, s = spot(boss);
     if (rule === 'rebirth') {
       arena.land.moment('rebirth', { at: boss?.node });
       pose(boss, [{ sx: 1.05, sy: 0.9, at: 0.15 }, { sx: 0.7, sy: 0.12, at: 0.35 }, { sx: 0.7, sy: 0.1, at: 0.55, e: OUT }, { y: -0.1, sx: 1.06, sy: 1.12, at: 0.78 }, {}], 1500);
@@ -746,16 +744,15 @@ export function createActs(kit) {
       due(260, () => { flames(s, s.w * 0.9, 10); boss?.typed('fire'); bump(boss?.badge, 2.4); sound('flame'); });
       await wait(600);
     }
-    for (const x of step.units ?? []) {
+    for (const x of now) {
       const unit = U(x.u);
       if (!unit) continue;
       unit.atk = x.atk;
       if (unit.type !== x.type) unit.typed(x.type);
-      if (x.hp > unit.hp) await well(unit, x.hp);
+      if (x.hp > unit.hp && rule !== 'rebirth') await well(unit, x.hp); // the phoenix has got its share when it stands up again
       unit.hp = x.hp;
       unit.show();
     }
-    await banner('is-rule', 1500, el('i', { html: kit.ruleSign(rule) }), el('span', {}, kit.RULE[rule][0], el('small', {}, kit.RULE[rule][2] ?? '')));
   }
   /** All its wounds are healed: it stands up straight in a warm light, and its bar fills itself up before everybody's eyes. */
   async function well(unit, hp) {
@@ -1017,30 +1014,26 @@ export function createActs(kit) {
     await wait(mine ? 420 : 260);
   }
 
-  /** Half-time: it roars, everybody ducks, and the playback stops here. */
-  async function half({ who }) {
+  /**
+   * A boss has lost half of its health: it roars, everybody ducks, its sign grows, and one sentence says what is different from now on. Nobody has a break
+   * to read that, so it stays while the fight goes on, and just as long at double speed.
+   */
+  async function rage({ who }) {
     const boss = U(who[0]);
-    say('Half-time');
+    if (!boss) return;
+    const s = spot(boss), { rule } = WILD[boss.id], text = angryLine(rule, 'Now');
+    say(`${nameOf(boss.id)}: ${text}`);
     mood('rage');
-    if (boss) { boss.node.classList.add('is-angry'); boss.mark('anger'); }
-    lines.pets.flat().forEach((unit) => pose(unit, [{ x: -0.06, r: -6, sx: 1.06, sy: 0.88, at: 0.35 }, { x: -0.04, r: -4, sx: 1.05, sy: 0.9, at: 0.8 }, {}], 1150, { delay: 200 }));
-    if (boss) { const s = spot(boss); for (let i = 0; i < 4; i++) fx.fly('steam', { x: s.x - s.w * 0.22, y: s.y - s.w * 0.3, size: s.w * 0.2 }, [{ s: 0.3 }, { x: (i % 2 ? 1 : -1) * s.w * 0.2, y: -s.w * 0.1, s: 1, at: 0.5 }, { x: (i % 2 ? 1 : -1) * s.w * 0.34, y: -s.w * 0.2, s: 1.1, o: 0 }], { ms: 520, delay: 180 + i * 160 }); await wait(roar(boss)); }
-    mood(null);
-    await wait(350);
+    boss.node.classList.add('is-angry');
+    boss.mark('anger');
+    kit.roared();
+    lines.pets.flat().forEach((unit) => pose(unit, [{ x: -0.06, r: -6, sx: 1.06, sy: 0.88, at: 0.35 }, { x: -0.04, r: -4, sx: 1.05, sy: 0.9, at: 0.8 }, {}], 720, { delay: 160 }));
+    for (let i = 0; i < 4; i++) fx.fly('steam', { x: s.x - s.w * 0.22, y: s.y - s.w * 0.3, size: s.w * 0.2 }, [{ s: 0.3 }, { x: (i % 2 ? 1 : -1) * s.w * 0.2, y: -s.w * 0.1, s: 1, at: 0.5 }, { x: (i % 2 ? 1 : -1) * s.w * 0.34, y: -s.w * 0.2, s: 1.1, o: 0 }], { ms: 520, delay: 120 + i * 130 });
+    later(200, () => { sound('bass'); sign(rule, 1.8, 900); plate('is-now', READ_MS * pace.rate, arena.aside(), el('i', { html: kit.ruleSign(rule) }), el('span', {}, text)); });
+    await wait(roar(boss) - 100);
+    mood(kit.lasting);
   }
-  async function again({ order, fed, gives }) {
-    say('The second half');
-    relink(order);
-    const all = moves();
-    glide(all, { ms: 460, up: arena.m.h * 0.1 });
-    if (all.length) await wait(480);
-    for (const [i, f] of fed.entries()) {
-      const unit = U(f.to), s = spot(unit), g = gives.filter((x) => x.to === f.to && x.by === f.id)[0];
-      if (!s) continue;
-      due(i * 180, () => { send(f.id, { x: s.x - s.w * 0.8, y: s.y - s.w * 0.7 }, { x: s.x + s.w * 0.1, y: s.y }, { size: big(s) * 0.4, ms: 320, spin: 200, to: 0.6, high: s.w * 0.2 }); due(320, () => { sound('crunch'); pose(unit, [{ sx: 1.1, sy: 0.9, at: 0.25 }, { sx: 0.95, sy: 1.06, at: 0.5 }, { sx: 1.07, sy: 0.94, at: 0.75 }, {}], 380); if (g) gain(g); unit.nut += kit.nuts(f); unit.cover(); }); });
-    }
-    await wait(fed.length ? 620 + 180 * (fed.length - 1) : 100);
-  }
+
   // ---------------------------------------------------------------- the last word
 
   /** A word as large as there is room for, see `arena.clearing`. `high`: at most. `line`: what stands below it. It is gone after `ms`. Returns where it stands. */
@@ -1111,7 +1104,7 @@ export function createActs(kit) {
   }
 
   return {
-    ready, duck, block, crack, pearl, missed, follow, leap, omen, enter, help, walk, half, again, end,
+    ready, duck, block, crack, pearl, missed, follow, leap, omen, enter, help, walk, roar: rage, end,
     /** A beaten boss, for whoever has not seen how it came to that. */
     patch,
     seat(unit) { pose(unit, [SITS], 1); arena.dent(unit); unit.art.look(1.2); unit.art.sleep(); seeStars(unit); unit.nums.style.opacity = 0; unit.node.style.pointerEvents = 'none'; },
@@ -1133,8 +1126,8 @@ export function createActs(kit) {
       await (START[key] ?? other)(step);
     },
     async rule(step) {
-      say(kit.RULE[step.rule]?.[0] ?? '');
-      if (step.half) { await stronger(step); if (!step.order?.length && !step.who?.length) return; }
+      if (!step.angry) say(kit.RULE[step.rule]?.[0] ?? '');
+      else { await stronger(step); if (!step.order?.length && !step.who?.length) return; }
       hurry(`rule.${step.rule}`);
       if (step.rule !== 'hunt' && step.rule !== 'shell') sign(step.rule, 1.4, 600);
       await (RULE[step.rule] ?? other)(step);

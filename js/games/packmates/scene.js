@@ -81,13 +81,13 @@ export function createScene({ pace, prefix, onPress, room }) {
         nums.attack.classList.toggle('is-tonight', chili > 0);
         words(hot, chili || '', () => el('i', { html: THINGS.chili }));
         words(hard, nut || '', () => [el('i', { html: THINGS.nut }), nut > 1 && el('small', {}, nut)]);
-        const climbed = t.hold ?? now.steps ?? 0, next = pet && known ? formOf(climbed) : t.form;
+        const climbed = t.hold ?? now.steps ?? 0, next = pet ? formOf(climbed) : t.form;
         if (next !== t.form) { t.form = next; art.draw(next); }
         node.dataset.form = next;
-        if (pet && known) {
+        if (pet) {
           const most = next < 3 ? STEPS[next] - STEPS[next - 1] : 0, done = climbed - STEPS[next - 1];
           words(steps, `${next}.${done}`, () => next < 3 ? Array.from({ length: most }, (_, i) => el('i', { class: i < done ? 'is-done' : '' })) : el('i', { class: 'is-star', html: SIGNS.star }));
-          words(held, t.turn || now.as || now.shell ? `${t.turn}.${now.as ?? ''}.${now.shell ? 1 : 0}` : '', () => [t.turn > 0 && el('b', {}, t.turn), now.as && el('i', { html: typeBadge(now.as) }), now.shell && el('i', { html: SIGNS.shell })]);
+          words(held, t.turn || now.as ? `${t.turn}.${now.as ?? ''}` : '', () => [t.turn > 0 && el('b', {}, t.turn), now.as && el('i', { html: typeBadge(now.as) })]);
         }
         node.setAttribute('aria-label', `${nameOf(x.id, t.form)}, ${TYPE[type]}, ${a} attack${chili ? ' tonight' : ''}, ${h} health${t.turn ? `, hits ${t.turn === 1 ? 'first' : 'second'}` : ''}`);
       },
@@ -117,8 +117,6 @@ export function createScene({ pace, prefix, onPress, room }) {
       came(side) { words(came, side, () => el('i', { html: SIGNS.over })); came.dataset.side = side; },
       /** This side offers that pet for it. */
       deal(side, pet) { words(deal, pet && `${side}.${pet.id}.${pet.steps}`, () => [portrait(pet.id, formOf(pet.steps)), el('i', { html: MORE_SIGNS.swap })]); deal.dataset.side = side; },
-      /** At half-time there is room for its words beside it. */
-      spell(title, line) { node.dataset.title = title; node.dataset.words = line; },
       /** What it would get: [text, sign], and food can bring a second one. */
       gift(...what) { const some = what.filter(([text]) => text); gift.classList.toggle('is-two', some.length > 1); words(gift, some.join(' '), () => some.map(([text, sign]) => el('span', {}, sign && el('i', { html: SIGNS[sign] }), text))); },
     };

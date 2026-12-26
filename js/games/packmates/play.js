@@ -12,7 +12,7 @@ import { createArena } from './arena.js';
 import { createBoth } from './both.js';
 import { forget, inSpareTime, paintAhead } from './art/picture.js';
 import { ruleSign } from './art/things.js';
-import { PLACES, fight, snack } from './fight.js';
+import { PLACES, fight } from './fight.js';
 import { EASE, createFx } from './fx.js';
 import { DAYS } from './logic.js';
 import { BEATS, PETS, RELICS, RULES, WILD, formOf } from './roster.js';
@@ -32,8 +32,6 @@ const pc = (v) => `${(v * 100).toFixed(2)}%`;
 const posed = (k) => `translate(${pc(k.x)}, ${pc(k.y)}) rotate(${k.r.toFixed(2)}deg) scale(${k.sx.toFixed(3)}, ${k.sy.toFixed(3)})`;
 const cast = (k) => `translate(${pc(k.x / 0.72)}) scale(${clamp(1 + k.y * 0.9, 0.35, 1.2).toFixed(3)})`; // the shadow stays on the ground
 
-/** How many hits a nutshell from half-time takes. */
-const nuts = (battle, f) => { const pet = battle.lines.flat().find((p) => p.u === f.to); return pet ? snack(f.id, pet, battle.day).nut : 0; };
 const petOf = (p, seat) => ({ u: p.u, id: p.id, kind: 'pet', form: formOf(p.steps), type: PETS[p.id].type, as: p.as ?? null, seat, atk: p.atk, hp: p.hp, most: p.hp, nut: p.nut ?? 0, shell: 0 });
 /** The truth, as the log tells it. */
 function openBook(battle) {
@@ -60,10 +58,6 @@ function openBook(battle) {
       if (step.rule === 'shell') for (const u of step.who) all.get(u).shell = 1;
       if (step.relic === 'pearl') for (const u of step.who) all.get(u).shell += RELICS.pearl;
       if (step.why === 'feather') use(step.seat, 'feather');
-      if (step.t === 'again') {
-        for (const f of step.fed) if (f) all.get(f.to).nut += nuts(battle, f);
-        for (const { board, us } of step.order) for (const u of us) all.get(u).seat = board; // somebody may have changed sides
-      }
       if (step.t === 'stays') for (const u of step.who) all.get(u).hp = 1;
       if (step.t === 'fall') { for (const side of ['pets', 'foes']) at[side] = at[side].map((line) => line.filter((u) => !step.who.includes(u))); if (step.who.includes(this.big)) this.big = null; }
       if (step.t === 'walk') at[step.side][1 - step.to] = [];
@@ -78,7 +72,7 @@ function openBook(battle) {
 function foresee(steps) {
   const over = steps.at(-1)?.t === 'end', fall = over ? steps.findLastIndex((s) => s.t === 'fall') : -1, omens = new Map();
   let clash = -1;
-  steps.forEach((s, i) => { if (s.t === 'clash') clash = i; else if (s.t === 'rule' && !s.half && clash >= 0) omens.set(clash, [...(omens.get(clash) ?? []), s.rule]); });
+  steps.forEach((s, i) => { if (s.t === 'clash') clash = i; else if (s.t === 'rule' && !s.angry && clash >= 0) omens.set(clash, [...(omens.get(clash) ?? []), s.rule]); });
   return { won: !!steps.at(-1)?.won, fall, blow: steps.slice(0, Math.max(0, fall)).findLastIndex((s) => s.hits?.length), omens, hero: steps[fall]?.by?.findLast((u) => u) ?? null, fallen: steps.flatMap((s) => (s.t === 'fall' ? s.who : [])) };
 }
 
@@ -98,7 +92,7 @@ let views = 0;
 export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell = () => {}, onPace = () => {}, prefix = `pmb${++views}` }) {
   const arena = createArena({ stage, pace, me, nameFor, onUnit, prefix }), fx = createFx({ pace, layers: arena.layers, size: () => [arena.W, arena.H] });
   const { lines } = arena, { wait, run } = pace, U = (u) => arena.cast.get(u) ?? null, spot = arena.spot;
-  let book = null, ahead = null, battle = null, seen = new Map(), second = false, done = false, asked = 0, stopped = false; // done: the whole fight has been shown
+  let book = null, ahead = null, battle = null, seen = new Map(), roared = false, done = false, asked = 0, stopped = false; // roared: the boss has, and its rule is stronger now. done: the whole fight has been shown
 
   // ---------------------------------------------------------------- the two of us
 
@@ -269,9 +263,9 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     };
     due(delay, go);
   }
-  /** The big one has lost half of its health: from now on it is angry. */
+  /** The big one has lost half of its health: from now on it is angry, whatever heals it. */
   function angry(unit) {
-    if (!unit.big || unit.hp * 2 > unit.most || unit.node.classList.contains('is-angry') || unit.hp <= 0) return;
+    if (!unit.big || (!roared && unit.hp * 2 > unit.most) || unit.node.classList.contains('is-angry') || unit.hp <= 0) return;
     unit.node.classList.add('is-angry');
     unit.mark('anger');
   }
@@ -335,24 +329,26 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     if (w > 0.7) cheer(lines.pets[b].filter((x) => x !== p), 60);
   }
 
-  // A fight that would take too long goes by faster after its first two clashes (by then one knows who does what), and so does a long beginning. What everything
-  // takes at normal speed, in ms: more than one hit on each side and a jump to somebody else cost extra
-  const COST = { clash: 1500, extra: 360, leap: 620, fall: 850, walk: 2300, start: 1050, rule: 1000, help: 650, relic: 650, rise: 700, stays: 900, gain: 300, trick: 600, evening: 900, again: 900, boom: 1500, half: 1500, end: 1600 }, LONG = 23000;
-  let tempo = 1, pressed = 1, opening = 1, early = 1, third = 0; // third: the third clash. From there on `pressed` counts, before it `early`
+  // A fight that would take too long goes by faster after its first two clashes (by then one knows who does what), and so does a long beginning. The clash
+  // after the roar takes its time again: one is still reading what is different now. What everything takes at normal speed, in ms: more than one hit on each
+  // side and a jump to somebody else cost extra
+  const COST = { clash: 1500, extra: 360, leap: 620, fall: 850, walk: 2300, start: 1050, rule: 1000, help: 650, relic: 650, rise: 700, stays: 900, gain: 300, trick: 600, evening: 900, boom: 1500, roar: 900, end: 1600 }, LONG = 23000;
+  let tempo = 1, pressed = 1, opening = 1, early = 1, gentle = () => true; // gentle: does this beat take its time? For those `early` counts, for the others `pressed`
   const grind = new Map(); // a clash that is exactly like the one before -> how much faster it goes by, until something changes
   function cost(s) {
-    if (s.rule === 'rain' && !s.half) return 300;
+    if (s.rule === 'rain' && !s.angry) return 300;
     if (s.t !== 'clash') return (COST[s.t] ?? 500) + (s.t === 'fall' && s.who.some((u) => book.all.get(u)?.big) ? 850 : 0);
     const wild = (h) => book.all.get(h.by)?.kind === 'wild';
     return (COST.clash + s.hits.reduce((n, h) => n + (KINDS.includes(h.how?.[0]) ? COST.extra : wild(h) && !s.hits.some((x) => x.by === h.to && x.to === h.by) ? COST.leap : 0), 0)) / grind.get(s);
   }
   function measure(steps, start) {
-    const clashes = steps.flatMap((s, i) => (i >= start && s.t === 'clash' ? [i] : [])), before = Math.max(0, (clashes[0] ?? start) - start), sum = (from, to) => steps.slice(from, to).reduce((n, s) => n + cost(s), 0);
-    third = clashes[2] ?? steps.length;
+    const clashes = steps.flatMap((s, i) => (i >= start && s.t === 'clash' ? [i] : [])), before = Math.max(0, (clashes[0] ?? start) - start), third = clashes[2] ?? steps.length;
+    const roar = steps.findIndex((s) => s.t === 'roar'), after = roar < 0 ? -1 : steps.findIndex((s, i) => i > roar && s.t === 'clash');
+    gentle = (i) => i < third || (i >= roar && i <= after);
     grind.clear();
     let was = '', n = 0;
     for (const s of steps) if (s.t === 'clash') { const is = s.hits.map((h) => `${h.by}>${h.to}`).join(); n = is === was ? n + 1 : 0; was = is; grind.set(s, Math.min(1.7, 1 + 0.15 * n)); }
-    const soon = sum(start, third), rest = sum(third);
+    const sum = (like) => steps.reduce((n, s, i) => n + (i >= start && gentle(i) === like ? cost(s) : 0), 0), soon = sum(true), rest = sum(false);
     early = clamp((soon + rest) / LONG, 1, 1.15);
     pressed = clamp(rest / Math.max(5000, LONG - soon / early), 1, 1.6);
     opening = clamp(1 + 0.08 * (before - 2), 1, 1.4);
@@ -381,13 +377,13 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       }
       await wait(units.some((x) => x.big) ? 1280 : end ? 380 : 60);
     },
-    async end({ won }) { await acts.end(won); },
+    async end({ won }) { arena.shout.replaceChildren(); await acts.end(won); },
   };
 
   // ---------------------------------------------------------------- the whole fight
 
-  /** The rule as it is right now: after half-time that of the boss is another one. */
-  const ruled = (rule, first = battle.rules[0]) => ({ ...RULES[rule], ...(second && rule === first && RULES[rule].half) });
+  /** The rule as it is right now: once the boss has roared, its own is another one. */
+  const ruled = (rule, first = battle.rules[0]) => ({ ...RULES[rule], ...(roared && rule === first && RULES[rule].angry) });
   let lasting = null; // what the light is like for the rest of the fight
   let clashes = 0;    // so many have been shown
 
@@ -432,17 +428,17 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   }
   /** They have won: both teams together, each on its own board. Whoever has fallen is back, and whoever has rested comes, too. Returns those. `hero`: see `story`. */
   function reunite(hero = null) {
-    const teams = [[], []], back = [], home = new Map(battle.lines.flatMap((line, seat) => line.map((p) => [p.u, seat]))), here = new Set(lines.pets.flat());
+    const teams = [[], []], back = [], ours = new Set(battle.lines.flat().map((p) => p.u)), here = new Set(lines.pets.flat());
     for (const x of book.all.values()) {
       if (x.kind !== 'pet') continue;
       let unit = U(x.u);
       if (!here.has(unit)) {
-        if (!home.has(x.u)) continue; // a sprout
+        if (!ours.has(x.u)) continue; // a sprout
         if (unit) arena.drop(unit);
         unit = arena.make({ ...x, hp: x.most, shell: 0, nut: 0 });
         back.push(unit);
       }
-      teams[home.get(x.u) ?? x.seat].push(unit);
+      teams[x.seat].push(unit);
     }
     battle.lines.forEach((line, seat) => line.slice(PLACES).forEach((p) => { const unit = arena.make(petOf(p, seat)); back.push(unit); teams[seat].push(unit); }));
     arena.celebrate(teams, U(hero));
@@ -450,9 +446,9 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   }
   function rested() { for (const unit of arena.cast.values()) { unit.running?.cancel(); unit.ground?.cancel(); unit.now = unit.running = unit.ground = null; for (const x of [unit.act, unit.shadow, unit.idle]) x.style.transform = x.style.opacity = ''; unit.nums.style.opacity = ''; } }
 
-  function furnish(half, { day, rules, relics, foes } = battle) {
-    second = half;
-    arena.furnish({ region: WILD[foes.boards.flat()[0].id].region, boss: RULES[rules[0]]?.boss ?? null, step: (day % 3) + 1, held: relics, ruled: rules.map((rule) => ({ rule, every: ruled(rule, rules[0]).every ?? 0 })), half, big: foes.together });
+  function furnish(later, { day, rules, relics, foes } = battle) {
+    roared = later;
+    arena.furnish({ region: WILD[foes.boards.flat()[0].id].region, boss: RULES[rules[0]]?.boss ?? null, step: (day % 3) + 1, held: relics, ruled: rules.map((rule) => ({ rule, every: ruled(rule, rules[0]).every ?? 0 })), roared, big: foes.together });
   }
   /** The dots under the signs: the last one lights up in the clash after which the rule acts. That is the first one, and then every so many. `past`: that clash is over. */
   function count(n, past = false) {
@@ -470,7 +466,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     lasting = null;
     mood(null);
     seen = new Map();
-    furnish(upTo.some((s) => s.t === 'again'));
+    furnish(upTo.some((s) => s.t === 'roar'));
     count(upTo.findLast((s) => s.t === 'clash')?.n ?? 0, true);
   }
   /** Straight to step `at`: this page was closed or hidden, and my partner is there already. */
@@ -481,26 +477,26 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     for (const unit of arena.everybody()) angry(unit);
     run(arena.scene, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
   }
-  /** Large in the middle for a moment, for both to read. */
-  async function banner(cls, ms, ...inside) {
-    const { x, y, up, wide } = arena.m.say, node = el('div', { class: `pmb-banner ${cls}`, style: { left: `${x}px`, top: `${y}px`, maxWidth: `${wide}px` } }, ...inside);
+  /** Large for a moment, for both to read, while the story goes on. `x` is its middle, or with `left` its right edge, `y` its upper edge, or with `up` its lower one. */
+  function plate(cls, ms, { x, y, up, left, wide, size }, ...inside) {
+    const node = el('div', { class: `pmb-banner ${cls}`, style: { left: `${x}px`, top: `${y}px`, maxWidth: `${wide}px`, fontSize: size ? `${size}px` : '' } }, ...inside);
     arena.shout.append(node);
-    const mid = `translate(-50%, ${up ? -100 : 0}%)`, a = run(node, [{ transform: `${mid} scale(.3) rotate(-5deg)`, opacity: 0, easing: EASE.BACK }, { transform: `${mid} scale(1)`, opacity: 1, offset: 220 / ms }, { transform: `${mid} scale(1)`, opacity: 1, offset: 1 - 160 / ms }, { transform: `${mid} scale(1.08)`, opacity: 0 }], { duration: ms, fill: 'both' });
+    const mid = `translate(${left ? -100 : -50}%, ${up ? -100 : 0}%)`, a = run(node, [{ transform: `${mid} scale(.3) rotate(-5deg)`, opacity: 0, easing: EASE.BACK }, { transform: `${mid} scale(1)`, opacity: 1, offset: 220 / ms }, { transform: `${mid} scale(1)`, opacity: 1, offset: 1 - 160 / ms }, { transform: `${mid} scale(1.08)`, opacity: 0 }], { duration: ms, fill: 'both' });
     if (a) a.finished.then(() => node.remove(), () => node.remove()); else later(ms, () => node.remove());
-    await wait(ms);
   }
+  /** The same in the middle, and the story waits for it. */
+  const banner = (cls, ms, ...inside) => { plate(cls, ms, arena.m.say, ...inside); return wait(ms); };
 
   const kit = {
-    arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, weigh, banner, say, known, ruled,
+    arena, fx, pace, me, nameFor, U, spot, lines, wait, run, later, due, sound, pose, hop, flinch, shake, bump, mood, cheer, glide, moves, relink, close, hurt, gain, weigh, banner, plate, say, known, ruled,
     get battle() { return battle; }, get ahead() { return ahead; }, get tempo() { return tempo; }, get lasting() { return lasting; },
     /** The light stays like this until the fight is over. */
     stay(name) { lasting = name; mood(name); },
-    /** A rule for this half: its sign and its dots change. */
-    half() { furnish(true); count(clashes, true); },
+    /** The boss has roared: its sign, its dots and the land change. */
+    roared() { furnish(true); count(clashes, true); },
     /** What the log says about somebody, also when it is not on the stage right now. */
     truth: (u) => book.all.get(u),
     reunite, regroup, story,
-    nuts: (f) => nuts(battle, f),
     ruleSign, RULE,
   };
   const acts = createActs(kit);
@@ -508,7 +504,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
   async function beat(step, i) {
     globalThis.__mp?.beat?.(step, i);
     both.step(i);
-    pace.hurry = tempo = (ahead.blow >= 0 && i >= ahead.blow) || i < third ? early * (step.t === 'start' || step.t === 'evening' ? opening : 1) : Math.min(2.1, pressed * (grind.get(step) ?? 1));
+    pace.hurry = tempo = step.t === 'roar' || step.angry ? 1 : (ahead.blow >= 0 && i >= ahead.blow) || gentle(i) ? early * (step.t === 'start' || step.t === 'evening' ? opening : 1) : Math.min(2.1, pressed * (grind.get(step) ?? 1));
     const key = [step.t, step.key ?? step.rule ?? step.relic ?? step.why].filter(Boolean).join(':');
     const closing = AFTER.has(key) || AFTER.has(step.t) || step.t === 'end' ? null : close();
     if (!MEANWHILE.has(key)) await closing;
@@ -518,32 +514,28 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     pace.hurry = tempo;
     book.apply(step);
     for (const key of book.spent) arena.spend(key);
-    if (step.t === 'again') for (const u of book.here) if (U(u)) U(u).seat = book.all.get(u).seat;
     settle();
   }
 
   async function show(next, { from = null } = {}) {
-    const outcome = fight(next), { steps, mid } = outcome, going = mid > 0 && book?.here.length > 0 && battle?.day === next.day && battle.morning === next.morning, name = `${api.round ?? 0}.${next.day}.${next.morning}.${next.half ? 2 : 1}`;
-    let start = mid ?? 0;
+    const { steps, pets, foes } = fight(next);
     asked += 1; // whatever is still being prepared comes too late
-    both.begin(name);
+    both.begin(`${api.round ?? 0}.${next.day}.${next.morning}`);
     pace.fight = true;
     arena.room();
-    if (!going) arena.clear(true);
+    arena.clear(true);
     await both.ask();
-    const there = both.leap(start);
-    if (there !== null) start = there;
+    const there = both.leap(0), start = there ?? 0;
     open(next, steps.slice(0, start));
     ahead = foresee(steps);
     measure(steps, start);
     rested();
     // The pets are seen from the first moment on. Of the wild ones, whoever has not been prepared is made while the page goes on
-    const missing = new Set(going ? [] : book.here.filter((u) => !U(u) && book.all.get(u).kind === 'wild'));
+    const missing = new Set(book.here.filter((u) => !U(u) && book.all.get(u).kind === 'wild'));
     sync(missing);
     arena.arrange();
-    if (start) for (const unit of arena.everybody()) angry(unit);
     if (there !== null) leap(next, steps, start);
-    else if (!going) await acts.enter({ from, short: start > 0, others: async () => {
+    else await acts.enter({ from, others: async () => {
       if (!missing.size) return;
       let since = performance.now();
       for (const u of missing) { arena.make(book.all.get(u)); if (performance.now() - since > 25) { await pace.frame(); since = performance.now(); } }
@@ -560,8 +552,8 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
     pace.hurry = tempo = 1;
     pace.fight = false;
     const left = (list) => list.map((m) => [m.u, m.atk, m.hp]).sort();
-    done = !outcome.half;
-    if (!outcome.half) globalThis.__mp?.audit?.(next.day, left(arena.everybody()), left([...outcome.pets.flat(), ...outcome.foes])); // for the tests: what was shown is what happened
+    done = true;
+    globalThis.__mp?.audit?.(next.day, left(arena.everybody()), left([...pets.flat(), ...foes])); // for the tests: what was shown is what happened
   }
 
   const view = {
@@ -576,7 +568,7 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       await new Promise((ok) => { setTimeout(ok, 300); }); // whoever is choosing changes their mind a moment later
       for (const early = fx.wake(); early.length;) await inSpareTime('battle wakes up', early.shift()); // first of all: it takes longest, and every fight needs it
       if (over()) return;
-      const then = openBook({ evening: [[], []], half: null, ...draft }), who = then.here.map((u) => then.all.get(u)), seen = new Set(), size = arena.expected(who, draft.foes.together);
+      const then = openBook(draft), who = then.here.map((u) => then.all.get(u)), seen = new Set(), size = arena.expected(who, draft.foes.together);
       const pictures = paintAhead(size.filter((x) => { const key = `${x.id}.${x.form}.${x.head}`; return !seen.has(key) && seen.add(key); }));
       await inSpareTime(`${prefix} place`, () => { if (!over()) { furnish(false, draft); arena.scene.getBoundingClientRect(); } }); // asking for it makes the browser lay it out now
       await pictures;
@@ -606,35 +598,34 @@ export function createBattle({ api, stage, pace, me, nameFor, onUnit, say: tell 
       while (jobs.length && !over()) await inSpareTime(`${prefix} effects`, () => { const from = performance.now(); while (jobs.length && performance.now() - from < 6) jobs.shift()(); });
     },
     /**
-     * Shows the fight. Ends when it is over, at half-time, or when both want to skip. After half-time the same fight comes again, with what the players have done: then it goes on there.
+     * Shows the fight. Ends when it is over, or when both want to skip.
      * @param {object} next                               `state.battle`
      * @param {{ from?: (u: string) => DOMRect | null }} [o]   where a pet stood before: it runs from there onto the board
      */
     play(next, o) { const skipped = new Promise((ok) => { finish = ok; }); return Promise.race([show(next, o), skipped]); },
-    /** How a fight stands at its end (or at half-time), without playing it: for a page that comes back, and for "Skip". */
+    /** How a fight stands at its end, without playing it: for a page that comes back, and for "Skip". */
     rest(next) {
-      const lost = next.won === false;
-      mood(lost ? 'dusk' : null);
+      mood(next.won ? null : 'dusk');
       if (done && battle?.day === next.day && battle.morning === next.morning) return; // it is there already
-      const { steps, half } = fight(next), won = !half && steps.at(-1)?.won, boss = won && next.foes.together;
+      const { steps, won } = fight(next), boss = won && next.foes.together;
       arena.clear();
       open(next, steps);
       ahead = foresee(steps);
-      if (lost) mood('dusk');
+      if (!won) mood('dusk');
       rested();
       sync();
       if (boss) arena.keep(arena.make({ ...[...book.all.values()].find((x) => x.big), hp: 0 }));
-      if (won) reunite(story().hero?.u); else if (lost) for (const unit of regroup()) unit.art.ready.then(() => acts.patch(unit));
+      if (won) reunite(story().hero?.u); else for (const unit of regroup()) unit.art.ready.then(() => acts.patch(unit));
       arena.arrange();
       if (boss) acts.seat(arena.guest);
       for (const unit of arena.everybody()) angry(unit);
-      done = !half;
+      done = true;
     },
     /** What is playing ends where it is. */
     cancel() { finish = null; both.over(); pace.drop(); pace.fight = false; fx.clear(); arena.shout.replaceChildren(); mood(null); rested(); },
     clear() { this.cancel(); arena.clear(); book = null; done = false; },
-    /** Somebody on the stage as it is right now, for its card: { u, id, form, type, as, seat, atk, hp, kind }. */
-    look(u) { const x = U(u); return x && { u: x.u, id: x.id, kind: x.kind, form: x.form, type: x.type, as: x.as, seat: x.seat, atk: x.atk, hp: Math.max(0, x.hp) }; },
+    /** Somebody on the stage as it is right now, for its card: { u, id, form, type, as, seat, atk, hp, kind, angry }. angry: a boss that has roared. */
+    look(u) { const x = U(u); return x && { u: x.u, id: x.id, kind: x.kind, form: x.form, type: x.type, as: x.as, seat: x.seat, atk: x.atk, hp: Math.max(0, x.hp), angry: !!x.big && roared }; },
     /** So many things are in the air (for the tests). */
     get air() { return fx.out; },
     /** Where it is on the page: the square in which it is drawn. A beaten boss is there until `clear`. */

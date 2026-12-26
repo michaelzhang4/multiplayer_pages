@@ -1,9 +1,9 @@
 // The state comes from the host's page, and nobody has to believe that page. Whatever is drawn goes through here first: everything known is copied
 // field by field, everything else is left out. The seed does not come along either: what is drawn cannot tell what the next shop will bring.
 import { DAYS, LEVELS, NEST, OFFER, PLACES, ROOM } from './logic.js';
-import { IDS, MAX, REGIONS, RELIC_IDS, RULE_IDS, SPOILS, SPROUT, TYPES, WILD, isFight, isFood, isPet, isRelic, isType, isWild, wildOf } from './roster.js';
+import { IDS, MAX, PETS, REGIONS, RELIC_IDS, RULE_IDS, SPOILS, TYPES, WILD, isFight, isFood, isPet, isRelic, isType, isWild, wildOf } from './roster.js';
 
-const PHASES = ['starter', 'relic', 'camp', 'half', 'spoils', 'over'], ACTS = ['pick', 'buy', 'move', 'feed', 'sell', 'roll', 'pin', 'coin', 'give', 'please', 'offer', 'swap', 'ready'];
+const PHASES = ['starter', 'relic', 'camp', 'spoils', 'over'], ACTS = ['pick', 'buy', 'move', 'feed', 'sell', 'roll', 'pin', 'coin', 'give', 'please', 'offer', 'swap', 'ready'];
 const MOST = 9999, CROWD = 6, SHELF = 8, FREE = 12, HEARTS = 3;
 
 const int = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.trunc(v))) : lo);
@@ -59,30 +59,16 @@ function team(v, fresh) {
 }
 
 const gives = (v) => list(v, 24).map(gain).filter((g) => g?.to);
-const fed = (v) => pair(v, (f) => (isFood(thing(f).id) && isName(f.to) ? { id: f.id, to: f.to } : null));
 
 function battle(v) {
   if (!v || typeof v !== 'object') return null;
-  const fresh = once(new Set()), half = thing(v.half), lines = pair(v.lines, (x) => line(x, fresh)), against = foes(v.foes, fresh);
+  const fresh = once(new Set()), lines = pair(v.lines, (x) => line(x, fresh)), against = foes(v.foes, fresh);
   if (!against.boards.some((row) => row.length)) return null; // nobody there: nothing to be seen
   return {
     lines, evening: pair(v.evening, gives), relics: pair(v.relics, (x) => all(x, RELIC_IDS.length, isRelic)), foes: against,
-    rules: all(v.rules, 2, (x) => RULE_IDS.includes(x)), day: int(v.day, 0, DAYS - 1), half: v.half ? { lines: pair(half.lines, (x) => all(x, 2 * ROOM, isName)), fed: fed(half.fed) } : null,
-    morning: int(v.morning, 0, 99), won: typeof v.won === 'boolean' ? v.won : null, hearts: int(v.hearts, 0, HEARTS), stars: pair(v.stars, (u) => (isName(u) ? u : null)), star: int(v.star, 0, 99),
+    rules: all(v.rules, 2, (x) => RULE_IDS.includes(x)), day: int(v.day, 0, DAYS - 1),
+    morning: int(v.morning, 0, 99), won: v.won === true, hearts: int(v.hearts, 0, HEARTS), stars: pair(v.stars, (u) => (isName(u) ? u : null)), star: int(v.star, 0, 99),
     trophy: isRelic(thing(v.trophy).id) ? { id: v.trophy.id, seat: v.trophy.seat === 1 ? 1 : 0, blow: v.trophy.blow === true } : null,
-  };
-}
-
-function halfTime(v, fresh) {
-  if (!v || typeof v !== 'object') return null;
-  const stands = (x) => ({ ...body(x), full: int(x.full, 1, MOST), nut: int(x.nut, 0, 99), as: as(x.as), shell: x.shell === true, lives: int(x.lives, 0, 9), home: x.home === 1 ? 1 : 0, sent: x.sent === true, used: x.used === true });
-  const { boards } = foes(v.foes, fresh), type = as(thing(thing(thing(v.foes).boards)[0]?.[0]).type), full = int(thing(thing(thing(v.foes).boards)[0]?.[0]).full, 1, MOST);
-  if (!boards[0].length) return null;
-  const big = { ...boards[0][0], type: type ?? WILD[boards[0][0].id].type, full };
-  return {
-    lines: pair(v.lines, (x) => list(x, ROOM).filter((y) => (isPet(thing(y).id) || thing(y).id === SPROUT.id) && fresh(y)).map(stands)),
-    foes: { together: true, boards: [[big], [{ ...big }]] },
-    snacks: pair(v.snacks, (x) => goods(x, 2, isFood, fresh)), fed: fed(v.fed),
   };
 }
 
@@ -111,17 +97,15 @@ export function vetted(v) {
   const offer = phase === 'starter' || phase === 'relic' || phase === 'spoils' ? all(s.offer, OFFER, offered) : [], finds = thing(s.finds), one = (x, known) => goods([x], 1, known, fresh)[0] ?? null;
   const out = {
     level: int(s.level, 1, LEVELS), phase, day: int(s.day, 0, DAYS - 1), morning: int(s.morning, 0, 99), hearts: int(s.hearts, 0, HEARTS), won: typeof s.won === 'boolean' ? s.won : null,
-    route: floors(s.route), starters: all(s.starters, 3, isPet), cast: [0, 1, 2].map((i) => all(list(s.cast, 3)[i], 5, isPet)),
+    route: floors(s.route), starters: pair(s.starters, (id) => (isPet(id) && !PETS[id].tier ? id : null)),
     offer, picks: pair(s.picks, (x) => (offer.includes(x) ? x : null)), finds: null,
     teams: pair(s.teams, (t) => team(t, fresh)),
-    beach: null, foes: foes(s.foes, fresh), half: null, battle: battle(s.battle),
+    beach: null, foes: foes(s.foes, fresh), battle: battle(s.battle),
     tally: pair(s.tally, tally), log: list(s.log, 12).map(told).filter(Boolean),
   };
   out.teams.forEach((t, i) => { if (t.offer && !(t.line.some((p) => p.u === t.offer.u) && out.teams[1 - i].line.some((p) => p.u === t.offer.for))) t.offer = null; });
   out.beach = one(s.beach, (id) => isPet(id) || isFood(id));
   if (s.finds) { const egg = one(finds.egg, isPet), [basket, berry] = [[finds.basket, 2], [finds.berry, 3]].map(([x, n]) => goods(x, n, isFood, fresh)), [honey, soup] = [finds.honey, finds.soup].map((x) => one(x, isFood)); if (egg && honey && soup) out.finds = { egg, basket, honey, soup, berry }; }
-  if (phase === 'half') out.half = halfTime(s.half, once(new Set()));
-  if (phase === 'half' && !out.half) out.phase = 'over';
   return out;
 }
 export { PLACES, TYPES };

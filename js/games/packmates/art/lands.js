@@ -687,7 +687,7 @@ export function createLand({ pace, id = 'pm', pad = 0 }) {
   return {
     node,
     /** Nothing happens if it is there already. Another place or another day comes slowly out of the old one. */
-    show({ region, boss = null, step = 1, use = 'camp', together = false, half = 1 }) {
+    show({ region, boss = null, step = 1, use = 'camp', together = false, angry = false }) {
       const next = `${region}.${boss}.${step}.${together}`, was = seen;
       seen = node.getClientRects().length > 0;
       if (next !== key) {
@@ -698,7 +698,7 @@ export function createLand({ pace, id = 'pm', pad = 0 }) {
         const a = old.length && was && seen ? pace.run(fresh, [{ opacity: 0 }, { opacity: 1 }], { duration: 700 }) : null, gone = () => old.forEach((x) => x.remove());
         if (a) a.finished.then(gone, gone); else gone();
       }
-      for (const x of place.children) { x.classList.toggle('is-fight', use === 'fight'); x.classList.toggle('is-camp', use !== 'fight'); x.classList.toggle('is-wild', half === 2); }
+      for (const x of place.children) { x.classList.toggle('is-fight', use === 'fight'); x.classList.toggle('is-camp', use !== 'fight'); x.classList.toggle('is-angry', angry); }
     },
     /** The upper board gets this share of the height: the ground glides there. With 'between' this is where the numbers of the upper line end. */
     split(share = 0.5) { node.style.setProperty('--split', Math.min(0.6, Math.max(0.2, share))); },
