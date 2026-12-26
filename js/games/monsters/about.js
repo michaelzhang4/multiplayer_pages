@@ -5,7 +5,7 @@ import { ARENAS, homeOf, swapsToGrow } from './arenas.js';
 import { GEM_NAMES } from './board.js';
 import { atHome, count, pastFor, phraseFor, sentencesFor } from './effects.js';
 import { EVOLVE_COST, FIRST_STRIKE, HEAD_START, RED_MOON, REWARD_FROM, START_SWAPS, SWAPS, idle, surplus } from './logic.js';
-import { RACES, raceLine } from './races.js';
+import { RACES, goalOf } from './races.js';
 import { ROSTER, effectsOf } from './roster.js';
 import { signsOf } from './signs.js';
 
@@ -65,11 +65,12 @@ export function specialOf(arena) {
 }
 
 const signed = (title, lines) => ({ title, signs: lines.map(([sign]) => sign), lines: lines.map(([, words]) => `${words}.`) });
-/** The arena: its race, its reward, and what is special about it. Every line has its sign. */
+/** The arena: its race, the prize, its reward, and what is special about it. Every line has its sign, and says first what one has to know. */
 export function arenaCard(arena) {
   const { name, race, reward, free } = ARENAS[arena];
   return signed(name, [
-    [RACES[race.by].sign, `${raceLine(race)}. Both start again next turn`],
+    [RACES[race.by].sign, `${goalOf(race)}. ${RACES[race.by].counts}`],
+    [signsOf(race.prize)[0][0], `Prize: ${phraseFor(race.prize)}. Both start again next turn`],
     [signsOf(reward)[0][0], `Every match of ${REWARD_FROM} or more gems: ${phraseFor(reward)}. An evolved monster gets that for ${EVOLVE_COST} berries${free ? '' : ' and a swap'}`],
     ...specialOf(arena),
   ]);

@@ -24,9 +24,9 @@ const FAN = [[-0.5, 0.15], [0.5, -0.05], [0, -0.5], [-0.6, -0.6], [0.6, -0.75]];
 
 /** @param {object} v  what view.js shares: the page, the board, `shown` and the functions that paint it */
 export function createPlayer(v) {
-  const { api, me, wrap, tiles, tray, raceBox, gift, lanes, flare, pace, fx, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf } = v;
+  const { api, me, wrap, tiles, tray, raceBox, prize, lanes, flare, pace, fx, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf } = v;
   const { wait, run } = pace;
-  let flashed = -1e9, giver = gift; // `giver`: where on the page the arena gives something from
+  let flashed = -1e9, giver = raceBox; // `giver`: where on the page the arena gives something from
 
   // ---------------------------------------------------------------- where things are
 
@@ -357,7 +357,7 @@ export function createPlayer(v) {
     /** The arena lights up and says its name. What it gives comes in the steps after this one. */
     async reward(e, c) {
       const { arena } = v.shown, { name, reward } = ARENAS[arena], b = boardBox(), light = lightOf(arena);
-      giver = gift.offsetTop > raceBox.offsetTop ? raceBox : gift; // over a small board there is no room for the signs of the reward
+      giver = raceBox;
       const at = spot(giver);
       say(c.seat, el('b', {}, `${name} `), wordsFor(reward));
       api.sound('cosmos');
@@ -376,7 +376,7 @@ export function createPlayer(v) {
      */
     async won(e) {
       const { arena } = v.shown, { race } = ARENAS[arena], side = sideOf(e.seat), who = `${e.seat === me ? 'You win' : `${nameOf(e.seat)} wins`} the race`, both = (n) => { v.shown.race = v.shown.race.with(e.seat, n); v.paintRace(); };
-      giver = raceBox;
+      giver = prize;
       both(race.n);
       pop(lanes[e.seat]);
       api.sound('charge');

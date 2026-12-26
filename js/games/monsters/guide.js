@@ -165,7 +165,7 @@ export default [
       ${arenas(({ race: { by, n, prize: gets } }, x, y, color) => signs([[RACES[by].sign, `${n}`], '>', ...signsOf(gets)], x, y, color, 0.86))}`;
   }),
 
-  page('Read every detail', 'Rest on any move, monster or sign to read everything it does. On a phone, keep your finger on it.', () => {
+  page('Read every detail', 'Rest on a move, a monster, a sign or the bar of the arena to read everything about it. On a phone, keep your finger on it.', () => {
     const { title, lines } = moveCard({ id: 'voidling' }, 1, null, { mine: true }), rows = lines.flatMap((line) => wrap(line, 36)), h = 46 + rows.length * 24, tone = TONES.C;
     return `${NIGHT}${rock(82, 238, 134)}${monster('voidling', 'base', 84, 244, 176)}
       ${move('voidling', 1, 176, 157, 238, 99, { on: true, marks: Math.min(18, 214 / ROSTER.voidling.moves[1].cost.C - 1.5) })}

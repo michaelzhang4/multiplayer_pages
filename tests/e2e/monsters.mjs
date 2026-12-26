@@ -195,7 +195,7 @@ async function compare(g, s) {
         hp: sides((side) => Number(q(`hp-${side}`).textContent)), shield: sides((side) => q(`shield-${side}`).textContent), bars: sides(bar), forms: all('.mm-side.is-mine .mm-mon, .mm-side.is-theirs .mm-mon').map((n) => `${n.dataset.monster} ${n.dataset.form}`), turn: q('turn').textContent,
         stock: sides((side) => [0, 1].map((m) => heaps(`stock-${side}-${m}`))), berries: sides((side) => heaps(`berries-${side}`)), marks: ['', 'enemy-'].map((side) => [0, 1].map((m) => [0, 1].map((k) => all('.mm-marks > i use', q(`${side}move-${m}-${k}`)).filter((n) => !n.getAttribute('href').endsWith('o')).length))),
         coins: [Number(q('swaps').dataset.n), coins.filter((n) => n.classList.contains('is-left') && getComputedStyle(n.lastElementChild).visibility === 'visible').length, coins.length, q('swaps').textContent, q('swaps').getAttribute('aria-label')],
-        arena: [root.dataset.arena, all('.mm-gift b', q('arena')).map((n) => n.textContent), all('.mm-gift .mm-dots i', q('arena')).length, q('arena').getAttribute('aria-label')],
+        arena: [root.dataset.arena, q('prize').offsetWidth > 0, all('b', q('prize')).map((n) => n.textContent), all('.mm-dots i', q('prize')).length, q('arena').getAttribute('aria-label')],
         race: all('.mm-lane, .mm-race__rest', q('race')).filter(isSeen).map((n) => n.textContent), words: ['', 'enemy-'].map((side) => [0, 1].map((m) => [0, 1].map((k) => q(`${side}move-${m}-${k}`).querySelector('.mm-move__words').textContent))),
         plates: ['evolve', 'enemy'].map((side) => [0, 1].map((m) => q(`${side}-${m}`).querySelector('.mm-evolve__words').textContent)),
         running: sides((side) => all(`.mm-hud.is-${side} .mm-chip`).map((n) => `${n.className.split('is-')[1]} ${all('.mm-dots i', n).length}`)), frozen: sides((side) => all(`.mm-side.is-${side} .mm-frost:not([hidden]) .mm-dots i`).length), double: all('.mm-gains .mm-chip').length,
@@ -218,8 +218,8 @@ async function compare(g, s) {
       assert.deepEqual(seen.marks, every.map((p) => p.team.map((mon) => ROSTER[mon.id].moves.map(({ cost }) => Object.entries(cost).reduce((n, [g, k]) => n + Math.min(k, mon.charge[g]), 0)))), 'the prices are as full as the stock allows');
       assert.deepEqual(seen.coins, [s.swaps, Math.min(30, s.swaps), Math.max(2, Math.min(30, s.swaps)), s.swaps > 5 ? String(s.swaps) : '', `${s.swaps} ${s.swaps === 1 ? 'swap' : 'swaps'} left`]);
       assert.equal(seen.double, s.players[s.turn].double);
-      const { title, lines } = arenaCard(s.arena), { reward, race: { n } } = ARENAS[s.arena], gives = signsOf(reward);
-      assert.deepEqual(seen.arena, [s.arena, gives.map(([, text]) => text).filter(Boolean), gives.reduce((sum, [, , turns = 0]) => sum + turns, 0), [`${title}.`, ...lines, s.rest ? 'The race is over for this turn.' : `You have ${s.race[me]}, ${partner} has ${s.race[1 - me]}.`].join(' ')]);
+      const { title, lines } = arenaCard(s.arena), { reward, race: { n, prize } } = ARENAS[s.arena], gives = signsOf(prize);
+      assert.deepEqual(seen.arena, [s.arena, true, gives.map(([, text]) => text).filter(Boolean), gives.reduce((sum, [, , turns = 0]) => sum + turns, 0), [`${title}.`, ...lines, s.rest ? 'The race is over for this turn.' : `You have ${s.race[me]}, ${partner} has ${s.race[1 - me]}.`].join(' ')]);
       assert.deepEqual(seen.race, s.rest ? ['next turn'] : whose.map((seat) => `${s.race[seat]}/${n}`), 'mine first, on both screens');
       assert.deepEqual(seen.plates, whose.map((seat) => s.players[seat].team.map((mon) => wordsFor(mon.evolved ? reward : ROSTER[mon.id].evolve, mon.evolved ? {} : about(seat, mon)))), 'what berries bring');
       const copied = s.lastMove && `Repeats ${ROSTER[s.lastMove.id].moves[s.lastMove.k].name}`;
@@ -263,6 +263,8 @@ async function opened(page, selector, ...words) {
   return said;
 }
 const gone = (page) => card(page).waitFor({ state: 'hidden', timeout: 3000 });
+/** After a new size: where something lies has settled. */
+const still = (page, selector) => page.locator(selector).evaluate(async (n) => { for (let was, now, same = 0; same < 3; was = now) { await new Promise(requestAnimationFrame); now = JSON.stringify(n.getBoundingClientRect()); same = now === was ? same + 1 : 0; } });
 async function hover(page, selector, ...words) {
   const { width, height } = page.viewportSize(), away = () => page.mouse.move(width / 2, height - 10);
   await away();
@@ -287,6 +289,21 @@ async function held(g, page, id, ...words) {
   await pause(250);
   assert.deepEqual([(await both(g)).last.n, await card(page).isVisible()], [n, true], `${id}: it only explained`);
   return () => page.touchscreen.tap(finger.x, finger.y);
+}
+
+/** How far both are, as the card of the arena shows it: names and numbers, or that the race rests. And what `me` should see there. */
+const standing = (page) => card(page).locator('.mm-run').evaluate((n) => (n.children.length ? [...n.children].map((x) => [x.firstChild.textContent, x.lastChild.textContent]) : n.textContent));
+const runners = (s, me, name) => (s.rest ? 'The race is over for this turn.' : [me, 1 - me].map((seat) => [seat === me ? 'You' : seat ? name : 'Ana', `${s.race[seat]}/${ARENAS[s.arena].race.n}`]));
+/** Runs in the page: what is wrong with the open card of the arena, and with the bar it belongs to. */
+function arenaLayout() {
+  const root = document.querySelector('.g-monsters'), box = (s) => root.querySelector(s).getBoundingClientRect(), tip = root.querySelector('.mm-tip'), a = tip.getBoundingClientRect(), b = box('.mm-board'), bar = box('.mm-race'), hit = box('.mm-place'), mark = box('.mm-place .mm-more'), wrong = [];
+  if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4) wrong.push('it lies on the board');
+  for (const n of tip.querySelectorAll('p, .mm-lane')) { if (n.scrollWidth > n.clientWidth + 1) wrong.push(`${n.className} is cut off`); if (parseFloat(getComputedStyle(n).fontSize) < 11) wrong.push(`${n.className} is too small`); }
+  if (tip.querySelectorAll('.has-sign > i > svg').length !== tip.querySelectorAll('.has-sign').length) wrong.push('a sign is missing');
+  for (const n of root.querySelectorAll('.mm-battle .mm-lane, .mm-prize')) if (n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().right > bar.right) wrong.push(`${n.className} is cut off in the bar`);
+  if (Math.min(hit.width, hit.height) < 40) wrong.push(`the bar takes a finger on ${Math.round(hit.width)}×${Math.round(hit.height)} only`);
+  if (!mark.width || mark.left < 0 || mark.right > innerWidth) wrong.push('nothing shows that it can be opened');
+  return wrong;
 }
 
 // ---------------------------------------------------------------- the parts
@@ -470,7 +487,7 @@ const parts = {
 
   /** Whose turn it is can be seen without reading, and stands on the frame of the board: large, always in the same place, and in nobody's way. */
   async 'whose turn it is'(t) {
-    for (const [width, height, least] of [[1440, 900, 26], [390, 844, 19]]) {
+    for (const [width, height, least] of [[1440, 900, 26], [390, 844, 17]]) { // with the longest name there is
       const g = await pair(t, { width, height, query: '&seed=5' }), choose = bot(3);
       g.name = 'Maximiliana-Bern';
       const look = (page) => page.evaluate(() => {
@@ -714,13 +731,14 @@ const parts = {
     // On a phone it is a finger held down, on both screens.
     const phones = await pair(t, { width: 390, height: 844, touch: true, query: '&seed=2&opts={"arena":"swamp"}' });
     await settled(phones);
-    for (const page of phones.seats) await held(phones, page, 'pick-arena', ...told('swamp'));
+    const heldOn = async (id) => { for (const page of phones.seats) { await held(phones, page, id, ...told('swamp')); await page.touchscreen.tap(195, 420); await gone(page); } }; // this one stays until the next press, which does nothing else
+    await heldOn('pick-arena');
     await put(phones, (x) => { x.arena = place; });
     for (const page of phones.seats) await held(phones, page, `pick-${own}`, ...welcome);
     await put(phones, (x) => { x.arena = 'swamp'; });
     await skip(phones, bot(3), (x) => x.phase === 'battle');
     await settled(phones);
-    for (const page of phones.seats) await held(phones, page, 'arena', ...told('swamp'));
+    await heldOn('arena');
     // The line below the board has room for what it gave, on the smallest one as well.
     for (const page of phones.seats) await page.setViewportSize({ width: 360, height: 640 });
     for (const id of ['aurora', 'swamp']) {
@@ -785,6 +803,130 @@ const parts = {
       await hover(page, `${ROOT} .mm-act.is-won`, ...wording(arenaCard(arena)));
       await click(page, 'history');
     }
+  },
+
+  /** On a phone a tap opens it. The next one closes it, wherever it is, and does nothing else. The card leaves the board free and goes along with the battle. */
+  async 'the card of the arena under a finger'(t) {
+    const g = await pair(t, { width: 360, height: 640, touch: true, query: '&seed=2', speed: 8, reducedMotion: 'reduce' }), [host, guest] = g.seats;
+    const touch = async (page, where) => { await page.bringToFront(); await still(page, where); const b = await page.locator(where).boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+    g.name = 'Maximiliana-Bern';
+    // While choosing it says what the arena is about, and nobody is chosen by the tap that closes it.
+    let s = await both(g);
+    await settled(g);
+    await touch(host, at('pick-arena'));
+    await opened(host, at('pick-arena'), ...wording(arenaCard(s.arena)));
+    assert.equal(await card(host).locator('.mm-lane').count(), 0, 'nobody has begun yet');
+    await touch(host, at(`pick-${s.offer[3]}`));
+    await gone(host);
+    assert.deepEqual(await both(g), s);
+    await skip(g, bot(3), (x) => x.phase === 'battle');
+    for (const id of ARENA_IDS) {
+      const { race } = ARENAS[id];
+      s = await put(g, battle([['finlet', { W: 9 }, true], ['voltray', {}]], [['snipkin', { W: 9, L: 9 }], ['nebkit', {}]], { turn: 0, swaps: 2, arena: id, race: [race.n - 1, 0], rest: 0 }, { hp: 60, berries: 9 }, { hp: 80 }));
+      await compare(g, s);
+      for (const [width, height] of [[360, 640], [390, 844], [640, 360], [844, 390]]) for (const [me, page] of g.seats.entries()) {
+        await page.setViewportSize({ width, height });
+        await touch(page, at('arena'));
+        await opened(page, at('arena'), ...wording(arenaCard(id)));
+        assert.deepEqual([await standing(page), await page.evaluate(arenaLayout)], [runners(s, me, g.name), []], `${id} at ${width}×${height}, seat ${me}`);
+        if (!me && width === 360) await snap(page, `card-${id}`);
+        await touch(page, at('arena')); // the bar itself closes it, too
+        await gone(page);
+      }
+    }
+    // Whatever the next tap hits, it only closes the card.
+    await host.setViewportSize({ width: 390, height: 844 });
+    for (const where of ['cell="10"', 'testid="move-0-0"', 'testid="evolve-1"', 'testid="enemy-0"', 'testid="history"', 'testid="end-turn"', 'testid="hp-theirs"']) {
+      await touch(host, at('arena'));
+      await opened(host, at('arena'));
+      await touch(host, `${ROOT} [data-${where}]`);
+      await gone(host);
+      await host.waitForTimeout(120);
+      assert.deepEqual([await both(g), await host.locator('.is-picked, .is-no, .mm-look:not([hidden]), .mm-history:not([hidden])').count()], [s, 0], where);
+    }
+    await touch(host, at('arena'));
+    await opened(host, at('arena'));
+    await gestures.swipe(host, host, ...matching(decode(s.board))[0]);
+    await gone(host);
+    await host.waitForTimeout(300);
+    assert.deepEqual([await both(g), await host.locator(`${ROOT} .is-held`).count()], [s, 0], 'and a swipe moves nothing');
+    await touch(host, at('arena'));
+    await opened(host, at('arena'));
+    await host.touchscreen.tap(362, 24); // a button on top of the page, which belongs to the site
+    await gone(host);
+    assert.equal(await host.locator('[role="dialog"]:visible, [role="menu"]:visible').count(), 0);
+    // It stays open while the other one plays, and says how far both are.
+    const arena = ARENA_IDS.find((id) => ARENAS[id].race.by === 'attacks'), { race } = ARENAS[arena];
+    s = await put(g, battle([['finlet', { W: 40 }], ['voltray', {}]], [['snipkin', {}], ['nebkit', {}]], { turn: 0, swaps: 2, arena, race: [Math.max(0, race.n - 2), 0], rest: 0 }, {}, { hp: 118 }));
+    await touch(guest, at('arena'));
+    for (let i = s.race[0]; i < race.n; i++) {
+      s = await play(g, s, { type: 'fire', m: 0, k: 0 });
+      await settled(g);
+      await opened(guest, at('arena'), ...wording(arenaCard(arena)));
+      assert.deepEqual(await standing(guest), runners(s, 1, g.name));
+    }
+    assert.equal(s.rest, 1);
+    s = await play(g, s, { type: 'end' });
+    await settled(g);
+    assert.deepEqual([await standing(guest), s.rest], [runners(s, 1, g.name), 0]);
+    await guest.touchscreen.tap(200, 300);
+    await gone(guest);
+    assert.deepEqual(await both(g), s);
+  },
+
+  /** Under the mouse it comes by itself, a click makes it stay, and the keyboard opens and closes it. */
+  async 'the card of the arena with mouse and keys'(t) {
+    const g = await pair(t, { width: 1280, height: 800, query: '&seed=2', speed: 8 }), [page, guest] = g.seats;
+    g.name = 'Maximiliana-Bern';
+    let s = await skip(g, bot(3), (x) => x.phase === 'battle');
+    await page.bringToFront();
+    for (const id of ARENA_IDS) {
+      s = await put(g, battle([['finlet', { W: 9 }, true], ['voltray', {}]], [['snipkin', { W: 9, L: 9 }], ['nebkit', {}]], { turn: 1, swaps: 2, arena: id, race: [0, ARENAS[id].race.n - 1], rest: 0 }, { hp: 60, berries: 9 }, { hp: 80 }));
+      for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [820, 1180], [740, 700]]) {
+        await page.setViewportSize({ width, height });
+        await still(page, at('arena'));
+        await page.locator(at('arena')).hover();
+        await opened(page, at('arena'), ...wording(arenaCard(id)));
+        assert.deepEqual([await standing(page), await page.evaluate(arenaLayout)], [runners(s, 0, g.name), []], `${id} at ${width}×${height}`);
+        if (width === 1280) await snap(page, `card-${id}-desk`);
+        await page.mouse.move(width / 2, height - 6);
+        await gone(page);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const expanded = () => page.locator(at('arena')).getAttribute('aria-expanded'), later = async (ms = 320) => { await page.waitForTimeout(ms); return [await card(page).isVisible(), await expanded()]; };
+    // A click makes it stay: it does not go with the mouse, nor give way to the card of something else, and the next click only closes it.
+    s = await put(g, (x) => { x.turn = 0; });
+    await page.locator(at('arena')).hover();
+    await opened(page, at('arena'));
+    await page.locator(at('arena')).click();
+    await page.locator(at('move-0-0')).hover();
+    assert.deepEqual(await later(), [true, 'true']);
+    await opened(page, at('arena'), ...wording(arenaCard(s.arena)));
+    await page.locator(at('move-0-0')).click();
+    await gone(page);
+    assert.deepEqual([await both(g), await expanded()], [s, 'false'], 'the move waits for a click of its own');
+    await page.locator(at('arena')).click();
+    await opened(page, at('arena'));
+    await page.locator(at('arena')).click();
+    assert.deepEqual(await later(), [false, 'false'], 'and it does not come back under the mouse');
+    s = await play(g, s, { type: 'fire', m: 0, k: 0 });
+    // It opens as soon as it has the focus. Enter and the space bar close and open it, Escape closes it, and the next Tab leaves it.
+    await page.mouse.move(640, 794);
+    await tabTo(page, at('arena'), ...wording(arenaCard(s.arena)));
+    for (const [key, open] of [['Enter', false], ['Enter', true], ['Space', false], ['Space', true], ['Escape', false], ['Enter', true]]) { await page.keyboard.press(key); assert.deepEqual(await later(60), [open, String(open)], key); }
+    await page.keyboard.press('Tab');
+    assert.equal(await expanded(), 'false');
+    assert.deepEqual(await both(g), s);
+    // In a small square, as beside an open chat, it cannot leave the board free. There it goes as soon as somebody does something.
+    await guest.bringToFront();
+    await guest.setViewportSize({ width: 560, height: 528 });
+    await still(guest, at('arena'));
+    await guest.locator(at('arena')).click();
+    await opened(guest, at('arena'), ...wording(arenaCard(s.arena)));
+    assert.deepEqual(await guest.evaluate(arenaLayout), ['it lies on the board']);
+    s = await play(g, s, { type: 'end' });
+    await gone(guest);
   },
 
   /** The first attack of a turn says how much more it does, and what a monster cannot keep is marked before it fades. Nothing fades where charge stays. */
@@ -1076,14 +1218,14 @@ async function layout([gem = 36, button = 34] = []) {
   const wrong = [], root = document.querySelector('.g-monsters'), R = root.getBoundingClientRect(), all = (s) => [...root.querySelectorAll(s)].filter((n) => n.getClientRects().length), name = (n) => `${n.className} "${n.textContent.slice(0, 24)}"`;
   if (document.documentElement.scrollHeight > innerHeight + 1 || document.documentElement.scrollWidth > innerWidth + 1) wrong.push('the page scrolls');
   for (const n of all('.mm-move__name, .mm-mon__name, .mm-plate[data-side="mine"], .mm-plate[data-side="mine"] .mm-plate__who, .mm-history, .mm-act')) if (n.scrollWidth > n.clientWidth + 1) wrong.push(`${name(n)} is cut off`);
-  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-race, .mm-lane, .mm-race__rest, .mm-venue, .mm-venue__race, .mm-venue__gift, .mm-venue__special, .mm-venue__special > span, .mm-card__home, .mm-slot, [data-testid="result"]')) {
+  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-race, .mm-lane, .mm-race__rest, .mm-prize, .mm-more, .mm-venue, .mm-venue__race, .mm-venue__gift, .mm-venue__special, .mm-venue__special > span, .mm-card__home, .mm-slot, [data-testid="result"]')) {
     const r = n.getBoundingClientRect();
     if (r.left < R.left - 1 || r.right > R.right + 1 || r.top < R.top - 1 || r.bottom > R.bottom + 1) wrong.push(`${name(n)} sticks out`);
-    if (n.clientWidth && (n.scrollWidth > n.clientWidth + 5 || (/mm-(move|evolve|card)( |$)/.test(n.className) && n.scrollHeight > n.clientHeight + 6)) && !/plate|name|news|pile/.test(n.className)) wrong.push(`${name(n)} is cut off`);
+    if (n.clientWidth && (n.scrollWidth > n.clientWidth + 5 || (/mm-(move|evolve|card)( |$)/.test(n.className) && n.scrollHeight > n.clientHeight + 6)) && !/plate|name|news|pile|place/.test(n.className)) wrong.push(`${name(n)} is cut off`); // the mark of the arena's bar sticks out of it on purpose, and its parts are in the list themselves
   }
-  // A heap counts with all of its gems. It may lie in front of its monster, but of nothing one has to read.
+  // Of the arena's bar only what one sees counts here: where a finger can touch it, it is higher. A heap counts with all of its gems. It may lie in front of its monster, but of nothing one has to read.
   const around = (n) => [n, ...n.children].map((x) => x.getBoundingClientRect()).reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }));
-  const boxes = [...all('.mm-move, .mm-hp, .mm-board, .mm-end, .mm-tray, .mm-evolve, .mm-hud__name, .mm-hud .mm-chip, .mm-gains .mm-chip, .mm-card, .mm-card__home, .mm-card__owner, .mm-card__name, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-venue, .mm-slot, .mm-past-button, [data-testid="result"], [data-testid="result"] h2, [data-testid="result"] button').map((n) => [n, n.getBoundingClientRect()]), ...all('.mm-pile:not([data-n="0"])').map((n) => [n, around(n)])];
+  const boxes = [...all('.mm-move, .mm-hp, .mm-board, .mm-end, .mm-tray, .mm-evolve, .mm-hud__name, .mm-hud .mm-chip, .mm-gains .mm-chip, .mm-card, .mm-card__home, .mm-card__owner, .mm-card__name, .mm-plate, .mm-news, .mm-night, .mm-race, .mm-venue, .mm-slot, .mm-past-button, [data-testid="result"], [data-testid="result"] h2, [data-testid="result"] button').map((n) => [n, n.getBoundingClientRect()]), ...all('.mm-pile:not([data-n="0"])').map((n) => [n, around(n)])];
   const stands = (a, b) => (a.matches('.mm-hp') && b.dataset.gem === 'B' ? 6 : 2); // the berries of a player stand on the health bar
   boxes.forEach(([a, r], i) => boxes.slice(i + 1).forEach(([b, q]) => { if (a.contains(b) || b.contains(a)) return; const x = Math.min(r.right, q.right) - Math.max(r.left, q.left), y = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top); if (x > 2 && y > stands(a, b)) wrong.push(`${name(a)} lies on ${name(b)} (${Math.round(x)}×${Math.round(y)})`); }));
   // The sign of the frost lies on the moves, but not on their words.
@@ -1093,7 +1235,7 @@ async function layout([gem = 36, button = 34] = []) {
   // A click reaches what one sees there, and nothing empty that lies over it. Only the past turns may do that.
   for (const n of all('.mm-battle button, .mm-offer button, .is-mine .mm-evolve')) { const r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); if (!n.contains(hit) && !hit?.closest('.mm-history')) wrong.push(`${name(n)} lies under ${hit?.className}`); }
   for (const n of all('.mm-coin')) { const r = n.getBoundingClientRect(); if (r.width < 22) wrong.push(`a coin of ${r.width}px`); }
-  for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-lane, .mm-race__rest, .mm-gift, .mm-venue__race, .mm-venue__gift, .mm-venue__special > span, .mm-card__home, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
+  for (const n of all('.mm-move__words, .mm-evolve__words, .mm-row span, .mm-hud__name, .mm-news, .mm-night, .mm-lane, .mm-race__rest, .mm-prize, .mm-venue__race, .mm-venue__gift, .mm-venue__special > span, .mm-card__home, .mm-pile__n, .mm-hp__text, .mm-hp__shield, .mm-tray__n')) { const size = parseFloat(getComputedStyle(n).fontSize); if (size < 10.5) wrong.push(`${name(n)} is written in ${size}px`); }
   const race = { battle: '.mm-race', pick: '.mm-venue__race' }[root.dataset.phase];
   if (race && !all(race).length) wrong.push('the race is not in sight');
   const cell = root.querySelector('.mm-gem')?.getBoundingClientRect();

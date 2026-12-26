@@ -33,6 +33,10 @@ const FLIPS = {
   theirs: [[{ transform: 'perspective(420px) rotateX(92deg)' }, { transform: 'none' }], 300],
 };
 
+const OVER = 'The race is over for this turn.';
+/** The mark for: there is more to read about this. */
+const MORE = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" /><path d="M8 7.3v4.1M8 4.5v.1" /></svg>';
+
 let mounts = 0;
 
 export function mount(root, api) {
@@ -80,10 +84,17 @@ export function mount(root, api) {
   };
   const evolveWords = (id, about = {}) => wordsFor(ROSTER[id].evolve, { quick: ROSTER[id].moves[0].name, ...about });
 
-  /** The full text, see about.js: name, price, and a line for everything that happens, some with a sign. The numbers stand out. */
-  const fullText = (cards) => [cards].flat().map(({ title, cost, swap, lines, signs }) => el('div', { class: 'mm-full' },
+  const loud = (words) => words.split(/(\d+(?:×\d+)?)/).map((part, i) => (i % 2 ? el('b', {}, part) : part));
+  /** The full text, see about.js: name, price, and a line for everything that happens. The numbers stand out, and beside a sign the first sentence. `race`: with how far both of us are. */
+  const fullText = (cards) => [cards].flat().map(({ title, cost, swap, lines, signs, race }) => el('div', { class: 'mm-full' },
     el('p', { class: 'mm-full__head' }, el('b', {}, title), cost && (allSame(cost) ? shortPrice(cost) : priceTag(cost, swap))),
-    lines.map((line, i) => el('p', { class: signs && 'has-sign' }, signs && el('i', { html: drawn(signs[i], gem) }), line.split(/(\d+(?:×\d+)?)/).map((part, i) => (i % 2 ? el('b', {}, part) : part))))));
+    lines.map((line, i) => {
+      const [, first, rest] = (signs && line.match(/^(.*?\.) (.*)$/)) || [];
+      return [el('p', { class: signs && 'has-sign' }, signs && el('i', { html: drawn(signs[i], gem) }), rest ? [el('b', {}, first), ' ', loud(rest)] : loud(line)), !i && race && standing()];
+    })));
+  const laneOf = (seat, testid) => el('span', { class: `mm-lane is-${sideOf(seat)}`, 'data-testid': testid });
+  /** How far both of us are in the race of the arena, for its card: the lanes of the bar with our names. */
+  const standing = () => el('p', { class: 'mm-run' }, shown.rest ? OVER : [me, other].map((seat) => el('span', {}, el('b', {}, seat === me ? 'You' : nameOf(seat)), paintLane(laneOf(seat), seat))));
   const tips = createTips({ root: wrap, id: `${sheet}-tip`, draw: fullText, onHold: () => tiles.release() });
   /** A sign of something that is running, with its card. */
   const running = (key, n, seat, burn) => tips.set(Object.assign(chip(key, n, burn), { tabIndex: 0 }), () => signCard(key, n, { ...who(seat), home: homeOf(shown.arena) }, burn));
@@ -123,7 +134,9 @@ export function mount(root, api) {
     } };
   }
 
-  const arenaSign = (cls, testid) => tips.set(el('p', { class: cls, role: 'img', tabindex: '0', 'data-testid': testid }), () => arenaCard(shown.arena));
+  const more = () => el('i', { class: 'mm-more', html: MORE });
+  /** What the arena is about, as a button: its card opens with a click as well. */
+  const arenaSign = (cls, testid, o) => tips.set(el('button', { class: cls, type: 'button', 'aria-expanded': 'false', 'data-testid': testid }), () => ({ ...arenaCard(shown.arena), race: shown.phase === 'battle' }), { click: true, tone: 'var(--light)', ...o });
 
   const pickPlate = plate('h2', 'pick-title'), venue = arenaSign('mm-venue', 'pick-arena');
   const slots = [0, 1, 2, 3].map(() => el('span', { class: 'mm-slot' }));
@@ -216,11 +229,10 @@ export function mount(root, api) {
   const night = tips.set(el('p', { class: 'mm-night', role: 'img', tabindex: '0', 'data-testid': 'moon' }), () => moonCard(RED_MOON - shown.turns)); // turns until the red moon
   const news = el('p', { class: 'mm-news', 'aria-live': 'polite', 'data-testid': 'news' });
   const tray = createTray(), gains = el('span', { class: 'mm-gains' });
-  // The arena in the corner of the board: how far both of us are in its race, and the signs of its reward. One lane has corners and the other is round, as everywhere.
-  const place = arenaSign('mm-place', 'arena'), raceSign = el('i', {}), gift = el('span', { class: 'mm-gift' });
-  const lanes = [0, 1].map((seat) => el('span', { class: `mm-lane is-${sideOf(seat)}`, 'data-testid': `race-${sideOf(seat)}` }));
-  const raceBox = el('span', { class: 'mm-race', 'data-testid': 'race' }, raceSign, lanes[me], lanes[other], el('b', { class: 'mm-race__rest' }, 'next turn'));
-  place.append(raceBox, gift);
+  // The arena in the corner of the board: its race, how far both of us are in it, and the prize behind that. One lane has corners and the other is round, as everywhere.
+  const place = arenaSign('mm-place', 'arena', { free: () => [tiles.node, huds[me].node] }), raceSign = el('i', {}), prize = el('span', { class: 'mm-prize', 'data-testid': 'prize' });
+  const lanes = [0, 1].map((seat) => laneOf(seat, `race-${sideOf(seat)}`)), raceBox = el('span', { class: 'mm-race', 'data-testid': 'race' }, raceSign, lanes[me], lanes[other], el('b', { class: 'mm-race__rest' }, 'next turn'), prize);
+  place.append(raceBox, more());
   const history = createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle: () => tiles.release() });
   const endButton = el('button', { class: 'mm-end', type: 'button', 'data-testid': 'end-turn', onclick: (ev) => { if (taken(ev)) act({ type: 'end' }); } }, 'End turn');
   const dock = el('div', { class: 'mm-dock', 'data-result-dock': '', hidden: true });
@@ -263,20 +275,26 @@ export function mount(root, api) {
     wrap.dataset.arena = arena;
     wrap.style.setProperty('--light', lightOf(arena));
     scene.innerHTML = sceneSVG(arena);
-    const [sign, [[prize]]] = [RACES[race.by].sign, signsOf(reward)], line = (key, words, cls) => el('span', { class: cls }, el('i', { html: drawn(key, gem) }), words), special = specialOf(arena);
+    const [sign, [[gives]]] = [RACES[race.by].sign, signsOf(reward)], line = (key, words, cls) => el('span', { class: cls }, el('i', { html: drawn(key, gem) }), words), special = specialOf(arena);
     raceSign.innerHTML = drawn(sign, gem);
-    render(gift, gifts(reward, gem));
-    render(venue, el('b', {}, name), line(sign, raceLine(race), 'mm-venue__race'), line(prize, `Reward: ${phraseFor(reward)}`, 'mm-venue__gift'), special.length > 0 && el('span', { class: 'mm-venue__special' }, special.map(([key, words]) => line(key, words))));
+    render(prize, gifts(race.prize, gem));
+    render(venue, el('b', {}, name), line(sign, raceLine(race), 'mm-venue__race'), line(gives, `Reward: ${phraseFor(reward)}`, 'mm-venue__gift'), special.length > 0 && el('span', { class: 'mm-venue__special' }, special.map(([key, words]) => line(key, words))), more());
     venue.style.setProperty('--letters', raceLine(race).length);
     venue.setAttribute('aria-label', aloud(arena));
   }
   const aloud = (arena) => { const { title, lines } = arenaCard(arena); return [`${title}.`, ...lines].join(' '); };
 
+  function paintLane(lane, seat) {
+    const { race: { n } } = ARENAS[shown.arena], have = shown.race[seat];
+    lane.style.setProperty('--far', Math.min(1, have / n));
+    return render(lane, el('b', {}, have), `/${n}`);
+  }
   function paintRace() {
-    const { race: { n } } = ARENAS[shown.arena], { race, rest } = shown;
-    lanes.forEach((lane, seat) => { render(lane, el('b', {}, race[seat]), `/${n}`); lane.style.setProperty('--far', Math.min(1, race[seat] / n)); });
+    const { race, rest } = shown;
+    lanes.forEach(paintLane);
     raceBox.classList.toggle('is-resting', rest > 0); // after a prize it says when it goes on
-    place.setAttribute('aria-label', `${aloud(shown.arena)} ${rest ? 'The race is over for this turn.' : `You have ${race[me]}, ${nameOf(other)} has ${race[other]}.`}`);
+    place.setAttribute('aria-label', `${aloud(shown.arena)} ${rest ? OVER : `You have ${race[me]}, ${nameOf(other)} has ${race[other]}.`}`);
+    tips.refresh();
   }
 
   function paintHud(seat) {
@@ -412,7 +430,7 @@ export function mount(root, api) {
   // ---------------------------------------------------------------- lifecycle
 
   const player = createPlayer({
-    api, me, other, wrap: stage, tiles, tray, raceBox, gift, lanes, flare, pace, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf, fx: createFx(canvas, pace),
+    api, me, other, wrap: stage, tiles, tray, raceBox, prize, lanes, flare, pace, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf, fx: createFx(canvas, pace),
     get teams() { return teams; }, get shown() { return shown; },
     paintHud, paintMonster, paintRace, paintTurn, paintAll,
   });
@@ -429,6 +447,7 @@ export function mount(root, api) {
       if (document.hidden) { tellSeats(); await seen(); if (dead || mine !== runs) return; }
       while (queue.length > BACKLOG) shown = queue.shift();
       const next = queue.shift(), before = shown.turn;
+      tips.giveWay();
       if (shown.phase === 'pick') await player.pick(shown, next);
       else await player.action(next);
       globalThis.__mp?.audit?.(shown, next); // tests: did the playback arrive where the rules did?

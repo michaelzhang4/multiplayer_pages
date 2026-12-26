@@ -623,18 +623,20 @@ test('the card of an evolved monster says what evolving did, and what four berri
   }
 });
 
-racing('the card of the arena names its race, its reward and both ways to it, and what is allowed only there', () => {
+racing('the card of the arena names its race, what counts, the prize, its reward and both ways to it, and what is allowed only there', () => {
   for (const id of ARENA_IDS) {
     const { name, race, reward, home, health, keeps, free } = ARENAS[id], { title, lines, signs } = arenaCard(id);
     assert.equal(title, name);
     assert.deepEqual(lines, [
-      `${raceLine(race)}. Both start again next turn.`,
+      `${goalOf(race)}. ${RACES[race.by].counts}.`,
+      `Prize: ${phraseFor(race.prize)}. Both start again next turn.`,
       `Every match of ${REWARD_FROM} or more gems: ${phraseFor(reward)}. An evolved monster gets that for ${EVOLVE_COST} berries${free ? '' : ' and a swap'}.`,
       ...(home ? [`${{ F: 'Fire', W: 'Water', L: 'Leaf', E: 'Electric', C: 'Cosmic' }[home]} gems count double here.`] : []), ...(health ? [`Everybody has ${health} more health here.`] : []),
       ...(keeps ? ['Here monsters keep all of their charge.'] : []), ...(free ? ['Evolving and the reward take no swap here.'] : []),
     ]);
     assert.equal(signs.length, lines.length);
     assert.ok(signs.every((x) => Object.hasOwn(SIGNS, x) || GEMS.includes(x) || x === '*') && signs.includes(home ?? signs[0]), 'a picture beside every line, and that of the gem beside the one about it');
+    assert.deepEqual(signs.slice(0, 3), [RACES[race.by].sign, signsOf(race.prize)[0][0], signsOf(reward)[0][0]], 'the first two are those of the bar');
     assert.ok(lines.every((x) => x.length <= 112) && !/undefined|NaN|\bnow\b/.test(lines.join()), lines.join('\n'));
   }
 });
@@ -1218,6 +1220,11 @@ test('what counts in each race, and what does not', () => {
   assert.deepEqual([QUIET, FOUR, 'WFFFFCBFLECWLELECWBECECBLFCWCWLFWBFWLEBLFE'].map(swap), [0, 1, 1]);
   const alone = Array.from({ length: 40 }, (_, i) => fill(arena(['cinderpaw', 'finlet'], FOES, { seed: `column ${i}` }), 0, 0)).find((x) => calm(1)(act(clone(x), takes)));
   assert.deepEqual([so('gems', alone, takes), so('large', alone, takes)], [H, 0]);
+  // Matches that follow by themselves, and shield that the arena gives.
+  const [chain] = hunt(QUIET, 0, 7, (x) => steps(x, 'clear').map((e) => e.groups.filter(([, at]) => at.length > 3).length).join() === '0,1');
+  assert.equal(so('large', chain, SWAP), 1);
+  const castle = { ...again, arena: 'castle' }, { shield: given } = ARENAS.castle.reward.find((e) => e.shield) ?? {};
+  if (given) { ARENAS.castle.race = { by: 'shield', n: 900, prize: [] }; assert.equal(act(castle, GROW).race[0], given); delete ARENAS.castle.race; }
 });
 
 /** The same battle with both sides exchanged. */
