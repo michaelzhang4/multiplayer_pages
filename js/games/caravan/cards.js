@@ -1,5 +1,6 @@
-// What lies on the table: four spices, the traders' cards and the order tags. Every number here was made from the worth of the spices and then
-// tried out by bots (dev/caravan-bots.mjs), until several plans won about equally often and no card was taken by everybody or by nobody.
+// What lies on the table: four spices, the traders' cards and the orders. Every number is that of the original, Century: Spice Road: its 43 merchants,
+// its 36 orders with what they pay, and the two cards everybody begins with. Only the names, the words and the drawings are our own.
+// So nothing here is to be tuned. tests/unit/caravan.test.mjs holds the original's list a second time, written in another way.
 //
 // A spice is worth as many as its drawing has parts: one bowl of mustard, two chillies, three bay leaves, a clove with four points.
 // So a spice is written as the digit it is worth, and a card by what it does:
@@ -30,25 +31,21 @@ export function card(id) {
 export const FIRST = ['+11', '^2']; // everybody begins with these two
 
 export const TRADERS = [
-  '+111', '+112', '+22', '+13', '+4', '+1111', '+14', '+23', '^3', '^4',
-  '2>111', '2>3', '2>4', '3>22', '3>14', '3>1111', '4>33', '4>222', '4>23', '4>1122',
-  '11>22', '11>4', '22>33', '22>133', '33>144', '33>2222', '44>2333', '13>24', '13>222', '14>223', '23>44',
-  '111>33', '111>24', '222>144', '222>1333', '112>34', '122>333', '333>1444',
-  '1111>233', '1111>44', '2222>3333', '11111>333',
+  '+3', '+4', '+12', '+13', '+22', '+111', '+112', '+1111', '^3',
+  '2>111', '3>22', '3>122', '3>11112', '4>33', '4>123', '4>222', '4>1113', '4>1122',
+  '11>3', '11>22', '12>4', '22>33', '22>114', '22>1113', '33>44', '33>224', '33>1124', '33>11222', '44>12333', '44>22233',
+  '111>4', '111>23', '111>222', '113>44', '222>44', '222>134', '222>333', '222>1133', '333>444',
+  '1111>33', '1111>34', '11111>44', '11111>333',
 ];
 
 export const CARDS = Object.fromEntries([...FIRST, ...TRADERS].map((id) => [id, card(id)]));
 
 // ---------------------------------------------------------------- orders
 
-/** What an order pays. How long it takes to get each spice was measured with bots: an order that pays this is taken as gladly as any other. */
-const VALUE = [1.8, 2.75, 3.4, 4.1], EACH_KIND = 0.5, BASE = -1.2;
-export const pay = (need) => Math.round(need.reduce((sum, n, i) => sum + n * VALUE[i] + (n ? EACH_KIND : 0), BASE));
-
-const TAGS = [
-  '123', '222', '134', '233', '244', '444',
-  '1122', '1133', '1144', '1223', '1234', '1333', '1444', '2222', '2233', '2244', '2344', '3333', '3344', '4444',
-  '11133', '11224', '11334', '12333', '12344', '22233', '22334', '22444', '33344', '33444',
-  '112233', '113344', '122334', '222333', '223344', '233444',
-];
-export const ORDERS = Object.fromEntries(TAGS.map((id) => { const need = goods(id); return [id, { id, need, points: pay(need) }]; }));
+/** What each order pays: always the worth of its spices, one more if it wants three kinds, and two more if it wants all four. */
+const PAYS = {
+  1122: 6, 11122: 7, 1133: 8, 2222: 8, 11222: 8, 1124: 9, 11133: 9, 1144: 10, 2233: 10, 22222: 10, 11144: 11, 11333: 11,
+  1234: 12, 1334: 12, 2234: 12, 2244: 12, 3333: 12, 22233: 12, 22333: 13, 112233: 13, 3344: 14, 11444: 14, 22244: 14, 111234: 14,
+  33333: 15, 112244: 15, 4444: 16, 22444: 16, 122234: 16, 33344: 17, 113344: 17, 33444: 18, 123334: 18, 223344: 19, 44444: 20, 123444: 20,
+};
+export const ORDERS = Object.fromEntries(Object.entries(PAYS).map(([id, points]) => [id, { id, need: goods(id), points }]));

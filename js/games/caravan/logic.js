@@ -1,5 +1,7 @@
 // Spice Caravan, pure rules. Two to four traders carry up to ten spices each through the night. On a turn you do one thing: play a card, take one
-// from the row of traders, deliver an order, or rest and have your cards back. Five orders begin the end, and points decide it.
+// from the row of traders, deliver an order, or rest and have your cards back. The sixth order begins the end, and points decide it.
+// These are the rules and the numbers of Century: Spice Road (Plan B Games, rulebook of 2024). Our own are only the short game, taking back,
+// and that everybody's cards and points lie open.
 import { createRng } from '../../core/rng.js';
 import { CARDS, FIRST, NONE, ORDERS, SPICES, TRADERS, covers, minus, pieces, plus, tally } from './cards.js';
 
@@ -7,13 +9,10 @@ export const ROOM = 10;          // as many spices fit on one animal
 export const ROW = 6;            // traders side by side
 export const TAGS = 5;           // orders side by side
 export const GOLD = 3, SILVER = 1;
-/** Orders that begin the end. With six, many small orders are a worse plan than few large ones. With five, every plan wins about as often. */
-export const GOALS = { full: 5, short: 3 };
-/**
- * What each has to start with, in the order of the first round. With these cards it is the later ones who are better off, because they see what lies there
- * in the last round: so whoever begins gets a chilli for one of their mustard. Measured with 1000 games each (dev/caravan-bots.mjs): everybody wins as often.
- */
-export const START = [[3, 1, 0, 0], [4, 0, 0, 0], [4, 0, 0, 0], [4, 0, 0, 0]];
+/** The order that begins the end: the sixth with two or three players, the fifth with four. The original knows no short game. */
+export const goalOf = (seats, short = false) => (short ? 3 : seats > 3 ? 5 : 6);
+/** What each has to start with, in the order of the first round: whoever begins has one spice less. */
+export const START = [[3, 0, 0, 0], [4, 0, 0, 0], [4, 0, 0, 0], [3, 1, 0, 0]];
 
 const put = (list, at, value) => list.map((v, i) => (i === at ? value : v));
 
@@ -24,7 +23,7 @@ export function setup({ seed, options, startingSeat = 0, seats = 2 } = {}) {
   const rng = createRng(`caravan:${seed}`), deck = rng.shuffle(TRADERS), tags = rng.shuffle(Object.keys(ORDERS));
   return {
     first, turn: first,
-    goal: GOALS[options?.game === 'short' ? 'short' : 'full'],
+    goal: goalOf(n, options?.game === 'short'),
     row: deck.slice(0, ROW).map((id) => ({ id, on: NONE })), deck: deck.slice(ROW), // `on`: spices that others have left on a trader's card
     orders: tags.slice(0, TAGS), tags: tags.slice(TAGS),
     coins: [2 * n, 2 * n],                 // gold and silver that are left

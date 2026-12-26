@@ -308,7 +308,7 @@ async function moves() {
     assert.deepEqual([(await asks(g)).ask, await sent(g)], ['none', []], 'a press on the desert');
 
     // Raising: by the buttons and on my animal, less than possible, and all of it.
-    await t({ spices: '1123', cards: '+11 ^4' });
+    await t({ spices: '1123', cards: '+11 ^3' });
     await press(g, 0, 'card-1');
     assert.equal((await asks(g)).go, 'Raise');
     await poke(g, 0, 'go');
@@ -319,10 +319,10 @@ async function moves() {
     if (touch) await chilli.tap(); else await chilli.click();
     assert.deepEqual(await mine(g), [1, 1, 2, 0]);
     await press(g, 0, 'go');
-    assert.deepEqual(await sent(g), [{ seat: 0, type: 'play', card: '^4', ups: [0, 1] }]);
-    await t({ spices: '34', cards: '+11 ^4' });
+    assert.deepEqual(await sent(g), [{ seat: 0, type: 'play', card: '^3', ups: [0, 1] }]);
+    await t({ spices: '34', cards: '+11 ^3' });
     await press(g, 0, 'card-1'); await press(g, 0, 'pick-2');
-    assert.deepEqual(await sent(g), [{ seat: 0, type: 'play', card: '^4', ups: [2] }], 'nothing is left to raise, so it is done');
+    assert.deepEqual(await sent(g), [{ seat: 0, type: 'play', card: '^3', ups: [2] }], 'nothing is left to raise, so it is done');
 
     // Too many: the cheapest are proposed, others can be chosen.
     await t({ spices: '111122334', cards: '+111 ^2' });
@@ -382,7 +382,7 @@ async function moves() {
     assert.deepEqual(await sent(g), [], 'too late');
 
     // What cannot be done now changes nothing. A finger gets the text, a mouse a shake.
-    await t({ spices: '1', cards: '+11* ^2 33>144' });
+    await t({ spices: '1', cards: '+11* ^2 33>1124' });
     for (const id of ['card-0', 'card-2', 'trader-3', 'order-0']) {
       await poke(g, 0, id);
       if (touch) assert.ok(await at(g, 0, 'tip').isVisible(), `${id}: the text`); else assert.ok(await at(g, 0, id).evaluate((n) => n.classList.contains('is-no')), `${id}: it shakes`);
@@ -555,6 +555,10 @@ function scenes(seats) {
   } });
   const s = out.middle, extra = s.deck.slice(0, 16 - s.players[0].cards.length); // sixteen cards: more than anybody has ever had in a game of the bots
   out.crowded = { ...s, deck: s.deck.slice(extra.length), row: s.row.map((c, i) => ({ ...c, on: i ? [i > 3 ? 0 : 2, 1, 0, 0] : [4, 2, 1, 1] })), players: s.players.map((p) => ({ ...p, spices: [4, 3, 2, 1], cards: [...p.cards, ...extra.map((id, i) => ({ id, used: i % 3 === 0 }))].slice(0, 16) })) };
+  // The widest there is: both coins on orders of 20 points, the longest trades in the row, and more of them in everybody's hand.
+  const long = ['+1111', '^3', '11111>44', '1111>34', '222>1133', '22>1113', '3>122', '4>1122'];
+  out.widest = { ...s, turn: 0, orders: ['44444', '123444', '223344', '33444', '112233'], coins: [2, 2], row: ['11111>333', '44>22233', '33>11222', '44>12333', '33>1124', '3>11112'].map((id, i) => ({ id, on: i ? [1, 1, 0, 0] : [2, 1, 1, 1] })),
+    players: s.players.map((p) => ({ ...p, spices: [4, 3, 2, 1], cards: long.map((id, i) => ({ id, used: i % 3 === 2 })), done: Object.keys(ORDERS).slice(0, s.goal - 1).map((id) => ({ id, coin: 3 })) })) };
   out.finale ??= { ...s, finale: 1 };
   out.end = last;
   return out;
@@ -562,7 +566,7 @@ function scenes(seats) {
 
 async function sizes() {
   const only = flag('only')?.split('=')[1].split(','), many = flag('seats')?.split('=')[1]; // for a closer look: --only=360x592,1280x672 --seats=2
-  for (const seats of [2, 3, 4].filter((n) => !many || many.includes(n))) {
+  for (const seats of [2].filter((n) => !many || many.includes(n))) { // three and four are measured again when a room holds that many
     const g = await bench({ seats, show: [0], calm: true, query: '&names=Ana,Maximiliana Rose,Cem,Ben' }), { root } = g.seats[0], all = scenes(seats), bad = [];
     const client = await g.page.context().newCDPSession(g.page);
     for (const [width, height, edge = 0] of SIZES.filter((s) => !only || only.includes(s.slice(0, 2).join('x')))) {

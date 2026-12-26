@@ -1,6 +1,6 @@
 // Is Spice Caravan fair, and does more than one plan win? Bots play whole games through the real rules and tell what happened.
 //   node dev/caravan-bots.mjs [--seats=4] [--games=200] [--from=0] [--game=short] [--minds=steady,sprinter,collector,builder] [--mix] [--out=file.json]
-//                             [--seconds=600] [--traders="+111,11>3,..."] [--orders="1122,..."] [--pay="worth(need) + 2"] [--start="[[3,0,0,0],...]"] [--goals="{ full: 5, short: 3 }"] [--mind='{"count":2}'] [--likes=file.json]
+//                             [--seconds=600] [--traders="+111,11>3,..."] [--orders="1122: 6, ..."] [--start="[[3,0,0,0],...]"] [--goal=5] [--mind='{"count":2}'] [--likes=file.json]
 //   node dev/caravan-bots.mjs --read=file.json,file.json     adds up what earlier runs have written
 //
 // Every bot thinks alike: it looks several of its own turns ahead (which card, how often, what to buy, when to rest, what to deliver) and keeps the
@@ -26,10 +26,9 @@ const arg = (name, fallback) => { const x = asked && process.argv.find((a) => a.
 // Other numbers can be tried without touching the game: they are changed in the text of its files, before anybody reads them.
 const swaps = [
   arg('traders') && [/export const TRADERS = \[[^]*?\];/, `export const TRADERS = ${JSON.stringify(arg('traders').split(','))};`],
-  arg('orders') && [/const TAGS = \[[^]*?\];/, `const TAGS = ${JSON.stringify(arg('orders').split(','))};`],
-  arg('pay') && [/export const pay = .*?;\r?\n/, `export const pay = (need) => ${arg('pay')};\n`],
+  arg('orders') && [/const PAYS = \{[^]*?\};/, `const PAYS = { ${arg('orders')} };`],
   arg('start') && [/export const START = .*?;\r?\n/, `export const START = ${arg('start')};\n`],
-  arg('goals') && [/export const GOALS = .*?;/, `export const GOALS = ${arg('goals')};`],
+  arg('goal') && [/export const goalOf = .*?;/, `export const goalOf = () => ${Number(arg('goal'))};`],
 ].filter(Boolean);
 if (swaps.length) registerHooks({ load(url, context, next) { const got = next(url, context); return /games\/caravan\/(cards|logic)\.js$/.test(url) ? { ...got, source: swaps.reduce((s, [a, b]) => s.replace(a, () => b), String(got.source)) } : got; } });
 
@@ -117,13 +116,9 @@ function shrink(l, width) {
  * `blur`: how wrong they are about how good a position is.
  */
 const BASE = { depth: 8, width: 60, spice: 0.72, tired: 0.12, card: 1.5, count: 0, coin: 1, least: 0, hope: 0.95, blur: 0, taste: 1, most: 12, early: 0 };
-/** What a card is worth for the rest of the game, in points next to an average one. Found by a regression over games of these bots: what they had at the end
- *  against the cards they had bought at the start. Needs to be learned again when the cards change; other numbers can be read from a file with --likes. */
-const LIKES = arg('likes') ? JSON.parse(readFileSync(arg('likes'), 'utf8')) : {
-  '2>4': 3.23, '4>222': 2.33, '11>22': 1.94, '3>14': 1.92, '+1111': 1.32, '44>2333': 1.26, '4>33': 1.16, '4>1122': 0.93, '14>223': 0.74, '^4': 0.6, '33>144': 0.57, '22>133': 0.56, '4>23': 0.46, '+23': 0.16,
-  '1111>233': 0.13, '222>144': 0.12, '13>24': -0.03, '23>44': -0.06, '333>1444': -0.07, '111>33': -0.08, '+14': -0.1, '2>3': -0.13, '3>22': -0.23, '222>1333': -0.27, '+111': -0.34, '+112': -0.42, '13>222': -0.42, '122>333': -0.52,
-  '3>1111': -0.55, '11111>333': -0.64, '11>4': -0.71, '22>33': -0.79, '2>111': -0.82, '+22': -0.83, '2222>3333': -0.84, '33>2222': -0.86, '1111>44': -0.95, '+13': -1.19, '112>34': -1.25, '^3': -1.29, '111>24': -1.29, '+4': -2.37,
-};
+/** What a card is worth for the rest of the game, in points next to an average one. Nothing is known of the original's cards yet: every trader counts as
+ *  good as the next until a file is given with --likes (a regression over many games: points at the end against the cards bought at the start). */
+const LIKES = arg('likes') ? JSON.parse(readFileSync(arg('likes'), 'utf8')) : {};
 export const MINDS = {
   steady: {},
   sprinter: { count: 3, card: 0.5, most: 5 },

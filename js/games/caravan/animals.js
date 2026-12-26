@@ -58,7 +58,7 @@ function cloth(goal, done) {
 }
 
 /** @param {number} kind  0 to 3 */
-export function animalSVG(kind, { goal = 5, done = 0, plain = false } = {}) {
+export function animalSVG(kind, { goal = 6, done = 0, plain = false } = {}) {
   const name = ANIMALS[kind] ?? ANIMALS[0], { back, body, head } = DRAWN[name]();
   return `<svg class="cv-animal is-${name}" viewBox="-6 0 212 116" aria-hidden="true"><g fill="none" stroke="${INK}" stroke-width="2.800" stroke-linejoin="round" stroke-linecap="round">${back}${body}${plain ? '' : cloth(goal, done)}<g class="cv-head">${head}</g></g></svg>`;
 }

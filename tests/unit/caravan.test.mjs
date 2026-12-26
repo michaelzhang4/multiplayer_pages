@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
-import { CARDS, FIRST, ORDERS, SPICES, TRADERS, card, goods, pieces, worth } from '../../js/games/caravan/cards.js';
+import { CARDS, FIRST, ORDERS, SPICES, TRADERS, WORTH, card, goods, pieces, worth } from '../../js/games/caravan/cards.js';
 import { GOLD, ROOM, ROW, SILVER, START, TAGS, away, canDeliver, canUse, coinAt, isOver, raised, reduce, setup, times, totals, view } from '../../js/games/caravan/logic.js';
 import { vet } from '../../js/games/caravan/vet.js';
 import { cardWords, eventWords, goodsWords, orderWords } from '../../js/games/caravan/words.js';
@@ -14,7 +14,7 @@ const freeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) {
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 const text = (spices) => spices.map((n, k) => String(k + 1).repeat(n)).join('');
 
-/** A position from short codes: table(3, { bags: ['1122', '', '4'], hands: ['+11 ^2* 3>22'], row: '+4/11 4>23' }). A star is a used card, digits behind a stroke lie on the card. */
+/** A position from short codes: table(3, { bags: ['1122', '', '4'], hands: ['+11 ^2* 3>22'], row: '+4/11 4>222' }). A star is a used card, digits behind a stroke lie on the card. */
 function table(seats, { bags = [], hands = [], row, orders, done = [], ...rest } = {}) {
   const s = start(seats);
   const lie = (code) => { const [id, on = ''] = code.split('/'); return { id, on: goods(on) }; };
@@ -48,6 +48,37 @@ test('cards: no two are alike, every trade gains, and none gives and wants the s
   }
 });
 
+/**
+ * The cards of Century: Spice Road, written as in the two lists they were checked against (the referee of CodinGame's Fall Challenge 2020 and the
+ * table of github.com/NikhilMittal/century-spice-road, which goes back to the lists on BoardGameGeek): yellow, red, green, brown.
+ * A trade is what it takes away and what it brings, summed up. An order has its points at the end.
+ */
+const ORIGINAL = {
+  spices: [[1, 1, 0, 0], [1, 0, 1, 0], [2, 1, 0, 0], [3, 0, 0, 0], [4, 0, 0, 0], [0, 2, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+  trades: [
+    [-3, 0, 0, 1], [3, -1, 0, 0], [2, 3, -2, 0], [2, 1, -2, 1], [3, 0, 1, -1], [3, -2, 1, 0], [2, -3, 2, 0], [2, 2, 0, -1], [-4, 0, 2, 0], [-2, 0, 1, 0], [-1, -1, 0, 1], [0, 2, -1, 0],
+    [2, -2, 0, 1], [-3, 1, 1, 0], [0, 2, -2, 1], [1, -3, 1, 1], [0, 3, 0, -1], [0, -3, 0, 2], [1, 1, 1, -1], [1, 2, -1, 0], [4, 1, -1, 0], [-5, 0, 0, 2], [-4, 0, 1, 1], [0, 3, 2, -2],
+    [1, 1, 3, -2], [-5, 0, 3, 0], [-2, 0, -1, 2], [0, 0, -3, 3], [0, -3, 3, 0], [-3, 3, 0, 0], [-2, 2, 0, 0], [0, 0, -2, 2], [0, -2, 2, 0], [0, 0, 2, -1],
+  ],
+  orders: [
+    [2, 2, 0, 0, 6], [3, 2, 0, 0, 7], [0, 4, 0, 0, 8], [2, 0, 2, 0, 8], [2, 3, 0, 0, 8], [3, 0, 2, 0, 9], [0, 2, 2, 0, 10], [0, 5, 0, 0, 10], [2, 0, 0, 2, 10], [2, 0, 3, 0, 11], [3, 0, 0, 2, 11], [0, 0, 4, 0, 12],
+    [0, 2, 0, 2, 12], [0, 3, 2, 0, 12], [0, 2, 3, 0, 13], [0, 0, 2, 2, 14], [0, 3, 0, 2, 14], [2, 0, 0, 3, 14], [0, 0, 5, 0, 15], [0, 0, 0, 4, 16], [0, 2, 0, 3, 16], [0, 0, 3, 2, 17], [0, 0, 2, 3, 18], [0, 0, 0, 5, 20],
+    [2, 1, 0, 1, 9], [0, 2, 1, 1, 12], [1, 0, 2, 1, 12], [2, 2, 2, 0, 13], [2, 2, 0, 2, 15], [2, 0, 2, 2, 17], [0, 2, 2, 2, 19], [1, 1, 1, 1, 12], [3, 1, 1, 1, 14], [1, 3, 1, 1, 16], [1, 1, 3, 1, 18], [1, 1, 1, 3, 20],
+  ],
+};
+const alike = (a, b, what) => assert.deepEqual(a.map(String).sort(), b.map(String).sort(), what);
+
+test('cards: the numbers are the original\'s, card by card', () => {
+  const of = (kind) => TRADERS.map((id) => CARDS[id]).filter((c) => c.kind === kind);
+  assert.deepEqual([ORIGINAL.spices.length, ORIGINAL.trades.length, ORIGINAL.orders.length, TRADERS.length], [8, 34, 36, 43]);
+  alike(of('take').map((c) => c.get), ORIGINAL.spices, 'the cards that bring spices');
+  alike(of('trade').map((c) => c.get.map((n, i) => n - c.give[i])), ORIGINAL.trades, 'the cards that trade');
+  assert.deepEqual(of('raise').map((c) => c.steps), [3]);
+  assert.deepEqual(FIRST, ['+11', '^2']);
+  alike(Object.values(ORDERS).map((o) => [...o.need, o.points]), ORIGINAL.orders, 'the orders and what they pay');
+  assert.deepEqual([GOLD, SILVER, ROOM, ROW, TAGS, WORTH], [3, 1, 10, 6, 5, [1, 2, 3, 4]]);
+});
+
 test('cards: the short names say what a card does', () => {
   assert.deepEqual(card('+112'), { id: '+112', kind: 'take', give: [0, 0, 0, 0], get: [2, 1, 0, 0], steps: 0 });
   assert.deepEqual(card('^3'), { id: '^3', kind: 'raise', give: [0, 0, 0, 0], get: [0, 0, 0, 0], steps: 3 });
@@ -56,12 +87,12 @@ test('cards: the short names say what a card does', () => {
   assert.equal(SPICES.length, 4);
 });
 
-test('orders: no two want the same, all can be carried, and each pays more than its spices are worth', () => {
+test('orders: no two want the same, all can be carried, and each pays the worth of its spices and a little more for many kinds', () => {
   const wants = Object.values(ORDERS).map((o) => text(o.need));
   assert.equal(new Set(wants).size, wants.length);
   for (const o of Object.values(ORDERS)) {
-    assert.ok(pieces(o.need) >= 3 && pieces(o.need) <= 6, o.id);
-    assert.ok(Number.isInteger(o.points) && o.points >= worth(o.need) - 1, `${o.id} pays ${o.points}`);
+    assert.ok(pieces(o.need) >= 4 && pieces(o.need) <= 6, o.id);
+    assert.equal(o.points, worth(o.need) + Math.max(0, o.need.filter(Boolean).length - 2), `${o.id} pays ${o.points}`);
   }
 });
 
@@ -75,13 +106,14 @@ test('setup: six traders, five orders, two coins of each metal for everybody, an
     assert.equal(s.row.length + s.deck.length, TRADERS.length);
     assert.equal(s.orders.length + s.tags.length, Object.keys(ORDERS).length);
     assert.deepEqual(s.players.map((p) => p.cards.map((c) => c.id)), Array(seats).fill(FIRST));
-    assert.equal(s.goal, 5);
+    assert.equal(s.goal, seats === 4 ? 5 : 6, 'the original: six orders with two or three players, five with four');
     assert.deepEqual(s, JSON.parse(JSON.stringify(s)), 'plain JSON');
   }
   assert.deepEqual([2, 3, 4].map((seats) => start(seats, { game: 'short' }).goal), [3, 3, 3]);
 });
 
 test('setup: whoever begins, and what each has at the start goes by the place in turn order', () => {
+  assert.deepEqual(START.map(text), ['111', '1111', '1111', '1112'], 'three yellow, then twice four, then three and a red: as in the original');
   for (const seats of [2, 3, 4]) for (let startingSeat = 0; startingSeat < seats; startingSeat++) {
     const s = start(seats, { startingSeat });
     assert.equal(s.turn, startingSeat);
@@ -97,7 +129,7 @@ test('setup: the same seed deals the same, another one something else', () => {
 test('setup: nonsense becomes an ordinary game for two', () => {
   for (const x of [undefined, {}, { seats: 9 }, { seats: '3' }, { seats: 1, startingSeat: 5 }, { startingSeat: -1, options: null }, { options: { game: '__proto__' } }]) {
     const s = setup(x);
-    assert.deepEqual([s.players.length, s.turn, s.goal], [2, 0, 5]);
+    assert.deepEqual([s.players.length, s.turn, s.goal], [2, 0, 6]);
   }
 });
 
@@ -140,8 +172,8 @@ test('what a card can do right now', () => {
   assert.equal(canUse(goods(''), '+11'), true);
   assert.equal(canUse(goods('4444'), '^2'), false, 'nothing is above clove');
   assert.equal(canUse(goods('34'), '^2'), true);
-  assert.equal(canUse(goods('112'), '222>144'), false);
-  assert.equal(canUse(goods('2222'), '222>144'), true);
+  assert.equal(canUse(goods('112'), '222>134'), false);
+  assert.equal(canUse(goods('2222'), '222>134'), true);
 });
 
 // ---------------------------------------------------------------- ten spices
@@ -356,7 +388,7 @@ test('away: on their own turn it goes on at once, and their last move stays made
   const s = act(start(3), { type: 'play', card: '+11' }), gone = away(s, 1, true, { now: 0 });
   assert.equal(gone.turn, 2);
   same(gone, { type: 'undo' }, 0);
-  assert.equal(bag(gone), '111112');
+  assert.equal(bag(gone), '11111');
 });
 
 test('away: when nobody is there it waits, and whoever is back first goes on', () => {

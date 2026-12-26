@@ -43,7 +43,7 @@ function stall(x, y, price, face, { on = '', lit = true } = {}) {
     + `${on ? `${box(x + w / 2 - on.length * 14 - 5, y + 118, on.length * 28 + 10, 32, 16, `fill="#0f0c26" stroke="${CREAM}" stroke-width="2"`)}${line(on, x + w / 2, y + 120, 28)}` : ''}`;
 }
 /** An animal with its load. The rack lies where it lies on the table. */
-function beast(x, y, w, load, { goal = 5, done = 0 } = {}) {
+function beast(x, y, w, load, { goal = 6, done = 0 } = {}) {
   const h = (w * 116) / 212, left = x + w * 0.056, cw = (w * 0.708) / 5, ch = (h * 0.517) / 2;
   const cells = Array.from({ length: 10 }, (_, i) => { const cx = left + (i % 5) * cw, cy = y + Math.floor(i / 5) * ch, s = Math.min(cw, ch) * 0.94; return `${box(cx + 1, cy + 1, cw - 2, ch - 2, 5, 'fill="#0c0a22" fill-opacity=".84" stroke="#ffe2be" stroke-opacity=".3"')}${load[i] ? spice(Number(load[i]), cx + (cw - s) / 2, cy + (ch - s) / 2, s) : ''}`; }).join('');
   return `${put(animalSVG(0, { goal, done }), x, y, w, h, MINE)}${cells}`;
@@ -56,12 +56,12 @@ export default [
   {
     title: 'Spices for points',
     text: 'Load your animal with the spices that an order asks for, and deliver them. Most points at the end wins.',
-    art: () => scene(`${beast(22, 78, 252, '0123')}${order(352, 74, 15, ['01', '23'], { lit: true })}${coin(3, 424, 52, 46)}${arrow(268, 92, 338, 110, { bend: 0.28 })}`),
+    art: () => scene(`${beast(22, 78, 252, '0123')}${order(352, 74, 12, ['01', '23'], { lit: true })}${coin(3, 424, 52, 46)}${arrow(268, 92, 338, 110, { bend: 0.28 })}`),
   },
   {
     title: 'One thing a turn',
     text: 'Play one of your cards, take a trader, deliver an order, or rest. Whatever is lit can be done right now.',
-    art: () => scene(`${card('take', 28, 74, { get: '00' })}${stall(136, 58, 0, ['trade', { give: '1', get: '000' }])}${order(256, 82, 9, ['122'], { lit: true })}${box(376, 74, 80, 118, 11, `fill="#1f1c4b" stroke="${INK}" stroke-width="3"`)}${tent(382, 94, 68)}${[['Play', 70], ['Take', 182], ['Deliver', 302], ['Rest', 416]].map(([t, x]) => word(x, 238, t)).join('')}`),
+    art: () => scene(`${card('take', 28, 74, { get: '00' })}${stall(136, 58, 0, ['trade', { give: '1', get: '000' }])}${order(256, 82, 10, ['11', '22'], { lit: true })}${box(376, 74, 80, 118, 11, `fill="#1f1c4b" stroke="${INK}" stroke-width="3"`)}${tent(382, 94, 68)}${[['Play', 70], ['Take', 182], ['Deliver', 302], ['Rest', 416]].map(([t, x]) => word(x, 238, t)).join('')}`),
   },
   {
     title: 'Four spices',
@@ -76,7 +76,7 @@ export default [
   {
     title: 'Take a trader',
     text: 'The first card is free. For one further along, leave one spice on every card before it: whoever takes that card gets them.',
-    art: () => scene(`${stall(30, 36, 0, ['take', { get: '02' }], { on: '0' })}${stall(136, 36, 1, ['trade', { give: '1', get: '000' }], { on: '0' })}${stall(242, 36, 2, ['trade', { give: '000', get: '22' }])}${stall(348, 36, 3, ['raise', { steps: 3 }], { lit: false })}${frame(240, 34, 96, 136, GOLD, 12)}${pointer(300, 130)}${beast(306, 180, 156, '01')}${arrow(300, 208, 206, 184, { bend: -0.1 })}${arrow(300, 238, 84, 192, { bend: -0.16 })}`),
+    art: () => scene(`${stall(30, 36, 0, ['take', { get: '02' }], { on: '0' })}${stall(136, 36, 1, ['trade', { give: '1', get: '000' }], { on: '0' })}${stall(242, 36, 2, ['trade', { give: '000', get: '12' }])}${stall(348, 36, 3, ['raise', { steps: 3 }], { lit: false })}${frame(240, 34, 96, 136, GOLD, 12)}${pointer(300, 130)}${beast(306, 180, 156, '01')}${arrow(300, 208, 206, 184, { bend: -0.1 })}${arrow(300, 238, 84, 192, { bend: -0.16 })}`),
   },
   {
     title: 'Rest',
@@ -86,12 +86,12 @@ export default [
   {
     title: 'Deliver first',
     text: 'The first order brings a gold coin worth 3 and the second a silver one worth 1, as long as there are any. Every order is a star.',
-    art: () => scene(`${order(28, 34, 13, ['01', '23'], { lit: true })}${coin(3, 98, 14, 48)}${order(142, 34, 16, ['33', '33'])}${coin(1, 212, 14, 48)}${order(256, 34, 9, ['122'])}${order(370, 34, 12, ['12', '23'])}${pointer(84, 112)}${beast(262, 158, 178, '', { done: 2 })}${arrow(92, 170, 250, 214, { bend: -0.2 })}${star(150, 176, 40)}`),
+    art: () => scene(`${order(28, 34, 12, ['01', '23'], { lit: true })}${coin(3, 98, 14, 48)}${order(142, 34, 16, ['33', '33'])}${coin(1, 212, 14, 48)}${order(256, 34, 10, ['11', '22'])}${order(370, 34, 12, ['11', '23'])}${pointer(84, 112)}${beast(262, 158, 178, '', { done: 2 })}${arrow(92, 170, 250, 214, { bend: -0.2 })}${star(150, 176, 40)}`),
   },
   {
     title: 'The end',
     text: 'When the cloth of one animal is full of stars, the round is played to its end. Spices left over count 1 point each, except mustard.',
-    art: () => scene(`${beast(18, 82, 238, '0013', { done: 5 })}${[[star(292, 38, 40), 68], [coin(3, 290, 90, 44), 7], [`${spice(1, 278, 146, 38)}${spice(3, 312, 146, 38)}`, 2]].map(([sign, v], i) => `${sign}<text x="430" y="${69 + i * 53}" text-anchor="end" font-size="32" font-weight="700" fill="#fff" style="font-family:var(--font-display,system-ui)">${v}</text>`).join('')}<path d="M286 194H438" stroke="${CREAM}" stroke-width="3" stroke-linecap="round"/><text x="430" y="238" text-anchor="end" font-size="42" font-weight="800" fill="${GOLD}" style="font-family:var(--font-display,system-ui)">77</text>${tick(306, 222, 1.1)}`),
+    art: () => scene(`${beast(18, 82, 238, '0013', { done: 6 })}${[[star(292, 38, 40), 78], [coin(3, 290, 90, 44), 7], [`${spice(1, 278, 146, 38)}${spice(3, 312, 146, 38)}`, 2]].map(([sign, v], i) => `${sign}<text x="430" y="${69 + i * 53}" text-anchor="end" font-size="32" font-weight="700" fill="#fff" style="font-family:var(--font-display,system-ui)">${v}</text>`).join('')}<path d="M286 194H438" stroke="${CREAM}" stroke-width="3" stroke-linecap="round"/><text x="430" y="238" text-anchor="end" font-size="42" font-weight="800" fill="${GOLD}" style="font-family:var(--font-display,system-ui)">87</text>${tick(306, 222, 1.1)}`),
   },
 ];
 
