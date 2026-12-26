@@ -20,6 +20,7 @@ js/core/guide-art.js       signs for the pictures in "How to play"
 js/core/sound.js           sound effects: made with WebAudio, or a recording where one fits better
 js/core/clips.js           which effect plays which recording in sounds/*.wav (sources: sounds/SOURCES.md)
 js/core/session.js         host-authoritative game sync over a transport
+js/core/copies.js          what a browser keeps of a room, see "Coming back"
 js/core/talk.js            reactions, stickers and chat between the two pages, see "Talk"
 js/core/emoji.js           the emoji on offer, and the check that something is one
 js/core/picture.js         reads PNG, GIF, WebP and JPEG by their bytes and copies nothing but the image
@@ -42,7 +43,8 @@ dev/harness.html           both players side by side in one page (two iframes, l
 tests/unit/*.test.mjs      node --test
 tests/e2e/*.mjs            Playwright, launch with { channel: 'chrome' }. run.mjs runs all of them, flow.mjs plays the whole site,
                            guide.mjs reads every guide, sound.mjs measures how loud every effect is, hover.mjs and comeback.mjs check
-                           what is said about hovering and about a partner who comes back below, in every game, talk.mjs is about
+                           what is said about hovering and about a partner who comes back below, in every game, comeback.mjs also the
+                           ways back into a room from other tabs and browsers, over the relays in broker.mjs, talk.mjs is about
                            reactions, stickers and chat, also through a relay with a packet limit, iphone.mjs imitates an iPhone: the clock and
                            the camera over the page, and Safari's rules for sound,
                            loading.mjs refuses files, as the server does it now and then
@@ -199,14 +201,33 @@ drag" is for the mouse only: a click by keyboard has `detail` 0 and always count
 
 ## Sync
 
-The room creator's browser is the **host** (seat 0) and holds the authoritative state. The guest is seat 1.
+Whoever made the room is the **host** (seat 0), and that page holds the authoritative state. The guest is seat 1.
 
 - `predict: true` (all information is shared; e.g. minesweeper): both sides run `reduce`. My action shows instantly, the host fixes the
   global order, and the guest rebases unconfirmed actions on top of confirmed state.
 - `predict: false` (hidden information or turn-based; e.g. Hanabi): the host reduces and sends each seat `view(state, seat)`.
 
-The host snapshots the match to `localStorage` so a refresh on either side resumes the game. Snapshots are deleted when the room ends
-or after 24 hours. No results, history or analytics are stored. What people write to each other stays in their tab until the room ends, see "Talk".
+No results, history or analytics are stored. What people write to each other stays in their tab until the room ends, see "Talk".
+
+### Coming back
+
+Whoever has the link can come back at any time, in any browser and any tab, and the game goes on with the same sides.
+
+- **Two stores, one number.** The host stores the whole match (`localStorage`, `mp:room:<code>`). A moment after a change, or at once when the page is
+  hidden, the guest gets a copy to keep (`mp:copy:<code>`), scrambled, because the partner's hidden cards are in it. Both carry a `stamp` that only
+  grows: the larger one is the newer game. A host who meets a guest with a newer copy borrows it and goes on from there. When the host closes the room
+  both are deleted, otherwise 30 days after they were written. If a browser has no space left, the oldest rooms go first (`js/core/copies.js`).
+- **What fits.** A copy may have 60,000 characters, because the relays refuse large packets: that is a state of about 40,000. The largest table there
+  can be is a full wall in Draw and Guess with 49,600, every other game stays below 16,000. A larger copy is not sent, the guest keeps the last one,
+  and the console says so. What a game stores by itself has to come back another day as well, so it belongs into `localStorage`: the ink of Draw and
+  Guess does.
+- **Who leads.** Whoever made the room or led it last (`mp:host:<code>`), unless this browser has a newer game in which it was the guest. Two guests
+  without a host wait until he cannot just be reloading (`leadNew`, `leadLeft` and `leadLost` in `js/core/net/config.js`). Then the one who was not
+  the guest in the newest game leads. Of two hosts one steps back: whoever has no partner, or else the older game.
+- **Tabs.** Each place belongs to one tab of a browser, and the newest one gets it (`js/core/shell/identity.js`). Only somebody who tries a new room
+  alone, with two tabs, gets both places.
+- **Another page has my place.** It says where the game is open and offers "Play here". If my old page is still awake on another device, the room is
+  full: the message names the two players, and I can say which one I am.
 
 ### Versions
 
@@ -215,20 +236,23 @@ Browsers keep files from GitHub Pages for about ten minutes, so after a deploy t
 (`hello` and `hi` as `v`; the answer to a different number is `{ t: 'version', v }`, a shape that must never change). If the numbers differ, no
 game data is exchanged, both players are asked to refresh, and the session emits `version`. The Refresh button fetches every file again past the
 browser cache. A running match goes on if it is the guest who had the older version. A host who comes back with a new number drops it, because the
-state of one version may not fit the rules of another; the chosen game, its options and the guest stay.
+state of one version may not fit the rules of another; the chosen game, its options and the guest stay. A guest's copy from before is not used either.
 
 Trust model: friends. The host's machine necessarily knows hidden information; the UI never shows it.
 
 ## Transport (`js/core/net`)
 
 ```ts
-createTransport({ room: string, role: 'host' | 'guest', clientId: string, mode: 'auto' | 'p2p' | 'relay' | 'local', lag?: number }): Transport
+createTransport({ room: string, role: 'host' | 'guest', clientId: string, mode: 'auto' | 'p2p' | 'relay' | 'local', lag?: number,
+  claim?, home?, byHand?, after?, names? }): Transport   // for "Coming back", see connection.js
 
 transport.send(msg, { volatile = false } = {})     // msg: JSON value, to the one partner
 transport.on('message', (msg) => {}): off
-transport.on('peer', ({ clientId }) => {}): off     // a partner page instance appeared (first join OR after its reload)
+transport.on('peer', ({ clientId, own }) => {}): off     // a partner page instance appeared (first join OR after its reload). own: a tab of my own browser
+transport.on('lead', () => {}): off                 // guest: there is no host, and it is up to this page to come back as one
+transport.on('yield', () => {}): off                // host: another page leads and has no partner yet: come back as its guest
 transport.on('status', (status) => {}): off
-transport.status: { phase, path, rtt, detail }
+transport.status: { phase, path, rtt, detail }     // 'full' adds moved: 'tab' | 'browser' | null (I play there), names (who plays here), at (for `after`)
 transport.close()
 
 phase: 'connecting' | 'waiting' | 'connected' | 'reconnecting' | 'full' | 'failed'
@@ -238,6 +262,7 @@ path:  'p2p' | 'relay' | 'local' | null       rtt: ms | null       detail: short
 - Non-volatile messages arrive exactly once and in order, across path switches (relay ↔ p2p) and short dropouts, while both pages stay loaded.
 - `peer` starts a new stream: anything unacknowledged from before it is discarded, and the session layer re-syncs from a snapshot.
 - One partner at a time. A second guest gets `phase: 'full'` while the first is connected; if the first is gone, the newcomer takes the seat.
+  Whoever has the copy of the newest game gets it from somebody who came without one, and anybody gets it from a second tab of the host's browser.
   The same `clientId` always gets its seat back: somebody who was already told `full` waits a few seconds after a player vanishes, because that is
   usually a reload.
 - A relay can fail in one direction only. Whoever notices (messages stay unconfirmed, or the partner says it lost us) sends on every relay,
@@ -328,7 +353,8 @@ Runtime variables on `:root`: `--p0`, `--p1` (player colours by seat), `--me`, `
 - Everything from the partner's page is untrusted, including the state a host sends: names and text go into text nodes only, and a value
   from the state enters markup only after checking it against a fixed list or as a number. The Content-Security-Policy in `index.html`
   is the second lock: no inline scripts or handlers, no code from elsewhere. A picture counts only after `picture.js` has read its bytes: never
-  SVG, whatever it is called. `tests/e2e/safety.mjs` plays a hostile partner.
+  SVG, whatever it is called. The same goes for the state in `reduce` and `view`, because a host can go on from the copy of the guest: a number
+  that says how often a loop runs is checked first. `tests/e2e/safety.mjs` plays a hostile partner.
 - Never rely on colour alone. Keyboard focus visible. Respect `prefers-reduced-motion`.
 - `data-testid` on every control a test needs.
 - UI copy: plain, short, sentence case. Say what a button does.

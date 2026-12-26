@@ -363,7 +363,7 @@ const scenarios = {
     await seats[g].waitForSelector(`${id('dg-viewer')}[data-done="1"]`, { timeout: 8000 });
     assert.equal(await print(seats[g], large), paper, 'and it stays');
     // Without its own copy the page needs the partner's, and that one is held up.
-    await seats[g].evaluate((g) => { for (const k of Object.keys(sessionStorage)) if (k.startsWith(`mp:draw:${g}:`)) sessionStorage.removeItem(k); }, g);
+    await seats[g].evaluate((g) => { for (const k of Object.keys(localStorage)) if (k.startsWith(`mp:draw:${g}:`)) localStorage.removeItem(k); }, g);
     await seats[a].evaluate(() => {
       const { postMessage } = BroadcastChannel.prototype, held = [];
       BroadcastChannel.prototype.postMessage = function (m) { if (m.d?.p?.k === 'snap') held.push(() => postMessage.call(this, m)); else postMessage.call(this, m); };
@@ -565,7 +565,7 @@ const scenarios = {
     const paper = await samePaper(seats, 'long drawing', '0:0');
     const g = 1 - (await agree(seats)).artist;
     await pause(900);
-    await seats[g].evaluate((g) => { for (const k of Object.keys(sessionStorage)) if (k.startsWith(`mp:draw:${g}:`)) sessionStorage.removeItem(k); }, g); // the whole drawing has to come from the partner
+    await seats[g].evaluate((g) => { for (const k of Object.keys(localStorage)) if (k.startsWith(`mp:draw:${g}:`)) localStorage.removeItem(k); }, g); // the whole drawing has to come from the partner
     await h.refresh(g);
     assert.equal(await samePaper(seats, 'after a refresh', '0:0'), paper);
     const largest = await Promise.all(seats.map((f) => f.evaluate(() => window.__largest)));

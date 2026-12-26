@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRng } from '../../js/core/rng.js';
-import { createSession, hashState, normalizeOptions, purgeSnapshots } from '../../js/core/session.js';
+import { createSession, hashState, normalizeOptions } from '../../js/core/session.js';
+import { purgeSnapshots } from '../../js/core/copies.js';
 
 // ------------------------------------------------------------------ test world
 

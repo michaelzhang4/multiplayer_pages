@@ -456,6 +456,14 @@ const PARTS = {
       s = await shows(g, await move(g, again));
       s = await shows(g, await move(g, s));
     }
+    // The table comes once more when the other page is back. Who is just about to press then is not held up by it
+    while (s.turn !== 1 || s.phase !== 'play' || s.ask) s = await shows(g, await move(g, s));
+    await pause(GUARD);
+    await g.frames[1].evaluate(() => { const { transport } = window.__mp, off = transport.on('message', (m) => { if (m.t !== 'match') return; off(); setTimeout(() => document.querySelector('.g-seven [data-testid="more"]').click(), 60); }); });
+    await g.frames[0].evaluate(() => location.reload());
+    await pause(300);
+    await seated(g, 0);
+    s = await shows(g, await now(g, s.last.n + 1), [0, 1], 20000);
     // And exactly while a card is being turned
     while (s.phase !== 'play' || s.ask || s.hands[s.turn].cards.length < 2) s = await shows(g, await move(g, s, 'brave'));
     await pause(GUARD);

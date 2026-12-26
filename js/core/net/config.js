@@ -60,6 +60,9 @@ export const TIMING = {
   stuck: 2500, // a message still not confirmed over the relays: use all of them, the backups too
   shout: 30000, // and keep doing that for this long
   directRetry: 15000, // the same on the direct path: use the relay for this long, then try the direct path again
+  leadNew: 5000, // two guests and no host: so long a page that has never heard one waits until somebody else may lead
+  leadLeft: 15000, // so long after the host said goodbye, or fell silent while nobody was looking at his page. A reload takes a slow phone 5 to 9 s
+  leadLost: 30000, // so long after he just fell silent: a dropout
   holdSeat: 6000, // after a player vanished (usually a reload) somebody who was already told "full" keeps waiting this long
   volatileRelay: 100, // at most one cursor packet per 100 ms on public brokers
   volatileBackup: 400, // and far fewer on the backup relays

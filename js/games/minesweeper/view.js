@@ -96,6 +96,7 @@ export function mount(root, api) {
   // ---------------------------------------------------------------- board
 
   function build() {
+    neighbours(state.w, state.h); // it throws if there is no such board
     grid.style.setProperty('--w', state.w);
     grid.style.setProperty('--h', state.h);
     const rows = [];

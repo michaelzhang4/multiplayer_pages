@@ -230,7 +230,7 @@ function play(before, type, seat, now, act) {
     if (table.todo.length) { if (next()) break; continue; }
     // The turn goes on from whoever had it, no matter who got a Pump in between. If only somebody else has come or gone, it stays where it is.
     const { turn, first, seats, hands } = table, stays = (type === 'leave' || type === 'back') && !before.ask && turn !== null && !hands[turn].out;
-    if (!stays) table.turn = Array.from({ length: seats }, (_, i) => ((turn ?? first - 1) + 1 + i + seats) % seats).find((s) => !hands[s].out);
+    if (!stays) table.turn = hands.map((_, i) => ((turn ?? first - 1) + 1 + i + seats) % seats).find((s) => !hands[s].out);
     break;
   }
   table.last = { n: before.last.n + 1, type, seat, at: now, steps };

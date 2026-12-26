@@ -332,6 +332,63 @@ const checks = {
     assert.deepEqual(r.errors.host, []);
     await r.close();
   },
+  async 'a guest who lends the host every kind of wrong game (Minesweeper, Hanabi, Monster Match)'() {
+    const within = (what, p) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new Error(`the page hangs: ${what}`)), 15000).unref(); })]);
+    for (const game of ['minesweeper', 'hanabi', 'monsters']) {
+      const r = await room(game);
+      if (game === 'monsters') await pickMonsters(r);
+      const honest = await r.host.evaluate(() => window.__mp.state);
+      await r.host.waitForFunction((n) => { const key = Object.keys(localStorage).find((k) => k.startsWith('mp:room:')); return key && JSON.parse(localStorage.getItem(key)).match?.state.last.n === n; }, honest.last.n); // it is stored
+      const move = { minesweeper: { type: 'reveal', i: 40 }, monsters: { type: 'end' }, hanabi: { type: 'clue', kind: 'rank', value: honest.hands?.[1 - honest.turn].find((c) => c.rank)?.rank } }[game];
+      await r.guest.evaluate(async (EVIL) => {
+        const { copyKey, roomKey, scramble } = await import(new URL('js/core/copies.js', document.baseURI)), { transport, session: { room } } = window.__mp, many = (v, n = 400) => Array(n).fill(v);
+        const small = [EVIL, null, -1, 7, 5e4, 1e9, 1e300, 0.5, '__proto__', 'over', true, [], {}, { length: 1e9 }], bad = [...small, many(EVIL), many(1e9)], now = () => JSON.parse(localStorage.getItem(roomKey(room))), good = now();
+        const leaves = (v, x) => (Array.isArray(v) ? v.map((y) => leaves(y, x)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, y]) => [k, leaves(y, x)])) : x);
+        let seed = 7, k = 0;
+        const random = (n) => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 3266489917) >>> 0; return seed % n; };
+        /** One to three places of the honest table are something else now. */
+        const spoiled = () => {
+          const s = structuredClone(good.match.state), said = [];
+          for (let times = 1 + random(3); times; times--) for (let at = s, path = []; ;) {
+            const keys = Object.keys(at), key = keys[random(keys.length)];
+            path.push(key);
+            if (at[key] && typeof at[key] === 'object' && Object.keys(at[key]).length && random(4)) { at = at[key]; continue; }
+            at[key] = structuredClone(bad[random(bad.length)]);
+            said.push(`${path.join('.')} = ${JSON.stringify(at[key])?.slice(0, 24)}`);
+            break;
+          }
+          return [s, said.join(', ')];
+        };
+        /** As a page that comes back does it: hello, I have a newer game than you. Then the host asks for it. */
+        window.lend = (state, id, more = {}) => {
+          k = Math.max(k, now().stamp) + 5e6;
+          const copy = { ...good, ...more, stamp: k, match: { ...good.match, id, ver: 9, state } };
+          localStorage.setItem(copyKey(room), JSON.stringify({ stamp: k, at: Date.now(), protocol: good.protocol, off: 0, s: scramble(JSON.stringify(copy), room) }));
+          transport.send({ t: 'hello', v: good.protocol, iid: 'somebody', profile: { name: EVIL, color: EVIL, flag: EVIL }, k });
+        };
+        const wild = { mine: { name: EVIL, color: EVIL, flag: EVIL }, theirs: EVIL, lobby: { game: EVIL, options: { [EVIL]: EVIL } }, nextStart: EVIL, hostMatches: EVIL, guest: { iid: EVIL, n: EVIL }, skew: 1e300 };
+        window.forge = (i) => { const [state, said] = i < small.length ? [leaves(good.match.state, small[i]), `everything = ${JSON.stringify(small[i]).slice(0, 24)}`] : spoiled(); window.lend(state, `wrong${i}`, i % 5 ? {} : wild); return said; };
+        window.goodAgain = () => window.lend(good.match.state, 'goodagain');
+      }, EVIL);
+      let taken = 0;
+      for (let i = 0; i < 22; i++) {
+        const what = `${game}, ${await r.guest.evaluate((i) => window.forge(i), i)}`;
+        await r.host.waitForTimeout(90);
+        taken += await within(what, r.host.evaluate(({ id, move }) => { const { session, api } = window.__mp, here = session.match?.id === id; if (here) api.dispatch(move); return here ? 1 : 0; }, { id: `wrong${i}`, move }));
+        await r.guest.evaluate((move) => { try { window.__mp.api.dispatch(move); } catch { /* it does not even leave the page */ } }, move);
+        assert.deepEqual(await within(what, damage(r.host)), none, what);
+      }
+      assert.ok(taken > 12, `the host has played on ${taken} of them`);
+      await r.guest.evaluate(() => window.goodAgain());
+      await within(game, r.host.waitForFunction(() => window.__mp.session.match?.id === 'goodagain' && window.__mp.state));
+      assert.deepEqual(await r.host.evaluate(() => window.__mp.state), honest, 'an honest one is as it was');
+      const both = [r.host, r.guest];
+      await r.guest.waitForFunction(() => window.__mp.session.match?.id === 'goodagain');
+      await both[honest.turn ?? 0].evaluate((move) => window.__mp.api.dispatch(move), move);
+      for (const p of both) await p.waitForFunction((n) => window.__mp.state.last.n > n, honest.last.n); // and the game goes on
+      await r.close();
+    }
+  },
   async 'a partner whose stickers are not pictures, and whose words are markup'() {
     const r = await room('minesweeper'), { host, guest } = r, said = [], b64 = (v) => Buffer.from(v).toString('base64');
     host.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
@@ -622,7 +679,7 @@ async function junk(game) {
     const values = [EVIL, null, -1, 1e308, [], {}, 'x'.repeat(50000), [[EVIL]], { type: EVIL, i: EVIL, kind: EVIL, value: EVIL, card: EVIL },
       { type: 'clue', kind: '__proto__', value: 'polluted' }, { type: 'reveal', i: 1e9 }, { type: 'flag', i: '1', on: EVIL }];
     const keys = ['p', 'a', 'action', 'profile', 'y', 'i', 'id', 'n', 'v', 'm', 'game', 'options', 'yes', 'match', 'state', 'players', 'seq'];
-    for (const type of ['side', 'ask', 'answer', 'cancel', 'profile', 'sync', 'act', 'want', 'hi', 'room', 'fail', 'match', 'do', 'view', 'ack', EVIL, '__proto__'])
+    for (const type of ['side', 'ask', 'answer', 'cancel', 'profile', 'sync', 'act', 'want', 'hi', 'hello', 'copy', 'lend', 'lent', 'room', 'fail', 'match', 'do', 'view', 'ack', EVIL, '__proto__'])
       for (const v of values) t.send(Object.fromEntries([['t', type], ...keys.map((k) => [k, v])]));
     for (const k of ['react', 'sticker', 'ask', 'piece', 'chat', 'got', EVIL, '__proto__', 'constructor', 5, null]) for (const v of values) for (const p of [v, [v], { id: v, i: v, s: v, size: v, text: v }, { id: 'abcdef', i: 0, s: v, size: 9, text: v }]) t.send({ t: 'tell', k, p });
     for (const y of ['ov', 'ov.cursor']) for (const v of values) for (const k of ['add', 'begin', 'start', 'cursor', 'ping', 'clear', 'undo', 'erase', 'keep', 'hello', EVIL])

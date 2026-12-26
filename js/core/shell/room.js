@@ -3,6 +3,7 @@ import { PALETTE } from '../../config.js';
 import { GAMES } from '../../games/registry.js';
 import { el, render } from '../dom.js';
 import { getProfile } from '../profile.js';
+import { claimOf } from '../copies.js';
 import { createSession } from '../session.js';
 import { createTalk } from '../talk.js';
 import { modal, toast } from '../ui.js';
@@ -13,7 +14,7 @@ import { flagsReady, flagStyles } from './flags.js';
 import { runMatch } from './game.js';
 import { howToPlay } from './guide.js';
 import { createRoom } from './home.js';
-import { forgetRoom, identify } from './identity.js';
+import { forgetRoom, identify, rememberFriend } from './identity.js';
 import { copyLink } from './invite.js';
 import { loadGame } from './loader.js';
 import { createLobby } from './lobby.js';
@@ -23,14 +24,19 @@ import { local, tab } from './storage.js';
 import { createTopbar } from './topbar.js';
 
 const AWAY_BANNER_MS = 1500;
+const DECIDE_MS = 700; // a button that takes somebody's place does not count before: perhaps the click was meant for what has just been there
 
-const messageScreen = (title, text, actions) => el('main', { class: 'page message', 'data-testid': 'message' },
-  el('div', { class: 'message-card panel' }, el('h1', {}, title), el('p', {}, text),
-    el('div', { class: 'message-actions' }, actions.map((a, i) => el('button', { type: 'button', class: `btn${i === 0 ? ' btn--primary' : ''}`, 'data-testid': a.testid, onclick: a.run }, a.label)))));
+function messageScreen(title, text, actions) {
+  const since = performance.now(), press = (a) => (e) => { if (!a.decide || performance.now() - since > DECIDE_MS) a.run(e); };
+  return el('main', { class: 'page message', 'data-testid': 'message' },
+    el('div', { class: 'message-card panel' }, el('h1', {}, title), el('p', {}, text),
+      el('div', { class: 'message-actions' }, actions.map((a, i) => el('button', { type: 'button', class: `btn${a.primary ?? i === 0 ? ' btn--primary' : ''}`, 'data-testid': a.testid, onclick: press(a) }, a.label)))));
+}
 
-export async function openRoom(app, code, { signal, reopen }) {
-  render(app, messageScreen('Opening the room…', 'One moment.', []));
-  const { role, clientId, release } = await identify(code);
+/** `as`: the pages have settled who leads here. `byHand`: the player has, with "Play here", and `after` is when the other page was born. */
+export async function openRoom(app, code, { signal, reopen, as = null, byHand = false, after = 0 }) {
+  if (!as) render(app, messageScreen('Opening the room…', 'One moment.', []));
+  const { role, clientId, home, floor, release, lost } = await identify(code, as);
   await flagsReady;
   if (signal.aborted) return release();
 
@@ -38,17 +44,18 @@ export async function openRoom(app, code, { signal, reopen }) {
   try {
     const { createTransport } = await import(env.net === 'local' ? '../net/local.js' : '../net/index.js');
     if (signal.aborted) return release(); // the player went elsewhere meanwhile
-    transport = createTransport({ room: code, role, clientId, mode: env.net, lag: env.lag });
+    transport = createTransport({ room: code, role, clientId, mode: env.net, lag: env.lag, home, byHand, after,
+      claim: () => (role === 'host' ? session.stamp : claimOf(local, code)), names: () => session.players.map((p) => p.name) });
   } catch (err) {
     console.error(err);
     release();
-    if (!signal.aborted) render(app, messageScreen('The connection could not start', 'Check your internet connection and try again.', [{ label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]));
+    if (!signal.aborted) render(app, messageScreen('The connection could not start', 'Check your internet connection and try again.', [{ label: 'Try again', testid: 'retry', run: () => reopen() }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]));
     return undefined;
   }
 
   const session = createSession({
     transport, role, room: code, profile: getProfile(), loadGame, palette: PALETTE.map((c) => c.hex), flags: flagStyles().map((f) => f.id),
-    gameIds: GAMES.map((g) => g.id), storage: local, seed: env.seed,
+    gameIds: GAMES.map((g) => g.id), storage: local, seed: env.seed, home, floor,
   });
   const talk = createTalk({ session, storage: tab });
   const debug = { session, transport, talk, api: null, state: null };
@@ -56,7 +63,7 @@ export async function openRoom(app, code, { signal, reopen }) {
 
   let screen = null;   // { destroy }
   let running = null;  // match in progress: { api, destroy, banner, prompt }
-  let closed = false;  // the host ended the room
+  let closed = false;  // the host ended the room, or another page has my place for good
   let outdated = false; // the two pages run different versions of the site
   let bannerTimer = 0;
   const attention = createAttention();
@@ -133,7 +140,7 @@ export async function openRoom(app, code, { signal, reopen }) {
     }
     session.leave();
     talk.forget();
-    forgetRoom(code);
+    forgetRoom(code, session.isHost ? session.stamp : 0);
     release();
     goTo(null);
   }
@@ -173,13 +180,19 @@ export async function openRoom(app, code, { signal, reopen }) {
     if (!session.isHost) {
       closed = true;
       talk.forget();
+      forgetRoom(code);
+      session.close();
+      release();
       showMessage(`${partner().name} closed the room`, 'Thanks for playing. You can make a new room and send the link back.', [
         { label: 'Make a room', testid: 'create-room', run: createRoom }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
       return;
     }
     toast(`${partner().name} left the room`);
   });
-  session.on('match', (match) => { if (closed || outdated) return; if (match) showMatch(match); else showLobby(); });
+  session.on('match', (match) => {
+    if (closed || outdated || session.status.phase === 'full') return; // a message stands: a stored match that is on the table only now must not hide it
+    if (match) showMatch(match); else showLobby();
+  });
   session.on('ask', (ask) => {
     if (!running) return;
     const { prompt } = running;
@@ -214,16 +227,42 @@ export async function openRoom(app, code, { signal, reopen }) {
 
   session.on('status', (s) => {
     if (closed) return;
-    if (s.phase === 'full') {
-      showMessage('This room is full', 'Two people are already playing here. If one of them leaves, you can take the seat.', [
-        { label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+    if (s.phase === 'full' && s.moved === 'browser' && role === 'guest') {
+      stop('in another browser', s.at);
+    } else if (s.phase === 'full' && s.moved) {
+      moved(`in another ${s.moved}`, s.at);
+    } else if (s.phase === 'full') {
+      const [host, guest] = s.names ?? [], me = (name, as) => ({ label: `I am ${name}`, testid: `i-am-${as}`, primary: false, decide: true, run: () => reopen({ as, byHand: true, after: s.at }) });
+      showMessage('This room is full', guest ? `${host} and ${guest} are playing here. Are you one of them?` : 'Two people are already playing here.', [
+        ...(guest ? [me(host, 'host'), me(guest, 'guest')] : []), { label: 'Go home', testid: 'go-home', primary: true, run: () => goTo(null) }]);
     } else if (outdated) {
       // Keep that message until the partner is back with the same version.
     } else if (s.phase === 'failed' && !session.match) { // a running game stays on screen, with a note that the partner is away
       showMessage('Could not connect', s.detail || 'Your browsers could not reach each other.', [
-        { label: 'Try again', testid: 'retry', run: reopen }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+        { label: 'Try again', testid: 'retry', run: () => reopen() }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
     } else if (screen?.kind === 'message') showCurrent();
   });
+
+  // ---- another page of this room
+
+  /** This page has lost its place: the game goes on in a newer tab, or in the browser that leads now. */
+  function moved(where, since = 0) {
+    showMessage(`This game is open ${where}`, 'It goes on there.', [
+      { label: 'Play here', testid: 'play-here', run: () => reopen({ as: role, byHand: true, after: since }) }, { label: 'Go home', testid: 'go-home', run: () => goTo(null) }]);
+  }
+  /** The same, and this page does not wait until it gets its place back. */
+  function stop(where, since) {
+    if (closed) return;
+    closed = true;
+    session.close({ save: false });
+    moved(where, since);
+  }
+  lost(() => stop('in another tab'));
+  if (!env.role) {
+    transport.on('lead', () => { if (!closed) reopen({ as: 'host' }); }); // nobody leads: somebody has to
+    transport.on('yield', () => { if (!closed) reopen({ as: 'guest' }); }); // the one who leads is alone and waits for me
+    transport.on('peer', ({ own }) => { if (role === 'host' && !own) rememberFriend(code); });
+  }
 
   paintColors();
   if (!session.match) showLobby();

@@ -1,7 +1,7 @@
 // The attic studio: the easel in the middle, the wall of frames on one side, the guesses on the other. The tray under the
 // paper always holds what I can do now: three cards, the paint box, or a line to type on.
 import { clamp, el, render } from '../../core/dom.js';
-import { tab } from '../../core/shell/storage.js';
+import { local } from '../../core/shell/storage.js';
 import { ICONS, KIND_ICONS, TWIST_NAMES, atticSVG, gallerySVG, splat, twistSVG } from './art.js';
 import { createCanvas } from './canvas.js';
 import { createEasel } from './easel.js';
@@ -92,10 +92,10 @@ export function mount(root, api) {
   // ---------------------------------------------------------------- parts
 
   const prefix = `mp:draw:${me}:`;
-  const store = {
-    get: (k) => tab.getItem(prefix + k),
-    set: (k, v) => { try { tab.setItem(prefix + k, v); } catch { /* full: the partner has a copy */ } },
-    reset: () => { tab.removeItem(`${prefix}tag`); for (let d = 1; d <= 400; d++) tab.removeItem(prefix + d); },
+  const store = { // of the latest match in this browser: whoever comes back another day finds the wall as it was
+    get: (k) => local.getItem(prefix + k),
+    set: (k, v) => { try { local.setItem(prefix + k, v); } catch { /* full: the partner has a copy */ } },
+    reset: () => { local.removeItem(`${prefix}tag`); for (let d = 1; d <= 400; d++) local.removeItem(prefix + d); },
   };
   const ink = createInk({ me, store, send: (m) => api.send('dg', m), onChange: (d) => { if (model?.phase === 'draw' && d === model.d) { easel.wake(); level(); } else { if (finale?.entry.d === d) easel.wake(); wall.changed(d); } } });
   const tools = createTools({ onChange: () => easel.cursor(), onUndo: () => easel.undo(), onClear: () => easel.clear() });

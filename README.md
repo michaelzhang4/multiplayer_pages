@@ -66,7 +66,8 @@ rematches, the lobby and the result panel come with the shell. The full contract
 - Both browsers find each other through public relays. The relays see only hashes and encrypted data.
 - Then they connect directly with WebRTC. If a network blocks that, play continues through the encrypted relay, a little slower.
   The chip in the top bar says which one is in use.
-- The player who made the room runs the game. If either page is refreshed, the game resumes. If the host leaves, the room closes.
+- The player who made the room runs the game. Both browsers keep it for 30 days: with the same link the two go on where they stopped, also in
+  another browser. When the host presses Leave, the room closes.
 
 ### Add a TURN server
 

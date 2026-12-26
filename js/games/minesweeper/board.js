@@ -3,10 +3,12 @@ import { createRng } from '../../core/rng.js';
 
 export const MINE = -1;
 
+const LARGEST = 40 * 30; // cells
 const sizes = new Map();
 
-/** neighbours(w, h)[i] => indexes around cell i. Cached, treat as read-only. */
+/** neighbours(w, h)[i] => indexes around cell i. Cached, treat as read-only. Throws if there is no such board: a table can come from the partner's page. */
 export function neighbours(w, h) {
+  if (![w, h].every((n) => Number.isInteger(n) && n > 0) || w * h > LARGEST) throw new RangeError('there is no such board');
   const key = w * 1000 + h;
   let list = sizes.get(key);
   if (!list) {

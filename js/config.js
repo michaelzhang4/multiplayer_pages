@@ -6,7 +6,7 @@ export const APP_NAME = 'Tandem';
  * a changed state. Browsers keep files from GitHub Pages for about ten minutes, so after a deploy one player can still
  * have the old version. Both pages compare this number when they meet and ask for a refresh if it differs.
  */
-export const PROTOCOL = 9;
+export const PROTOCOL = 10;
 
 /** Player colours. All are readable on the dark surfaces and distinct from each other. */
 export const PALETTE = [

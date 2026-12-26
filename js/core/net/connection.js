@@ -3,8 +3,12 @@
 // Every page load has a random `epoch`. The host pairs its epoch with one guest epoch and names the pairing `x`;
 // a pairing owns one reliable stream. Packets are JSON strings with this header:
 //   f: sender epoch   o: receiver epoch (handshake only)   x: pairing (everything after the handshake)   t: type
-// Handshake:  guest -> hello      host -> welcome | full      either -> bye
+// Handshake:  guest -> hello      host -> welcome | full      either -> bye      guest -> guest: lead
 // Afterwards: d/a (stream.js)     v volatile                  ping/pong (liveness, round trip time)
+//
+// Who leads is decided when a page opens (shell/identity.js), but two pages can come out with the same role: both players came back in other
+// browsers, or an old page woke up. Two guests without a host wait a while, then one of them asks the other to lead. Of two hosts one steps back.
+// Every hello says what that takes:  c browser   at born   k claim (copies.js)   z nobody is looking   b has a partner   u chosen by hand   h see weight()
 import { randomId } from '../rng.js';
 import { BACKUP_RELAYS, MQTT_BROKERS, NOSTR_RELAYS, TIMING } from './config.js';
 import { createEmitter } from './emitter.js';
@@ -29,24 +33,36 @@ const DETAIL = {
 
 const clock = () => performance.now();
 
-export function createConnection({ room, role, clientId, mode = 'auto' }) {
+/**
+ * @param {object} o  room, role, clientId, mode: see index.js
+ * @param {() => number} [o.claim]   how new the game is that this browser knows, see copies.js
+ * @param {string|null} [o.home]     guest: the id that this browser has as a host of this room, if it ever was one
+ * @param {boolean} [o.byHand]       somebody has just chosen this page to lead
+ * @param {number} [o.after]         and that other one, born then, to stop
+ * @param {() => string[]} [o.names] host: who is playing here. Somebody who finds the room full may be one of them
+ * @param {() => boolean} [o.isHidden]  is nobody looking at this page?
+ */
+export function createConnection({ room, role, clientId, mode = 'auto', claim = () => 0, home = null, byHand = false, after = 0, names = () => [], isHidden = () => globalThis.document?.hidden === true }) {
   const isHost = role === 'host';
   const events = createEmitter();
   const seen = new Map(); // relay packet id -> sender epoch. Each packet arrives once per broker
   const startedAt = clock();
 
   let epoch = randomId(10);
-  let bornAt = Date.now(); // two tabs with the same clientId: the newest wins
+  const born = () => Math.max(Date.now(), after + 1);
+  let bornAt = born(); // two tabs with the same clientId: the newest wins
   let status = { phase: 'connecting', path: null, rtt: null, detail: DETAIL.connecting };
   let partner = null;
-  let turnedAway = null; // guest: why the host said no. host: the epoch of a newer tab that took over
+  let turnedAway = null; // this page has no place: { f, moved, names, at }, see status. f: the host that said no, or that leads instead of this one
+  let ousted = null; // host: the page whose player has chosen to play on another one
+  let awayUntil = 0; // host: that page said goodbye. If it is not back by then, this one leads again
   let partnerLeft = false;
   let fatal = null;
   let closed = false;
   let secrets = null, brokers = null, direct = null;
   let byePacket = null; // sealed in advance: there is no time for async work while a page unloads
   let nextHello = 0, nextBackupHello = 0, lastTick = clock(), busyUntil = clock() + 60_000;
-  let heldUntil = startedAt + TIMING.holdSeat; // host: the free seat is probably about to be taken again by the same player
+  let heldUntil = Infinity; // host: the free seat is probably about to be taken again by the same player. Counts from when it can hear anybody
 
   // ---------------------------------------------------------------- sending
 
@@ -60,6 +76,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     if (!closed) brokers.publish(topic, bytes, where);
   }
   const partnerTopic = () => (isHost ? secrets.toGuest : secrets.toHost);
+  const myTopic = () => (isHost ? secrets.toHost : secrets.toGuest);
 
   /** Handshake packets go everywhere: we may not know yet which path reaches the other side. */
   function broadcast(fields, backup = true) {
@@ -72,7 +89,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   /** Introduces this page: everywhere, or only over `via` when that is where somebody showed up. */
   function hello(via) {
     if (!secrets || closed) return;
-    const fields = { t: 'hello', r: role, c: clientId, at: bornAt, x: partner?.x, w: turnedAway ? 1 : undefined };
+    const fields = { t: 'hello', ...card(), x: partner?.x, w: turnedAway ? 1 : undefined, h: isHost ? undefined : home ?? undefined };
     if (via?.kind === 'direct') return via.send(JSON.stringify({ f: epoch, ...fields }));
     let where, str;
     if (via) {
@@ -85,7 +102,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       str = broadcast(fields, where.backup);
       nextHello = clock() + (isHost || turnedAway ? TIMING.helloSlow : TIMING.helloFast);
     }
-    if (isHost) sendRelay(str, secrets.toHost, where); // an older tab of mine should step aside
+    if (isHost || !partner || partner.lost) sendRelay(str, myTopic(), where); // to those with my role: an older tab that should step aside, a guest who has no host either
   }
 
   const wrap = (p, str) => `{"f":"${epoch}","x":"${p.x}",${str.slice(1)}`;
@@ -118,7 +135,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   }
 
   function ping(p, where) {
-    const str = wrap(p, `{"t":"ping","i":${Math.round(clock())},"a":${p.stream.received}${p.stream.gap ? ',"g":1' : ''}}`);
+    const str = wrap(p, `{"t":"ping","i":${Math.round(clock())},"a":${p.stream.received}${p.stream.gap ? ',"g":1' : ''}${isHidden() ? ',"z":1' : ''}}`);
     const now = clock();
     p.waitingSince ||= now;
     if (where !== 'relay' && p.direct?.open) { p.directPingAt = now; p.directWaitingSince ||= now; p.direct.send(str); }
@@ -178,6 +195,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     if (p.t === 'hello') return onHello(p, via);
     if (p.t === 'welcome') { if (!isHost && p.o) onWelcome(p, via); return; }
     if (p.t === 'full') { if (!isHost && p.o) onFull(p); return; }
+    if (p.t === 'lead') { if (p.o && mayLead() && !isHidden()) lead(); return; }
     if (p.t === 'bye') return onBye(p);
     if (!partner || p.f !== partner.epoch || p.x !== partner.x) return onStranger(p, via);
     const me = partner;
@@ -187,6 +205,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     else if (p.t === 'a') me.stream.onAck(p.a, p.g);
     else if (p.t === 'v') onVolatile(me, p);
     else if (p.t === 'ping') {
+      hostHidden = Boolean(p.z);
       me.stream.onAck(p.a, p.g);
       const at = via.kind === 'direct' ? '' : `,"b":${via.broker}`; // where I heard it
       const str = wrap(me, `{"t":"pong","i":${Number(p.i) || 0}${at},"a":${me.stream.received}${me.stream.gap ? ',"g":1' : ''}}`);
@@ -217,6 +236,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     const silence = clock() - p.heardAt;
     p.heardAt = clock();
     p.waitingSince = 0;
+    hostHere();
     if (via.kind === 'direct') { p.direct = via; p.directWaitingSince = 0; } else noteBroker(p.epoch, via.broker);
     const wasLost = p.lost;
     p.lost = false;
@@ -228,10 +248,8 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   // ---------------------------------------------------------------- pairing
 
   function onHello(p, via) {
-    if (p.r === role) { // another page with my role: a duplicate tab
-      if (isHost && p.c === clientId && p.at > bornAt && turnedAway !== p.f) { turnedAway = p.f; dropPartner(); refresh(); }
-      return;
-    }
+    if (p.r === role) return isHost ? onRival(p, via) : onOtherGuest(p);
+    if (!isHost) { hostHere(); hostHidden = Boolean(p.z); if (otherHost(p)) return; }
     // A hello that names our pairing means: I lost you. Answer on every path, the usual one does not get through.
     if (partner?.epoch === p.f && p.x && p.x === partner.x) { heard(via); shout(partner); return ping(partner); }
     if (!isHost) { if (partner?.epoch !== p.f || partner.lost || p.x) hello(via); return; } // the host is here: introduce myself
@@ -240,12 +258,20 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
       // No x: my welcome has not arrived yet (send it again), or that page gave up on us long ago (start over).
       if (!partner.confirmedAt || clock() - partner.confirmedAt < 3000) return welcome(partner);
     }
-    const samePerson = partner?.cid === p.c;
+    const samePerson = partner?.cid === p.c, mass = weight(p);
+    // The seat is his rather than that of whoever sits there. But his older page must not take it from his newer one, unless that has been quicker by a moment only
+    const before = partner && (mass > partner.mass || p.u) && (!partner.mass || p.at > partner.at || (!p.w && clock() < heldUntil));
     const held = !partner && p.w && clock() < heldUntil; // w: we told this page that the room is full. The player comes first
-    if ((!partner && !held) || (samePerson && p.at >= partner.at) || (partner && seatFree())) return pair({ epoch: p.f, cid: p.c, at: p.at, x: randomId(8) }, via);
-    const str = JSON.stringify({ f: epoch, t: 'full', o: p.f, why: samePerson ? 'moved' : 'busy' });
+    if ((!partner && !held) || (samePerson && p.at >= partner.at) || before || (partner && seatFree())) {
+      if (p.u && partner && !samePerson) ousted = partner.epoch;
+      return pair({ epoch: p.f, cid: p.c, at: p.at, x: randomId(8), mass }, via);
+    }
+    const str = JSON.stringify({ f: epoch, t: 'full', o: p.f, why: samePerson ? 'moved' : p.f === ousted ? 'chosen' : 'busy', n: names(), at: Math.max(bornAt, partner?.at ?? 0) });
     if (via.kind === 'direct') via.send(str); else sendRelay(str, secrets.toGuest, { backup: true });
   }
+
+  /** Who comes first when two want the seat? Whoever has a copy of the newer game, then anybody, and last a second tab of the host's own browser. */
+  const weight = (p) => (p.h && p.h === clientId ? 0 : p.k < -1 ? -p.k : 1);
 
   /** Is the current partner really still there? Asks, and judges by the answer when the newcomer knocks again. */
   function seatFree() {
@@ -257,23 +283,27 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     return false;
   }
 
-  function welcome(p) { broadcast({ t: 'welcome', o: p.epoch, x: p.x, c: clientId, at: bornAt }); }
+  function welcome(p) { broadcast({ t: 'welcome', o: p.epoch, x: p.x, c: clientId, at: bornAt, u: chosen() }); }
 
   function onWelcome(p, via) {
     if (partner?.x === p.x) return heard(via); // a repeat
-    if (partner && partner.epoch !== p.f && !partner.lost && partner.at > p.at) return; // an older tab of the host
+    if (otherHost(p)) return;
     pair({ epoch: p.f, cid: p.c, at: p.at, x: p.x }, via);
   }
 
   function onFull(p) {
+    hostHere();
     if (partner && partner.epoch !== p.f) return;
     dropPartner();
-    turnedAway = p.why === 'moved' ? 'moved' : 'busy';
+    const next = { f: p.f, moved: { moved: 'tab', chosen: 'browser' }[p.why] ?? null, names: Array.isArray(p.n) ? p.n.map((n) => String(n).slice(0, 16)) : [], at: Number(p.at) || 0 };
+    if (JSON.stringify(next) !== JSON.stringify(turnedAway)) turnedAway = next; // it says so again every few seconds
     refresh();
   }
 
   function onBye(p) {
-    if (isHost && turnedAway === p.f) { turnedAway = null; hello(); return refresh(); } // the newer tab closed: I am the host again
+    others.delete(p.f);
+    if (!isHost && p.r === 'host') { hostSeen ||= clock(); hostBye = clock(); }
+    if (isHost && turnedAway?.f === p.f) awayUntil = clock() + TIMING.leadLeft; // perhaps it only reloads
     if (partner?.epoch !== p.f) return;
     dropPartner();
     partnerLeft = true;
@@ -295,6 +325,80 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     strangerAt = clock();
     hello(via); // they missed that their seat was taken: make them introduce themselves
   }
+
+  // ---------------------------------------------------------------- who leads
+
+  const chosenAt = byHand ? Date.now() : 0;
+  /** Only for a moment: a page that was chosen yesterday and wakes up today is a page like any other. */
+  const chosen = () => (Date.now() - chosenAt < 30_000 ? 1 : undefined);
+  const paired = () => Boolean(isHost && partner?.confirmedAt && !partner.lost && clock() - partner.heardAt < TIMING.lost);
+  const card = () => ({ r: role, c: clientId, at: bornAt, k: claim(), z: isHidden() ? 1 : undefined, b: paired() ? 1 : undefined, u: chosen() });
+
+  // Two hosts. Of one browser: the newest tab. Otherwise the one chosen by hand, then who has a partner, then who is looked at, then the newer game, then the older page
+  const rank = (p) => [p.u ? p.at : 0, p.b ? 1 : 0, p.z ? 0 : 1, p.k || 0, -p.at];
+  function outranks(a, b) {
+    const [x, y] = a.c === b.c ? [[a.at], [b.at]] : [rank(a), rank(b)], i = x.findIndex((v, n) => v !== y[n]);
+    return i < 0 ? a.f < b.f : x[i] > y[i];
+  }
+  let rivalAt = 0;
+  /** Another page may think that it leads. */
+  function tellRival(via) {
+    if (clock() - rivalAt < 1000) return;
+    rivalAt = clock();
+    const str = JSON.stringify({ f: epoch, t: 'hello', ...card() });
+    if (via?.kind === 'direct') via.send(str); else sendRelay(str, secrets.toHost, { backup: true });
+  }
+  function onRival(p, via) {
+    if (outranks({ f: epoch, ...card() }, p)) { if (!turnedAway) tellRival(via); return; }
+    awayUntil = 0;
+    if (turnedAway?.f === p.f) return;
+    if (partner && p.c !== clientId) sayBye(); // my partner should look for that one
+    const invited = !turnedAway && p.c !== clientId && !p.b && !p.u; // it is alone, and I have only just come. Whoever has read that the game goes on elsewhere decides for himself
+    turnedAway = { f: p.f, moved: p.c === clientId ? 'tab' : 'browser', names: [], at: p.at };
+    dropPartner();
+    if (invited) events.emit('yield');
+    refresh();
+  }
+
+  // A guest and the hosts it hears
+  let hostSeen = 0, hostBye = 0, hostHidden = false; // when one was heard last, when it said goodbye, whether nobody was looking at its page
+  function hostHere() { hostSeen = clock(); hostBye = 0; }
+  /** I have a host. Another one counts only if it is his newer tab, or if somebody chose it by hand. */
+  const otherHost = (p) => partner && partner.epoch !== p.f && !partner.lost && (partner.at > p.at || (partner.cid !== p.c && !p.u));
+
+  // Guests without a host
+  const others = new Map(); // epoch -> { f, k, at, z, old, heardAt }
+  let listening = 0, leadAt = 0, asked = false; // since when this page can hear the others, without a break
+  function onOtherGuest(p) {
+    if (p.c === clientId) return; // an older tab of mine
+    others.set(p.f, { f: p.f, k: p.k || 0, at: p.at, z: p.z, old: p.k === undefined, heardAt: clock() });
+    findLeader(); // not only in tick(): in a hidden page that runs once a minute
+  }
+  /** From when on somebody else may lead. A host that only reloads or has a short dropout gets its place back, also on a slow phone. */
+  const leadFrom = () => Math.max(listening + TIMING.leadNew, hostBye ? hostBye + TIMING.leadLeft : hostSeen ? hostSeen + (hostHidden ? TIMING.leadLeft : TIMING.leadLost) : 0);
+  const mayLead = () => !isHost && !asked && listening > 0 && (!partner || partner.lost) && clock() >= leadFrom();
+  /** It has to be the one who was not the guest in the newest game of all, see claimOf(). The others ask it to. */
+  function findLeader() {
+    for (const [f, o] of others) if (clock() - o.heardAt > 10_000) others.delete(f);
+    if (!others.size || !mayLead()) return;
+    const me = { f: epoch, k: claim(), at: bornAt, z: isHidden() }, all = [me, ...others.values()].filter((o) => !o.z && !o.old);
+    const best = all.sort((a, b) => b.k - a.k || a.at - b.at || (a.f < b.f ? -1 : 1))[0];
+    if (best === me) { if (all.length === 1 && [...others.values()].some((o) => o.old)) lead(); return; } // a page from before this rule will never ask
+    if (!best || clock() - leadAt < 900) return;
+    leadAt = clock();
+    const str = JSON.stringify({ f: epoch, t: 'lead', o: best.f });
+    sendRelay(str, secrets.toGuest, { backup: true });
+    direct?.broadcast(str);
+  }
+  function lead() { asked = true; events.emit('lead'); }
+  /** A guest with a page from before this rule calls nobody but the host. Whoever has waited long enough for one listens there as well. */
+  let quiet = null;
+  function overhear() {
+    if (usesRelay && mayLead()) quiet ??= brokers.subscribe(secrets.toHost, onRelayBytes);
+    else if (quiet) { quiet(); quiet = null; }
+  }
+
+  // ---------------------------------------------------------------- the pair
 
   function dropPartner() {
     const p = partner;
@@ -331,7 +435,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     if (via.kind === 'relay') noteBroker(p.epoch, via.broker);
     if (isHost) welcome(p);
     refresh();
-    events.emit('peer', { clientId: p.cid });
+    events.emit('peer', { clientId: p.cid, own: p.mass === 0 });
     if (partner !== p) return;
     ping(p);
     const held = early.filter((e) => e.p.x === p.x && clock() - e.at < 5000);
@@ -355,7 +459,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     if (closed) return;
     let next;
     if (fatal) next = { phase: 'failed', path: null, rtt: null, detail: fatal };
-    else if (turnedAway) next = { phase: 'full', path: null, rtt: null, detail: turnedAway === 'busy' ? DETAIL.busy : DETAIL.moved };
+    else if (turnedAway) next = { phase: 'full', path: null, rtt: null, detail: turnedAway.moved ? DETAIL.moved : DETAIL.busy, moved: turnedAway.moved, names: turnedAway.names, at: turnedAway.at };
     else if (partner) {
       const p = partner;
       const path = pathTo(p);
@@ -391,6 +495,10 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     const slept = now - lastTick > 5000; // hidden tab with throttled timers, or the machine slept
     lastTick = now;
     if (slept) return wake();
+    if (!reachable()) listening = 0;
+    else if (!listening) { listening = now; heldUntil = Math.min(heldUntil, now + TIMING.holdSeat); }
+    if (awayUntil && now > awayUntil) { awayUntil = 0; turnedAway = null; hello(); }
+    if (!isHost && secrets) { overhear(); findLeader(); }
     const p = partner;
     if (p) {
       if (!p.lost && p.waitingSince && now - p.waitingSince > TIMING.lost) { p.lost = true; p.brokers.clear(); }
@@ -414,24 +522,26 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
     if (closed || !brokers) return;
     brokers.wake();
     lastTick = clock();
+    listening = 0;
     busyUntil = clock() + 60_000;
     if (partner) { partner.waitingSince = 0; partner.directWaitingSince = 0; ping(partner); }
     if (!partner || partner.lost) hello();
+    else if (isHost && secrets) tellRival(); // somebody may have taken over while this page was asleep
     refresh();
   }
 
   function sayBye() {
     if (byePacket && usesRelay) brokers.publish(partnerTopic(), byePacket);
     if (byePacket && usesRelay && isHost) brokers.publish(secrets.toHost, byePacket); // an older tab of mine may take over again
-    direct?.broadcast(JSON.stringify({ f: epoch, t: 'bye' }));
+    direct?.broadcast(JSON.stringify({ f: epoch, t: 'bye', r: role }));
   }
 
   async function newEpoch() {
     epoch = randomId(10);
-    bornAt = Date.now();
+    bornAt = born();
     byePacket = null;
     const mine = epoch;
-    const bytes = await seal(secrets.key, JSON.stringify({ f: mine, t: 'bye' }));
+    const bytes = await seal(secrets.key, JSON.stringify({ f: mine, t: 'bye', r: role }));
     if (mine === epoch) byePacket = bytes;
   }
 
@@ -449,7 +559,7 @@ export function createConnection({ room, role, clientId, mode = 'auto' }) {
   listen(globalThis, 'offline', refresh);
   listen(globalThis, 'pagehide', sayBye);
   listen(globalThis, 'pageshow', onPageShow);
-  listen(globalThis.document, 'visibilitychange', () => { if (!document.hidden) wake(); });
+  listen(globalThis.document, 'visibilitychange', () => { if (!document.hidden) wake(); else if (partner) ping(partner); }); // the partner should know that this page may fall asleep now
   const ticker = setInterval(tick, TIMING.tick);
 
   async function start() {

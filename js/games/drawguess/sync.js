@@ -223,7 +223,7 @@ export function createInk({ me, send, onChange = () => {}, store = null, clock =
   // ---------------------------------------------------------------- this browser's own copy
 
   function save() {
-    if (!store || tag === null) return;
+    if (!store || store.get('tag') !== String(tag)) return; // or another match has been begun in this browser since then
     flush(); // so that the version covers every point that is saved
     for (const e of book.values()) if (e.dirty) { e.dirty = false; store.set(`${e.d}`, `${e.v}|${write(e.drawing)}`); }
   }

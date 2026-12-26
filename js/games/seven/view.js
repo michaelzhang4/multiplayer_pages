@@ -435,7 +435,11 @@ export function mount(root, api) {
     update(raw, info) {
       const known = state?.last.n;
       state = vetted(raw, count);
-      if (state.last.n === known) { if (info?.initial && !lane.length) settle(); return; } // the same as before: whatever is on its way goes on
+      if (state.last.n === known) { // the same as before: whatever is on its way goes on, and a press counts as it did
+        const from = live ? since : Infinity;
+        if (info?.initial && !lane.length) { settle(); since = Math.min(since, from); }
+        return;
+      }
       if (info?.initial || known === undefined || state.last.n !== known + 1) {
         if (state.last.n > 0 || known !== undefined) return snap();
         // The game begins: the cards are dealt

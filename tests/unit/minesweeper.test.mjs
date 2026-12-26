@@ -27,6 +27,11 @@ function custom(...rows) {
   });
 }
 
+test('a board that cannot be is refused at once, for a table can come from the partner', () => {
+  const s = start('small', 'a');
+  for (const [w, h] of [[1e9, 1e9], [1, 1e9], [1e-300, 1e300], [9.5, 9], ['9', 9], [null, 9], [0, 9], [-9, -9]]) assert.throws(() => reduce({ ...s, w, h }, { type: 'reveal', i: 40 }, { seat: 0, now: 1 }), RangeError, `${w} x ${h}`);
+});
+
 test('the first click is safe and opens an area, from every cell on several seeds', () => {
   for (const seed of ['a', 'b', 'c', 'd']) {
     for (const size of ['small', 'medium']) {

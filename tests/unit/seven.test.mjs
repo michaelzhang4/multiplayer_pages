@@ -577,6 +577,11 @@ test('junk and moves that are not theirs change nothing', () => {
   for (const seat of [1, 2]) for (const type of ['card', 'stay', 'give']) no(asked, seat, type, { to: 1 });
 });
 
+test('a number of seats that cannot be does not keep the page busy, for a table can come from the partner', () => {
+  const s = setup({ seed: 'seats', startingSeat: 0, seats: 2 });
+  for (const seats of [1e9, 2 ** 31, 1e300]) try { reduce({ ...s, seats }, { type: 'card', n: s.last.n }, { seat: s.turn, now: T0 }); } catch { /* the session does the same */ }
+});
+
 test('nobody is sent the order of the cards that are still to come', () => {
   const s = go(deal([5, 9, 12, /* */ KNOT]), 0, 'card');
   for (const seat of [0, 1, 2]) {

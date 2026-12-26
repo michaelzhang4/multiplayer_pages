@@ -4,14 +4,18 @@
 //   predict: true   the host broadcasts ordered actions; the guest replays them and keeps its own unconfirmed
 //                   actions on top, so its clicks show instantly.
 //   predict: false  the host sends the guest view(state, 1) and nothing else: no seed, no full state, no actions.
+//
+// Both can come back from anywhere: the host stores the whole match and gives the guest a copy to keep, see copies.js. Whoever leads
+// the room later, perhaps in another browser, takes over the newer one of the two.
 import { PROTOCOL } from '../config.js';
+import { COPY_LIMIT, KEEP_MS, copyKey, drop, isStamp, readStored, roomKey, scramble, stampOf, store, unscramble } from './copies.js';
 import { randomId } from './rng.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const SAVE_DELAY_MS = 250;
+const COPY_MS = { p2p: 400, relay: 1500 }; // so long after a change the guest gets his copy. On a relay later still if it is large
+const LEAP = 1_000_000;                    // more changes than anybody can make in one evening, see touch()
 const MAX_RESYNCS = 5;
 const LEAVE_GRACE_MS = 1500;
-const STORE_PREFIX = 'mp:room:';
 
 // ---------------------------------------------------------------- validation helpers
 
@@ -63,18 +67,6 @@ function shallowOptions(raw) {
   return out;
 }
 
-/** Remove room snapshots older than a day. */
-export function purgeSnapshots(storage, now = Date.now()) {
-  try {
-    for (const key of Object.keys(storage)) {
-      if (!key.startsWith(STORE_PREFIX)) continue;
-      let at = 0;
-      try { at = JSON.parse(storage.getItem(key)).at; } catch { /* unreadable: delete */ }
-      if (!(now - at < DAY_MS)) storage.removeItem(key);
-    }
-  } catch { /* storage blocked */ }
-}
-
 // ---------------------------------------------------------------- session
 
 /**
@@ -87,20 +79,22 @@ export function purgeSnapshots(storage, now = Date.now()) {
  * @param {(id: string) => Promise<object>} o.loadGame   resolves to a game definition, ready to mount
  * @param {string[]} [o.palette]  allowed colours
  * @param {string[]} [o.flags]    known flag ids
- * @param {Storage} [o.storage]   host snapshots go here
+ * @param {Storage} [o.storage]   the match goes here: the host's own, or the guest's copy
+ * @param {string|null} [o.home]  guest: the id that this browser has as a host of this room. The host's own second tab keeps no copy
+ * @param {number} [o.floor]      host: the stamp of a game that was closed on purpose. An older copy must not bring it back
  * @param {string} [o.seed]       fixed seed for tests (first match; later rounds derive from it)
  * @param {() => number} [o.clock]
  * @param {number} [o.protocol]   version of the messages, see js/config.js
  */
 export function createSession({
   transport, role, room, profile, gameIds, loadGame,
-  palette = ['#ff7a66', '#41cdbb'], flags = [], storage = null, seed = null, clock = Date.now, protocol = PROTOCOL,
+  palette = ['#ff7a66', '#41cdbb'], flags = [], storage = null, seed = null, clock = Date.now, protocol = PROTOCOL, home = null, floor = 0,
 }) {
   const isHost = role === 'host';
   const seat = isHost ? 0 : 1;
   const other = 1 - seat;
   const instance = randomId(10);
-  const storeKey = STORE_PREFIX + room;
+  const storeKey = isHost ? roomKey(room) : copyKey(room);
   const listeners = {};
   const offs = [];
 
@@ -113,11 +107,17 @@ export function createSession({
   let mine = cleanProfile(profile);
   let theirs = null;           // partner's profile as they sent it
   let greeted = false;         // partner's page has introduced itself on the current stream
+  let parted = false;          // host: the last guest has left for good
   let guest = { iid: '', n: 0 }; // host: last action number processed from this guest page
   let actionN = 0, wantN = 0, wantAck = 0;
   let ask = null;              // { id, what, mine, match }
   let resyncs = 0, awaitingSync = false;
   let players = [];
+  let stamp = isHost ? floor : 0; // host: how new this game is, see copies.js. Zero until the first match
+  let leap = true;             // the next change is the first one of this page
+  let borrowed = false;        // the match came from the guest's copy
+  let shelved = null;          // a stored match that is not on the table yet, because its module is still being fetched
+  let skew = 0;                // host: the match goes on with the clock of the device it began on
 
   // -------------------------------------------------------------- events
 
@@ -185,7 +185,7 @@ export function createSession({
 
   // -------------------------------------------------------------- match core
 
-  const now = () => (isHost ? clock() : clock() + clockOffset);
+  const now = () => clock() + (isHost ? skew : clockOffset);
 
   function reduce(m, state, action, bySeat, at) {
     try { return m.def.logic.reduce(state, action, { seat: bySeat, now: at }) ?? state; }
@@ -241,6 +241,8 @@ export function createSession({
   }
 
   function hostBegin(def, game, options, round) {
+    touch(true);
+    shelved = null;
     const id = randomId(8);
     const startingSeat = nextStart;
     nextStart = 1 - nextStart;
@@ -248,7 +250,7 @@ export function createSession({
     hostMatches++;
     const opts = normalizeOptions(def.options, options);
     const state = def.logic.setup({ seed: matchSeed, options: opts, startingSeat });
-    const m = { id, game, def, options: opts, seed: matchSeed, startingSeat, round, state, ver: 0, at: clock(), pending: [], shown: null, over: false };
+    const m = { id, game, def, options: opts, seed: matchSeed, startingSeat, round, state, ver: 0, at: now(), pending: [], shown: null, over: false };
     m.over = isOver(m);
     match = m;
     broadcastRoom();
@@ -288,6 +290,7 @@ export function createSession({
     lobby = { ...lobby, game: match.game };
     match = null;
     ask = null;
+    touch();
     broadcastRoom();
     emit('match', null, {});
   }
@@ -295,19 +298,21 @@ export function createSession({
   function hostPick(game) {
     if (match || starting || !gameIds.includes(game)) return broadcastRoom();
     lobby = { ...lobby, game };
+    touch();
     broadcastRoom();
   }
 
   function hostOptions(game, options) {
     if (starting || !gameIds.includes(game)) return broadcastRoom();
     lobby = { ...lobby, options: { ...lobby.options, [game]: shallowOptions(options) } };
+    touch();
     broadcastRoom();
   }
 
   /** The one place where the authoritative state changes. */
   function hostApply(bySeat, action, n) {
     const m = match;
-    const at = Math.max(m.at, clock());
+    const at = Math.max(m.at, now());
     const next = reduce(m, m.state, action, bySeat, at);
     const changed = next !== m.state;
     if (bySeat === 1) guest.n = n;
@@ -316,6 +321,7 @@ export function createSession({
     if (!changed) { if (bySeat === 1) send({ t: 'ack', ...head }); return; }
     if (m.def.predict) send({ t: 'do', ...head, s: bySeat, a: action, at, h: hashState(next) });
     else send({ t: 'view', ...head, at, state: viewFor(m, 1) });
+    touch();
     save();
     show();
   }
@@ -333,6 +339,7 @@ export function createSession({
   function guestDispatch(action) {
     const m = match;
     const at = Math.max(m.at, now());
+    takePart();
     if (m.def.predict) {
       const next = reduce(m, m.shown, action, 1, at);
       if (next === m.shown) return; // does nothing in the state I am looking at
@@ -386,6 +393,7 @@ export function createSession({
       pending, over: !!msg.over, shown: null,
     };
     m.shown = project(m);
+    if (!same && msg.v === 0) takePart(); // it begins while I am here
     if (same) { match = m; show(true); } else mount(m, msg.v > 0);
     // The host may have lost these (its page reloaded). It ignores numbers it has already processed.
     for (const p of pending) send({ t: 'act', m: m.id, n: p.n, a: p.a });
@@ -407,7 +415,7 @@ export function createSession({
     emit('lobby', publicLobby());
   }
 
-  const want = (k, extra = {}) => send({ t: 'want', k, w: ++wantN, ...extra });
+  const want = (k, extra = {}) => { takePart(); send({ t: 'want', k, w: ++wantN, ...extra }); };
 
   // -------------------------------------------------------------- messages
 
@@ -431,7 +439,7 @@ export function createSession({
 
   offs.push(transport.on('message', (msg) => {
     if (closed || !isObj(msg) || typeof msg.t !== 'string') return;
-    if (msg.t === 'ping') { if (isHost) send({ t: 'pong', c: msg.c, h: clock() }, { volatile: true }); return; }
+    if (msg.t === 'ping') { if (isHost) send({ t: 'pong', c: msg.c, h: now() }, { volatile: true }); return; }
     if (msg.t === 'pong') { if (!isHost) onPong(msg); return; }
     if (inbox.length > 5000) return;
     inbox.push(msg);
@@ -453,7 +461,7 @@ export function createSession({
     switch (msg.t) {
       case 'side': if (isStr(msg.y, 40)) emit('side', msg.y, msg.p); return;
       case 'tell': if (isStr(msg.k, 20)) emit('tell', msg.k, msg.p); return;
-      case 'bye': greeted = false; ask = null; refreshPlayers(); emit('left', { seat: other }); return;
+      case 'bye': greeted = false; parted = true; ask = null; if (!isHost) forget(); refreshPlayers(); emit('left', { seat: other }); return; // the host has closed the room: nothing to come back to
       case 'ask':
         if (!match || msg.m !== match.id || !isStr(msg.id) || msg.what !== 'rematch') return;
         if (ask?.mine) { if (isHost) hostRematch(match.id, true); return; } // both asked at the same moment: that is a yes
@@ -473,17 +481,11 @@ export function createSession({
 
   function hostReceive(msg) {
     switch (msg.t) {
-      case 'hello': {
-        theirs = cleanProfile(msg.profile);
-        if (isStr(msg.iid, 32) && msg.iid !== guest.iid) { guest = { iid: msg.iid, n: 0 }; }
-        const first = !greeted;
-        greeted = true;
-        refreshPlayers();
-        broadcastRoom();
-        if (match) send(matchMsg());
-        if (first) emit('joined', { seat: other });
-        return;
-      }
+      case 'hello':
+        if (waiting) { waiting = msg; return; } // it asked again meanwhile
+        if (isStamp(msg.k) && msg.k > stamp) { waiting = msg; return send({ t: 'lend' }); } // the guest has a newer game than I do: that one counts
+        return greet(msg);
+      case 'lent': if (waiting) borrow(msg); return;
       case 'profile': theirs = cleanProfile(msg.profile); refreshPlayers(); broadcastRoom(); return;
       case 'sync': send(roomMsg()); if (match) send(matchMsg()); return;
       case 'act':
@@ -502,9 +504,28 @@ export function createSession({
     }
   }
 
+  function greet(msg) {
+    const known = parted ? null : theirs;
+    theirs = cleanProfile(msg.profile);
+    parted = false;
+    if (isStr(msg.iid, 32)) {
+      if (!theirs.name && known?.name) theirs = known; // the same player in a new browser
+      if (msg.iid !== guest.iid) guest = { iid: msg.iid, n: 0 };
+    }
+    given = isStamp(msg.k) ? msg.k : 0;
+    const first = !greeted;
+    greeted = true;
+    refreshPlayers();
+    broadcastRoom();
+    if (match) send(matchMsg());
+    if (first) emit('joined', { seat: other });
+  }
+
   function guestReceive(msg) {
     switch (msg.t) {
       case 'hi': return sayHello();
+      case 'copy': return keepCopy(msg);
+      case 'lend': return lend();
       case 'room': {
         const first = !greeted;
         greeted = true;
@@ -544,15 +565,18 @@ export function createSession({
 
   // -------------------------------------------------------------- connection
 
-  const sayHello = () => send({ t: 'hello', v: protocol, iid: instance, profile: mine });
+  const sayHello = () => send({ t: 'hello', v: protocol, iid: instance, profile: mine, k: copyStamp() });
   let hiTimer = null;
   let mismatch = false; // the partner runs another version of the site
 
-  offs.push(transport.on('peer', () => run(() => {
+  offs.push(transport.on('peer', ({ clientId = null } = {}) => run(() => {
     greeted = false;
+    same = home !== null && clientId === home;
     inbox.length = 0;
     awaitingSync = false;
     mismatch = false;
+    waiting = null;
+    given = 0;
     wantN = wantAck = 0; // edits are numbered per stream
     if (ask) { ask = null; emit('ask', null); } // the page that asked, or was asked, is gone
     if (isHost) {
@@ -572,49 +596,139 @@ export function createSession({
   offs.push(transport.on('status', (s) => run(() => {
     status = { ...s };
     refreshPlayers();
+    saveCopy(); // perhaps the last one could not be sent
     emit('status', status);
   })));
 
-  // -------------------------------------------------------------- persistence (host only)
+  // -------------------------------------------------------------- persistence
 
-  let saveTimer = null;
+  let saveTimer = null, copyTimer = null;
+  let given = 0;               // host: the stamp of the copy that the guest has
+  let copyChars = 0;           // how large the last one was
+  let waiting = null;          // host: a guest's hello, held until his newer copy is here
+  let part = false;            // guest: has this page taken part in the game? Whoever only looks in keeps no copy
+  let same = false;            // guest: the host is another tab of this browser
+  let spare = null;            // the copy that such a page was given
+
+  const lately = (fn, ms) => { const id = setTimeout(fn, ms); id.unref?.(); return id; };
+
+  /**
+   * The game has changed. The first change of a page leaps ahead of whatever another page of the room may have added since the copy was made. But a host
+   * who is alone only counts on: perhaps the two have played somewhere else since then, and that game must win.
+   */
+  function touch(begins = false) {
+    if (!stamp && !begins) return; // an empty room is worth nothing
+    stamp = leap && (greeted || borrowed) ? Math.max(stamp + LEAP, clock()) : stamp + 1;
+    if (greeted || borrowed) leap = false;
+  }
+
   function save() {
-    if (!isHost || !storage || closed || saveTimer) return;
-    saveTimer = setTimeout(flush, SAVE_DELAY_MS);
-    saveTimer.unref?.();
+    if (!isHost || closed) return;
+    if (storage) saveTimer ??= lately(flush, SAVE_DELAY_MS);
+    saveCopy();
+  }
+  function saveCopy() {
+    if (copyTimer === null && greeted && stamp > given) copyTimer = lately(giveCopy, status.path === 'relay' ? COPY_MS.relay + copyChars / 8 : COPY_MS.p2p);
+  }
+
+  /** Everything that it takes to go on. The stamp stands first. */
+  function record() {
+    const m = match ? {
+      id: match.id, game: match.game, options: match.options, seed: match.seed, startingSeat: match.startingSeat,
+      round: match.round, state: match.state, ver: match.ver, at: match.at,
+    } : shelved;
+    return JSON.stringify({ stamp, at: clock(), protocol, skew, lobby, nextStart, hostMatches, guest, mine, theirs, match: m });
   }
   function flush() {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (!isHost || !storage || closed) return;
-    const m = match && {
-      id: match.id, game: match.game, options: match.options, seed: match.seed, startingSeat: match.startingSeat,
-      round: match.round, state: match.state, ver: match.ver, at: match.at,
-    };
-    try { storage.setItem(storeKey, JSON.stringify({ at: clock(), protocol, lobby, nextStart, hostMatches, guest, theirs, match: m })); }
-    catch { /* storage full or blocked: the game still works, it just will not survive a refresh */ }
+    if (!isHost || closed) return;
+    // Another page of this browser may have gone on with the game: what this one knows is old then
+    if (storage && stampOf(storage, storeKey) <= stamp) store(storage, storeKey, record());
   }
-  function restore() {
-    if (!isHost || !storage) return;
-    let saved = null;
-    try { saved = JSON.parse(storage.getItem(storeKey)); } catch { /* unreadable */ }
-    if (!isObj(saved) || !(clock() - saved.at < DAY_MS)) { try { storage.removeItem(storeKey); } catch { /* blocked */ } return; }
-    if (isObj(saved.lobby) && gameIds.includes(saved.lobby.game)) lobby = { game: saved.lobby.game, options: isObj(saved.lobby.options) ? saved.lobby.options : {} };
+  function giveCopy() {
+    clearTimeout(copyTimer);
+    copyTimer = null;
+    if (!isHost || closed || !partnerOnline() || stamp <= given) return;
+    const s = scramble(record(), room);
+    copyChars = s.length;
+    if (copyChars > COPY_LIMIT) return console.warn(`[session] ${match?.game}: too large for the guest to keep, ${copyChars} characters`); // the last one is still better than none
+    given = stamp;
+    send({ t: 'copy', k: stamp, s });
+  }
+
+  /** Go on from what was stored: mine, or the copy that the guest has kept for me. Nothing in it is taken on trust. `done` runs when the match is on the table. */
+  function resume(saved, done = () => {}) {
+    if (isObj(saved.lobby) && gameIds.includes(saved.lobby.game)) lobby = { game: saved.lobby.game, options: cleanOptions(saved.lobby.options) };
     nextStart = saved.nextStart === 1 ? 1 : 0;
     hostMatches = isInt(saved.hostMatches) ? saved.hostMatches : 0;
-    if (isObj(saved.guest) && isStr(saved.guest.iid) && isInt(saved.guest.n)) guest = saved.guest;
+    if (isObj(saved.guest) && isStr(saved.guest.iid) && isInt(saved.guest.n)) guest = { iid: saved.guest.iid, n: saved.guest.n };
     if (saved.theirs) theirs = cleanProfile(saved.theirs);
+    skew = Number.isFinite(saved.skew) ? saved.skew : 0;
     const m = saved.protocol === protocol ? saved.match : null; // the state of an older version may not fit today's rules
-    if (!isObj(m) || !gameIds.includes(m.game) || !isObj(m.state)) return;
+    if (!isObj(m) || !isStr(m.id, 32) || !gameIds.includes(m.game) || !isObj(m.state) || !isInt(m.ver) || !Number.isFinite(m.at)) return done();
+    shelved = m;
     withGame(m.game, (def) => {
-      const full = { ...m, def, pending: [], shown: null, over: false };
-      full.over = isOver(full);
+      const full = {
+        id: m.id, game: m.game, def, options: normalizeOptions(def.options, m.options), seed: String(m.seed), startingSeat: m.startingSeat === 1 ? 1 : 0,
+        round: isInt(m.round) ? m.round : 1, state: m.state, ver: m.ver, at: m.at, pending: [], shown: null, over: false,
+      };
+      shelved = null;
+      try { full.over = !!def.logic.isOver(full.state); for (const s of [0, 1]) viewFor(full, s); } catch (err) { console.error(`[${m.game}] the stored match does not fit`, err); return done(); }
       mount(full, true);
-    }, () => { emit('notice', { kind: 'load-failed', game: m.game }); });
+      done();
+    }, () => { emit('notice', { kind: 'load-failed', game: m.game }); done(); });
   }
-  const forget = () => { try { storage?.removeItem(storeKey); } catch { /* blocked */ } };
-  const onHide = () => flush();
+  const cleanOptions = (all) => Object.fromEntries(gameIds.filter((g) => isObj(all?.[g])).map((g) => [g, shallowOptions(all[g])]));
+
+  function restore() {
+    if (!isHost || !storage) return;
+    const saved = readStored(storage, storeKey);
+    if (!saved || !(clock() - saved.at < KEEP_MS)) return drop(storage, storeKey);
+    if (isStamp(saved.stamp)) stamp = Math.max(stamp, saved.stamp);
+    resume(saved);
+  }
+
+  /** The guest has lent me the newer game. */
+  function borrow(msg) {
+    const hello = waiting, asked = hello.k;
+    waiting = null;
+    let saved = null;
+    try { saved = isStr(msg.s, COPY_LIMIT) ? JSON.parse(unscramble(msg.s, room)) : null; } catch { /* damaged */ }
+    stamp = Math.max(stamp, asked); // whatever comes of it, from here on mine is the newest
+    if (!isObj(saved) || saved.stamp !== asked || saved.protocol !== protocol) return greet(hello);
+    const off = Number.isFinite(msg.h) ? Math.round(msg.h - clock()) : 0;
+    saved.skew = Math.abs(off) < 1000 ? 0 : off; // the same clock, within what the way here takes
+    if (!mine.name && isObj(saved.mine)) mine = cleanProfile(saved.mine); // the same player in a new browser
+    leap = borrowed = true;
+    endMatch();
+    resume(saved, () => greet(hello));
+  }
+
+  // The guest's side of it
+
+  const copyStamp = () => { const kept = !isHost && storage && readStored(storage, storeKey); return kept && kept.protocol === protocol && isStamp(kept.stamp) ? kept.stamp : 0; };
+  function takePart() {
+    if (isHost) return;
+    part = true;
+    if (spare) { const msg = spare; spare = null; keepCopy(msg); }
+  }
+  function keepCopy(msg) {
+    if (!storage || same || !isStamp(msg.k) || !isStr(msg.s, COPY_LIMIT)) return;
+    part ||= stampOf(storage, storeKey) > 0;
+    if (!part) { spare = msg; return; }
+    if (msg.k > copyStamp()) store(storage, storeKey, JSON.stringify({ stamp: msg.k, at: clock(), protocol, off: clockOffset, s: msg.s }));
+  }
+  function lend() {
+    const kept = readStored(storage, storeKey);
+    send({ t: 'lent', s: kept?.s ?? '', h: clock() + (Number.isFinite(kept?.off) ? kept.off : 0) });
+  }
+
+  const forget = () => drop(storage, storeKey);
+  const onHide = () => { flush(); giveCopy(); }; // it may be the last thing this page can do
+  const onVisible = () => { if (globalThis.document?.visibilityState === 'hidden') onHide(); };
   globalThis.addEventListener?.('pagehide', onHide);
+  globalThis.document?.addEventListener?.('visibilitychange', onVisible);
 
   // -------------------------------------------------------------- public
 
@@ -705,7 +819,9 @@ export function createSession({
     /** The same for what is not the game's business, see talk.js. */
     tell(kind, payload) { send({ t: 'tell', k: kind, p: payload }); },
 
-    flush,
+    flush: onHide,
+    /** How new the game is that this page has on the table. */
+    get stamp() { return stamp; },
     /** End my part in the room for good. */
     leave() {
       if (closed) return;
@@ -714,14 +830,15 @@ export function createSession({
       shutdown();
       setTimeout(() => transport.close(), LEAVE_GRACE_MS); // let the goodbye get out
     },
-    /** Stop without telling anyone (page teardown, tests). Keeps the snapshot. */
-    close() { if (closed) return; flush(); shutdown(); transport.close(); },
+    /** Stop without telling anyone (page teardown, tests). Keeps the snapshot. `save`: false if another tab goes on with the game. */
+    close({ save: last = true } = {}) { if (closed) return; if (last) flush(); shutdown(); transport.close(); },
   };
 
   function shutdown() {
     closed = true;
-    clearTimeout(saveTimer); clearTimeout(pingTimer); clearInterval(hiTimer);
+    clearTimeout(saveTimer); clearTimeout(copyTimer); clearTimeout(pingTimer); clearInterval(hiTimer);
     globalThis.removeEventListener?.('pagehide', onHide);
+    globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
     for (const off of offs) off();
   }
 }
