@@ -23,7 +23,7 @@ const ALL = [
   { id: 'giver', mood: 'proud', title: 'Most generous', most: true, at: 3, good: 60, n: (t) => sum(t.gifts), say: (t, _, { n, friend }) => ({ words: `${many(n, 'gift')} for ${friend}.`, sign: 'heart' }) },
   { id: 'clever', mood: 'proud', title: 'Knows the types', most: true, at: 5, good: 52, n: (t) => t.strong ?? 0, say: (t, _, { n }) => ({ words: `${n} strong hits.`, sign: 'strong' }) },
   { id: 'might', mood: 'proud', title: 'Powerhouse', most: true, at: 50, good: 3200, n: (t) => t.damage, say: (t, _, { n }) => ({ words: `${n} damage in one run.`, sign: 'attack' }) },
-  { id: 'beaten', mood: 'proud', title: 'Bouncer', at: 3, good: 22, n: (t) => t.beaten, say: (t, _, { n }) => ({ words: `Showed ${many(n, 'wild one')} the way out.`, sign: 'sword' }) },
+  { id: 'beaten', mood: 'proud', title: 'Bouncer', at: 3, good: 22, n: (t) => t.beaten, say: (t, _, { n }) => ({ words: `Showed ${many(n, 'enemy', 'enemies')} the way out.`, sign: 'sword' }) },
   { id: 'loyal', mood: 'proud', title: 'Best friends', at: 1, good: 1, n: (t, team) => (team.line.some((p) => /^s[01]$/.test(p.u)) ? 0.8 : 0), say: (t, team) => { const p = team.line.find((x) => /^s[01]$/.test(x.u)); return { words: `${nameOf(p.id, formOf(p.steps))} was there from the first day.`, pet: pet(p) }; } },
 
   { id: 'downs', mood: 'fun', title: 'Always gets up again', at: 3, good: 7, n: (t) => Math.max(0, ...Object.values(t.downs ?? {})), say: (t, _, { n }) => { const id = Object.keys(t.downs).find((x) => t.downs[x] === n); return { words: `${nameOf(id)} fell ${times(n)}. No problem.`, pet: { id, form: 1 } }; } },
@@ -76,7 +76,7 @@ export function nearly({ battle }) {
   try {
     const { won, foes } = fight(battle, false), left = foes.filter((f) => f.hp > 0), [last] = left;
     if (won || left.length > 3) return '';
-    if (left.length > 1) return `${left.length} wild ones were still standing.`;
+    if (left.length > 1) return `${left.length} enemies were still standing.`;
     return last.hp < last.full * 0.45 ? `${nameOf(last.id)} had ${last.hp} health left.` : `${nameOf(last.id)} was too strong.`;
   } catch { return ''; } // a state that no fight can come from
 }

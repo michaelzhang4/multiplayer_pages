@@ -1,5 +1,5 @@
 // Everything Packmates says about its pets, their food, the relics, the wild ones and the lands. One short sentence each, and every number in it comes
-// from roster.js. Each sentence is said to the one who looks: `owner` is whoever has the thing, `friend` is the partner of the owner. One of them is 'you', the
+// from roster.js. What the code calls wild is an enemy in every sentence. Each sentence is said to the one who looks: `owner` is whoever has the thing, `friend` is the partner of the owner. One of them is 'you', the
 // other one a name.
 import { APPLE, BEATS, CHILI, FOODS, FORGE, GIFTS, HARDER, MAX, PETS, RELICS, RIPE, RULES, SOUP, SPROUT, STEPS, STRONG, TAILWIND, WILD, abilityOf, formOf, isPet, isWild, power, typeOf } from './roster.js';
 import { NO_ROOM, PURSE, ROLL, ROOM, canMatch, goldOf, heartsOf, offered, reduce } from './logic.js';
@@ -34,7 +34,7 @@ const OFTEN = ['', 'twice', 'three times', 'four times', 'five times'];
 
 const CAN = {
   warm: (n) => `Each hit gives it +${n} attack.`,
-  rocket: (n) => `Battle begins: ${n} damage to every wild one on its side.`,
+  rocket: (n) => `Battle begins: ${n} damage to every enemy on its side.`,
   jab: (n) => `Hits a second time for ${n}.`,
   scales: (n) => `Every hit on it does ${n} less.`,
   mend: (n, friend) => `Each clash: ${whose(friend)} first gets +${n} health.`,
@@ -45,17 +45,17 @@ const CAN = {
   coins: (n) => `The first pet that comes over to its side each day brings ${many(n, 'coin')}.`,
   drum: (n, friend) => `Each clash: ${whose(friend)} first gets +${n} attack.`,
   ambush: (n) => `Its first hit does ${n} more.`,
-  boom: (n) => `Falls: ${n} damage to the first wild one on both boards.`,
+  boom: (n) => `Falls: ${n} damage to the first enemy on both boards.`,
   visit: (n) => `Comes over: all pets there get +${n} health for good.`,
   ink: (n) => `Each hit takes ${n} attack from whoever it hits.`,
   gourmet: (n) => `Its first food each day gives ${OFTEN[n]} the attack and health.`,
   bake: (n) => `The first food eaten on its side each day gives +${n} health more.`,
   lives: (n) => (n === 1 ? 'The first time it would fall, it stays with 1 health.' : `The first ${n} times it would fall, it stays with 1 health.`),
-  arc: (n) => `Also hits the second wild one for ${n}.`,
-  freeze: (n) => `Battle begins: ${n} damage to the first wild one, which misses its first hit.`,
+  arc: (n) => `Also hits the second enemy for ${n}.`,
+  freeze: (n) => `Battle begins: ${n} damage to the first enemy, which misses its first hit.`,
   charge: (n, friend) => `Battle begins: ${whose(friend)} pets get +${n} attack.`,
   evening: (n) => `Every evening the pet ahead of it gets +${n}/+${n} for good.`,
-  feast: (n) => `Beats a wild one: gets +${n}/+${n}.`,
+  feast: (n) => `Beats an enemy: gets +${n}/+${n}.`,
   prism: (n) => `Strong against every type: ${damage(1 + n * STRONG)}.`,
 };
 export const ability = (pet, friend = 'your partner') => { const { key, n } = abilityOf(pet); return CAN[key](n, friend); };
@@ -92,23 +92,23 @@ export const RELIC = {
   phone: ['Shell phone', (friend, owner) => `${owner === 'you' ? 'Buy' : `${owner} can buy`} in ${whose(friend)} shop too. The first each day costs ${R.phone}.`],
   anchor: ['Anchor', (friend, owner) => `${Whose(owner)} first pet hits with its health, if that is more.`],
   duck: ['Rubber duck', (friend, owner) => `${Whose(owner)} last pet standing hits twice as hard.`],
-  rod: ['Fishing rod', (friend, owner) => `The last wild one ${side(owner)} comes to the front and misses its first hit.`],
-  lavalamp: ['Lava lamp', (friend, owner) => `Each clash all wild ones ${side(owner)} lose ${R.lavalamp} health for each Fire pet there.`],
+  rod: ['Fishing rod', (friend, owner) => `The last enemy ${side(owner)} comes to the front and misses its first hit.`],
+  lavalamp: ['Lava lamp', (friend, owner) => `Each clash all enemies ${side(owner)} lose ${R.lavalamp} health for each Fire pet there.`],
   mirror: ['Obsidian mirror', (friend, owner) => `The first hit on ${whose(owner)} pets goes back to whoever did it.`],
   sauce: ['Hot sauce', (friend, owner) => `Chili eaten ${side(owner)} lasts for good.`],
   anvil: ['Anvil', (friend, owner) => `Each match ${side(owner)} gives both neighbours +${R.anvil}/+${R.anvil} for good.`],
   dragonegg: ['Dragon egg', (friend, owner) => `After ${R.dragonegg} matches ${side(owner)} it leaves an egg: a pet in its last form.`],
-  jar: ['Storm jar', (friend, owner) => `Every 3rd strong hit of ${owner === 'you' ? 'yours' : `${owner}'s`} brings ${R.jar} damage to the strongest wild one.`],
+  jar: ['Storm jar', (friend, owner) => `Every 3rd strong hit of ${owner === 'you' ? 'yours' : `${owner}'s`} brings ${R.jar} damage to the strongest enemy.`],
   chime: ['Wind chime', (friend, owner) => `Each pet that ${owner} ${owner === 'you' ? 'send' : 'sends'} over gets +${R.chime}/+${R.chime} for good.`],
   pillow: ['Cloud pillow', (friend, owner) => `The pet that rests ${side(owner)} gets +${R.pillow}/+${R.pillow} every night, for good.`],
   kite: ['Kite', (friend, owner) => `When one of ${whose(owner)} pets falls, the first hit of the next does double.`],
   chart: ['Star chart', (friend, owner) => `One more pet and one more food in ${whose(owner)} shop.`],
-  lighthouse: ['Lighthouse lamp', () => 'On both sides the last wild one comes to the front and misses its first hit.'],
-  whirlshell: ['Whirl shell', (friend, owner) => `Every ${nth(R.whirlshell)} clash the first wild one ${side(owner)} gets dizzy and misses.`],
+  lighthouse: ['Lighthouse lamp', () => 'On both sides the last enemy comes to the front and misses its first hit.'],
+  whirlshell: ['Whirl shell', (friend, owner) => `Every ${nth(R.whirlshell)} clash the first enemy ${side(owner)} gets dizzy and misses.`],
   pearl: ['Turtle pearl', (friend, owner) => `The first hit on each of ${whose(owner)} pets does half.`],
   feather: ['Phoenix feather', (friend, owner) => `The first of ${whose(owner)} pets to fall rises with half its health.`],
   horn: ['Eclipse horn', (friend, owner) => `${Whose(owner)} strong hits do ${damage(R.horn)}.`],
-  rockdrum: ['Rock drum', () => `Every 3rd clash: ${R.rockdrum} damage to every wild one.`],
+  rockdrum: ['Rock drum', () => `Every 3rd clash: ${R.rockdrum} damage to every enemy.`],
   raincloud: ['Rain cloud', () => 'You have beaten Rocumulus together.'],
   antler: ['Antler of light', () => 'You have beaten Thunderhart together.'],
   dragonmoon: ['Dragon moon', () => 'You have beaten Moonarch together.'],
@@ -130,15 +130,15 @@ export const GIFT = { ...LANDS, ...Object.fromEntries(Object.entries(GIFTS).map(
 /** The rule of a boss: [name, sentence, what changes after half-time]. It holds for all four lines, ours and theirs, and says so. */
 const { whirl, quake, rain, lightning, hunt, eclipse } = RULES;
 export const RULE = {
-  lure: ['Lure', 'Battle begins: the last in every line, wild ones too, comes to the front.', 'Lured again: the last in every line comes to the front.'],
-  whirl: ['Whirlpool', `After clash ${from(whirl.every)} the first in line, wild ones too, goes to the back.`, 'Now after every clash.'],
-  shell: ['Shells', 'The first hit on every pet and every wild one does nothing.', 'New shells for all.'],
-  rebirth: ['Rebirth', 'The first to fall in every line, wild ones too, rises with half its health.', 'It rises from the ashes. Every line can rise once more.'],
+  lure: ['Lure', 'Battle begins: the last in every line, enemies too, comes to the front.', 'Lured again: the last in every line comes to the front.'],
+  whirl: ['Whirlpool', `After clash ${from(whirl.every)} the first in line, enemies too, goes to the back.`, 'Now after every clash.'],
+  shell: ['Shells', 'The first hit on every pet and every enemy does nothing.', 'New shells for all.'],
+  rebirth: ['Rebirth', 'The first to fall in every line, enemies too, rises with half its health.', 'It rises from the ashes. Every line can rise once more.'],
   eclipse: ['Eclipse', `Strong hits do ${damage(1 + eclipse.strong)}, yours and theirs.`, `The boss is ${TYPE[eclipse.type]} now.`],
-  quake: ['Quake', `After clash ${from(quake.every)} all pets and wild ones take ${quake.n} damage.`, `Now all of them take ${quake.half.n} damage.`],
-  rain: ['Rain', `After each clash all who wait in line, wild ones too, get +${rain.n} health.`, `The boss is healed. Now all who wait get +${rain.half.n} health.`],
-  lightning: ['Lightning', `After clash ${from(lightning.every)} whoever has the most attack, pet or wild, takes ${lightning.n} damage.`, 'The boss is healed. Now lightning strikes after every clash.'],
-  hunt: ['Night hunt', `Whoever beats somebody, pet or wild one, gets +${hunt.n}/+${hunt.n}.`, `The boss is healed. Now whoever beats somebody gets +${hunt.half.n}/+${hunt.half.n}.`],
+  quake: ['Quake', `After clash ${from(quake.every)} all pets and enemies take ${quake.n} damage.`, `Now all of them take ${quake.half.n} damage.`],
+  rain: ['Rain', `After each clash all who wait in line, enemies too, get +${rain.n} health.`, `The boss is healed. Now all who wait get +${rain.half.n} health.`],
+  lightning: ['Lightning', `After clash ${from(lightning.every)} whoever has the most attack, pet or enemy, takes ${lightning.n} damage.`, 'The boss is healed. Now lightning strikes after every clash.'],
+  hunt: ['Night hunt', `Whoever beats somebody, pet or enemy, gets +${hunt.n}/+${hunt.n}.`, `The boss is healed. Now whoever beats somebody gets +${hunt.half.n}/+${hunt.half.n}.`],
 };
 
 const TRICK = {
@@ -185,7 +185,7 @@ export const PIN_LINE = 'Stays in the shop until you take the pin off.';
 const stronger = (level) => Math.round((HARDER[level - 1] - 1) * 100);
 /** What each level adds to the ones before it. */
 export const LEVEL = {
-  1: 'The first way up.', 2: `${goldOf(2)} coins, and wild ones ${stronger(2)} % stronger.`, 3: `${goldOf(3)} coins, two bosses rule each land, wild ones ${stronger(3)} % stronger.`, 4: `Wild ones are ${stronger(4)} % stronger.`, 5: `${heartsOf(5)} hearts.`,
+  1: 'The first way up.', 2: `${goldOf(2)} coins, and enemies ${stronger(2)} % stronger.`, 3: `${goldOf(3)} coins, two bosses rule each land, enemies ${stronger(3)} % stronger.`, 4: `Enemies are ${stronger(4)} % stronger.`, 5: `${heartsOf(5)} hearts.`,
 };
 
 // ---------------------------------------------------------------- cards: { title, type?, tier?, note?, atk?, hp?, lines }

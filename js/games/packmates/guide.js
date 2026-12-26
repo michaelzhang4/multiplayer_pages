@@ -71,11 +71,11 @@ export default [
   page('types', 'Who beats whom', 'Every type is strong against two others: its hits do double damage to them. An arrow between the two in front shows who hits harder.', () =>
     each(TYPES, (type, i) => { const x = i < 4 ? 20 : 256, y = 14 + (i < 4 ? i : i - 4 + 0.5) * 61; return `<rect x="${x}" y="${y}" width="204" height="54" rx="15" fill="#2c2862"/>${put(typeBadge(type), x + 32, y + 27, 44)}${arrow(x + 68, y + 27, x + 98, y + 27)}${each(BEATS[type], (other, k) => put(typeBadge(other), x + 128 + k * 44, y + 27, 34))}`; })),
 
-  page('clash', 'The two in front', 'The first pet and the first wild one hit each other at the same time. Whoever falls makes room for the next, and a fifth pet rests.', () =>
+  page('clash', 'The two in front', 'The first pet and the first enemy hit each other at the same time. Whoever falls makes room for the next, and a fifth pet rests.', () =>
     land('sea', 'beamouth', 0, 0, 480, 270) + PILLOW.replace('<svg ', '<svg x="8" y="128" width="64" height="40" ') + one('tockling', 40, 154, 58) + one('sporling', 84, 214, 88) + one('cinderpaw', 172, 200, 140, { form: 2 }) + one('nautilstrom', 356, 214, 214) + numbers(168, 226, 6, 9) + numbers(350, 232, 4, 33)
     + strong('water', 250, 110, 62, true) + label(172, 60, '-8', { size: 36, color: '#ff8a7a' }) + label(352, 40, '-6', { size: 30, color: '#ffffff' })),
 
-  page('help', 'Nobody is alone', 'Whoever has beaten their wild ones runs over to help. When a line falls, its wild ones go over, too.', () =>
+  page('help', 'Nobody is alone', 'Whoever has beaten their enemies runs over to help. When a line falls, its enemies go over, too.', () =>
     boards('volcano', 'rockabilla') + one('fizzlet', 104, 118, 84) + one('cinderpaw', 196, 118, 100, { form: 2 }) + arrow(214, 122, 214, 184, { bend: -0.2 }) + one('finlet', 118, 254, 88) + one('anchorus', 372, 254, 128) + ring(340, 64, 30, '#7ddc8f') + sign('tick', 340, 64, 34, '#7ddc8f')),
 
   page('night', 'Overnight', 'A moon shows what a pet gets in the evening, when both are ready. Eggs and pinned goods stay for tomorrow, your coins do not.', () =>

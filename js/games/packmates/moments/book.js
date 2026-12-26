@@ -25,7 +25,7 @@ const PAGES = [
 function told(it, has, have) {
   if (it.trophy) return has ? [RELIC[it.trophy][0], relicLine(it.trophy) || `A present from ${nameOf(it.of)}, for the album.`] : ['Not yet yours', `${regionName(WILD[it.of].region)}: beat the ruler that has it.`];
   if (it.wild) {
-    if (has) return [nameOf(it.id), foeCard({ id: it.id, atk: 0, hp: 0 }).lines[0] ?? `A wild one of ${regionName(WILD[it.id].region).toLowerCase()}.`];
+    if (has) return [nameOf(it.id), foeCard({ id: it.id, atk: 0, hp: 0 }).lines[0] ?? `An enemy from ${regionName(WILD[it.id].region).toLowerCase()}.`];
     return ['Not met yet', `${TYPE[it.type]}. ${WILD[it.id].kind === 'boss' ? 'It rules' : 'It lives on'} ${regionName(WILD[it.id].region).toLowerCase()}.`];
   }
   if (has) return [nameOf(it.id, it.form), ability({ id: it.id, steps: [0, 2, 5][it.form - 1] })];

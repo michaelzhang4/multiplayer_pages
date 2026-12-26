@@ -1514,12 +1514,12 @@ test('after a lost run the last page says who was still standing', () => {
   const says = (...foes) => nearly({ battle: { ...lost, foes: { together: false, boards: [foes, []] } } }), lost = { lines: [[plain(10, 1)], [plain(10, 1)]], evening: [[], []], relics: [[], []], rules: [], day: 0, half: null, won: false }, name = about.nameOf('hogsidian');
   assert.equal(says(rock(5, 500)), `${name} was too strong.`);
   assert.equal(says(rock(5, 22)), `${name} had 2 health left.`);
-  assert.equal(says(rock(5, 500), rock(5, 500)), '2 wild ones were still standing.');
+  assert.equal(says(rock(5, 500), rock(5, 500)), '2 enemies were still standing.');
   assert.equal(says(...Array.from({ length: 4 }, () => rock(5, 500))), '');
   assert.equal(nearly({ battle: { won: true } }), '');
 });
 test('every pet says one short sentence, the same in every form with other numbers', () => {
-  const short = (text, most, what) => { assert.ok(text.split(/\s+/).length <= most, `${what}: ${text}`); assert.doesNotMatch(text, /undefined|NaN|null|!|\u2013|\u2014/); };
+  const short = (text, most, what) => { assert.ok(text.split(/\s+/).length <= most, `${what}: ${text}`); assert.doesNotMatch(text, /undefined|NaN|null|!|\bwild\b|\u2013|\u2014/i); };
   for (const id of IDS) {
     const texts = forms.map(([steps]) => about.ability({ id, steps }, 'Mia'));
     texts.forEach((t) => short(t, 14, id));

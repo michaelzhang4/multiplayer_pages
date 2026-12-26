@@ -798,7 +798,7 @@ export function createActs(kit) {
       const angry = gives.map((g) => U(g.to)).filter(Boolean), first = !furious;
       furious = true;
       if (first) { // both should notice that something has begun
-        say('The wild ones lose their patience: they hit harder with every clash');
+        say('The enemies lose their patience: they hit harder with every clash');
         mood('rage'); sound('roar'); shake(5);
         for (const unit of angry) pose(unit, [{ sx: 1.1, sy: 0.86, at: 0.14, e: OUT }, { y: -0.06, r: -5, sx: 0.95, sy: 1.13, at: 0.34 }, { y: -0.05, r: 4, sx: 0.96, sy: 1.11, at: 0.48 }, { y: -0.05, r: -4, sx: 0.96, sy: 1.11, at: 0.62 }, { sx: 1.08, sy: 0.92, at: 0.84 }, {}], 900, { delay: angry.indexOf(unit) * 30 });
         for (const line of lines.pets) line.forEach((unit, i) => flinch(unit, 0.15, -1));

@@ -670,7 +670,7 @@ export function mount(root, api) {
     const left = fight(battle, false).foes.filter((f) => f.hp > 0), [a, b] = left;
     if (left.length === 1) return battle.foes.together ? `It had ${a.hp} health left.` : `Only ${nameOf(a.id)} was left, with ${a.hp} health.`;
     if (left.length === 2 && a.id !== b.id) return `${nameOf(a.id)} had ${a.hp} health left, ${nameOf(b.id)} ${b.hp}.`;
-    return `${left.length} wild ones were left, with ${left.reduce((n, f) => n + f.hp, 0)} health in all.`;
+    return `${left.length} enemies were left, with ${left.reduce((n, f) => n + f.hp, 0)} health in all.`;
   }
   /** On a phone these words lie above or below the wild ones that are left, wherever they cover less of them. */
   function clearOf(battle) {
