@@ -590,6 +590,29 @@ async function moves() {
   assert.deepEqual([await lies(g), (await asks(g)).ask, await sent(g)], ['00', 'pay', []], 'nothing is changed by reading');
   await g.close();
   say('a long press reads the card and plays nothing');
+
+  // What lies on a table is drawn anew when something happens there, and a browser drops the click if what was pressed has gone by the time the button is let go. The table itself gets it.
+  const desk = await bench({ show: [0] }), { page } = desk, { need } = ORDERS[(await start(desk)).orders[0]], dear = need.findLastIndex((k) => k > 0), text = at(desk, 0, 'tip');
+  for (const [seat, part, action] of [
+    [1, '.cv-did .cv-card', { type: 'play', card: '+11' }], [1, '.cv-minis .cv-card', { type: 'play', card: '+11' }], [1, `.cv-piece[data-kind="${dear}"]`, { type: 'deliver', slot: 0 }], [1, '.cv-picture svg', { type: 'deliver', slot: 0 }], [0, '.cv-picture svg', { type: 'deliver', slot: 0 }],
+  ]) {
+    await table(desk, { spices: need.flatMap((k, i) => Array(k).fill(i + 1)).join(''), cards: '+11 ^2', turn: seat }, seat);
+    if (part.startsWith('.cv-did')) await load(desk, await page.evaluate(() => { const s = bench.state; s.players[1].did = { type: 'rest' }; return s; })); // there has to be something to press
+    await page.mouse.move(640, 660);
+    const what = at(desk, 0, `player-${seat}`).locator(part).first(), { x, y, width, height } = await what.boundingBox(), old = await what.elementHandle();
+    await page.mouse.move(x + width / 2, y + height * 0.8); // of an animal the legs: the load does not cover those
+    await until('the text', () => text.isVisible());
+    await page.keyboard.press('Escape');
+    assert.ok(!(await text.isVisible()));
+    await page.mouse.down();
+    await page.evaluate(([seat, a]) => bench.act(seat, { ...a, n: bench.state.last.n }), [seat, action]);
+    assert.deepEqual([(await sent(desk)).filter((a) => a.refused), await old.evaluate((n) => n.isConnected)], [[], false], `${part}: drawn anew meanwhile`);
+    await page.mouse.up();
+    assert.ok(await text.isVisible(), `${part} of player ${seat}: the click is lost`);
+    await settled(desk);
+  }
+  await desk.close();
+  say('a click on the table of somebody is not lost when they do something meanwhile');
 }
 
 async function keys() {

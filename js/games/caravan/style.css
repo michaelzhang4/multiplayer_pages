@@ -110,6 +110,7 @@
 .g-caravan .cv-beast { position: relative; display: block; aspect-ratio: 212 / 116; }
 .g-caravan .cv-other .cv-beast { grid-area: 2 / 1; align-self: end; justify-self: start; width: 100%; }
 .g-caravan .cv-picture { position: absolute; inset: 0; }
+.g-caravan :is(.cv-other, .cv-picture) > * { pointer-events: none; } /* what lies in there is drawn anew with every move: the button itself gets the click, or the browser drops it */
 .g-caravan .cv-did { grid-area: 1 / 2 / 3 / 3; align-self: center; }
 .g-caravan .cv-did .cv-card { width: 100%; aspect-ratio: 23 / 34; border-radius: calc(var(--u) * 4); }
 .g-caravan .cv-did .is-bought { box-shadow: inset 0 0 0 1.500px var(--rim), calc(var(--u) * 2.500) calc(var(--u) * 2.500) 0 calc(var(--u) * -.500) #0d0b22, calc(var(--u) * 2.500) calc(var(--u) * 2.500) 0 calc(var(--u) * .500) var(--cream); }

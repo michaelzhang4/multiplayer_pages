@@ -1008,6 +1008,33 @@ const parts = {
     await gone(guest);
   },
 
+  /** What lies on a button is drawn anew when somebody does something, and a browser drops the click if what was pressed has gone by the time the mouse button is let go. */
+  async 'a slow click while the other one plays'(t) {
+    const g = await pair(t, { width: 1280, height: 800, query: '&seed=2' }), [page] = g.seats, arena = ARENA_IDS.find((id) => !swapsToGrow(id));
+    await skip(g, bot(3), (x) => x.phase === 'battle');
+    await page.bringToFront();
+    const table = battle([['finlet', { W: 9 }], ['voltray', {}]], [['snipkin', { W: 9, L: 9 }], ['nebkit', {}]], { turn: 1, swaps: 2, arena, rest: 0 }, {}, { berries: EVOLVE_COST });
+    const slowly = async (part, action) => {
+      const what = page.locator(`${ROOT} ${part}`).first(), { x, y, width, height } = await what.boundingBox(), old = await what.elementHandle();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await play(g, await both(g), action);
+      await page.waitForFunction((n) => !n.isConnected, old, { timeout: 5000 }); // drawn anew meanwhile
+      await page.mouse.up();
+    };
+    await put(g, table);
+    await slowly('.mm-place .mm-lane > b', { type: 'end' });
+    await page.locator(at('move-0-0')).hover();
+    await page.waitForTimeout(320);
+    assert.equal(await page.locator(at('arena')).getAttribute('aria-expanded'), 'true', 'the click makes the card of the arena stay');
+    // In a narrow window a click on a monster of the other one shows all about it.
+    await put(g, table);
+    await page.setViewportSize({ width: 520, height: 800 });
+    await still(page, at('enemy-0'));
+    await slowly('[data-testid="enemy-0"] .mm-marks svg', { type: 'evolve', m: 0 });
+    await page.locator(`${ROOT} .mm-look .mm-card`).waitFor({ timeout: 3000 });
+  },
+
   /** The first attack of a turn says how much more it does, and what a monster cannot keep is marked before it fades. Nothing fades where charge stays. */
   async 'first strike, and charge that fades'(t) {
     const g = await pair(t, { width: 1280, height: 800, query: '&seed=2', speed: 6 }), [host, guest] = g.seats;

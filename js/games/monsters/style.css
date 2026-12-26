@@ -204,6 +204,7 @@
 @keyframes mm-fade { from { opacity: .72; } to { opacity: .28; } }
 .g-monsters .mm-pile__n { position: absolute; z-index: 30; right: -.3em; bottom: -.16em; font: 800 max(12px, .74em)/1 var(--font-display); color: #fff; paint-order: stroke fill; -webkit-text-stroke: .32em var(--ink); }
 /* the price of a move, gem by gem. Many of them move closer together, until they overlap */
+.g-monsters :is(.mm-marks svg, .mm-lane > b) { pointer-events: none; } /* drawn anew while somebody may be pressing the button around it: what stays gets the click, or the browser drops it */
 .g-monsters .mm-marks { display: flex; flex-wrap: nowrap; gap: 1px; }
 .g-monsters .mm-marks i { flex: 0 1 var(--mark); min-width: 0; height: var(--mark); } .g-monsters .mm-marks i:last-child { flex-shrink: 0; } .g-monsters .mm-marks i svg { width: var(--mark); }
 .g-monsters .mm-evolve { position: absolute; font-size: 11px; line-height: 1.16; color: #ffc3dc; }
