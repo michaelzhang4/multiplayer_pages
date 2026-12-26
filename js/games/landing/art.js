@@ -24,6 +24,12 @@ export const planeTopSVG = '<svg class="lp-plane" viewBox="0 0 24 24" aria-hidde
 /** The airport on the strip: a runway running away from us, with its lights on. */
 export const airportSVG = '<svg class="lp-port" viewBox="0 0 40 28" aria-hidden="true"><path class="road" d="M16.500 3h7L34 27H6z"/><path class="line" d="M20 5v3M20 11v4M20 18.500v6"/><g class="lamps"><circle cx="15" cy="4" r="1.100"/><circle cx="25" cy="4" r="1.100"/><circle cx="12.300" cy="10" r="1.400"/><circle cx="27.700" cy="10" r="1.400"/><circle cx="8.800" cy="17" r="1.700"/><circle cx="31.200" cy="17" r="1.700"/><circle cx="4.600" cy="25.500" r="2.100"/><circle cx="35.400" cy="25.500" r="2.100"/></g></svg>';
 
+/** The traffic die before it falls: a plane instead of a number. */
+export const skyDieSVG = '<svg viewBox="0 0 100 100" aria-hidden="true"><path transform="translate(50 50) rotate(-45) scale(3.300) translate(-12 -12)" d="M22.500 12c0-1.100-1.500-1.800-3.300-1.800h-4.500L9.300 2.200H6.900l2.700 8H5.300L3.300 7.700H1.600L2.900 12l-1.300 4.300h1.700l2-2.500h4.300l-2.700 8h2.400l5.400-8h4.500c1.800 0 3.300-.7 3.300-1.800z"/></svg>';
+
+/** The five positions of the axis from left to right: an arrow where this curve lets the plane go on, a cross where it does not. */
+export const curveSVG = (allowed) => `<svg class="lp-curve" viewBox="0 0 60 12" aria-hidden="true">${[-2, -1, 0, 1, 2].map((t) => { const x = 30 + t * 12; return allowed.includes(t) ? `<path class="go" d="M${x} 1l5.200 9.500h-10.400z"/>` : `<path class="no" d="M${x - 2.6} 3.700l5.200 5.200M${x + 2.6} 3.700l-5.200 5.200"/>`; }).join('')}</svg>`;
+
 // ---------------------------------------------------------------- behind the wells
 
 /** Control yoke: the axis wells sit between its horns. */
@@ -54,7 +60,11 @@ export const wingSVG = `<svg class="lp-wing" viewBox="0 0 120 56" aria-hidden="t
 export const TILT_STEP = 19; // degrees on the axis scale per mark
 
 export function axisDialSVG() {
-  const marks = [-2, -1, 0, 1, 2].map((t) => { const [x, y] = polar(t * TILT_STEP, 47), [u, v] = polar(t * TILT_STEP, t ? 40 : 37.5); return `<path class="mark${t ? '' : ' is-level'}" d="M${x} ${y}L${u} ${v}"/>`; }).join('');
+  // Each mark is a line, or in a curve an arrow or a cross, like on the strip.
+  const marks = [-2, -1, 0, 1, 2].map((t) => {
+    const [x, y] = polar(t * TILT_STEP, 47), [u, v] = polar(t * TILT_STEP, t ? 40 : 37.5);
+    return `<g class="spot" data-tilt="${t}"><path class="mark${t ? '' : ' is-level'}" d="M${x} ${y}L${u} ${v}"/><g transform="rotate(${t * TILT_STEP}) translate(0 -44)"><path class="go" d="M0 5.500l-6.200 -10.500h12.400z"/><path class="no" d="M-3 -3l6 6M3 -3l-6 6"/></g></g>`;
+  }).join('');
   const stops = [-3, 3].map((t) => { const [x, y] = polar(t * TILT_STEP, 43.5); return `<path class="stop" d="M${x - 3.6} ${y - 3.6}l7.200 7.200M${x + 3.6} ${y - 3.6}l-7.200 7.200"/>`; }).join('');
   return `<svg class="lp-dial lp-dial--axis" viewBox="-60 -60 120 120" aria-hidden="true"><defs><clipPath id="lp-ball"><circle r="49"/></clipPath></defs>
     <circle class="bezel" r="58.500"/><g clip-path="url(#lp-ball)"><g class="ball"><rect class="sky" x="-90" y="-110" width="180" height="110"/><rect class="land" x="-90" y="0" width="180" height="110"/>
@@ -69,10 +79,10 @@ const FROM = speedAngle(1.5), TO = speedAngle(12.5);
 
 /** Where everything on the speed dial belongs: the zones as CSS for their dashes, the markers and the needle in degrees. */
 export function speedMarks({ hold, one, stop, speed }) {
-  const brake = Math.max(stop - .5, 1.5), dash = (from, to) => ({ strokeDasharray: `${Math.max(to - from, 0)} 40`, strokeDashoffset: `${1.5 - from}` });
+  const brake = stop ? stop + .5 : 1.5, dash = (from, to) => ({ strokeDasharray: `${Math.max(to - from, 0)} 40`, strokeDashoffset: `${1.5 - from}` });
   return {
     zones: { one: dash(hold + .5, one + .5), two: dash(one + .5, 12.5), safe: dash(1.5, brake), over: dash(brake, 12.5) },
-    turns: { 'bug--gear': speedAngle(hold + .5), 'bug--flaps': speedAngle(one + .5), 'bug--brakes': speedAngle(Math.max(stop - .5, .9)), needle: speedAngle(speed ?? .6) },
+    turns: { 'bug--gear': speedAngle(hold + .5), 'bug--flaps': speedAngle(one + .5), 'bug--brakes': speedAngle(brake), needle: speedAngle(speed ?? .6) },
   };
 }
 
@@ -103,7 +113,7 @@ export const planeRearSVG = `<path class="tail" d="M-2.500 -8L-1 -46h4.500L5 -8z
 
 const windows = (x, y, cols, rows, dx, dy, w, h, off = []) => Array.from({ length: cols * rows }, (_, i) => (off.includes(i) ? '' : `<rect x="${x + (i % cols) * dx}" y="${y + Math.floor(i / cols) * dy}" width="${w}" height="${h}"/>`)).join('');
 
-/** Buildings by the runway: units are metres, y grows downwards from the ground at 0. `name` is one of our own airports. */
+/** Buildings by the runway: units are metres, y grows downwards from the ground at 0. `name` is the airport's. */
 export const terminalSVG = (name) => `<path class="wall" d="M-62 0v-15q31 -9 62 -9t62 9V0z"/><path class="roof" d="M-65 -14q32 -10 65 -10t65 10v2.400q-32 -9.600 -65 -9.600t-65 9.600z"/>
   <g class="lit">${windows(-56, -10, 14, 1, 8.200, 0, 6, 7, [4, 9])}</g><rect class="sign" x="-30" y="-33.500" width="60" height="9" rx="1.500"/><text class="sign-text" y="-27">${name}</text>`;
 export const towerSVG = '<path class="wall" d="M-3.200 0L-2.400 -34h4.800L3.200 0z"/><path class="wall" d="M-7 -34h14l1.500 3h-17z"/><path class="lit" d="M-7.500 -42.500h15L6.500 -34.500h-13z"/><path class="wall" d="M-8.500 -45h17v2.800h-17zM-.5 -54h1v9h-1z"/><g class="beacon"><circle class="halo red" cy="-54.500" r="4.500"/><circle class="red" cy="-54.500" r="1.400"/></g>';

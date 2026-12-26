@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '../../js/core/rng.js';
 import {
-  AIRPORTS, DEFAULT_AIRPORT, DICE, LAST_ROUND, MAX_COFFEE, MAX_TILT, SLOTS, accepts, airportSpace, altitude, brakePower, holdUpTo, isOver, oneUpTo, reduce,
-  roleOf, seatOf, setup, spacesFor, starterOf, view,
+  DEFAULT_FLIGHT, DICE, FLIGHTS, LAST_ROUND, MAX_COFFEE, MAX_PLANES, MAX_TILT, SLOTS, TRAFFIC_DIE, accepts, airportSpace, altitude, holdUpTo, isOver, oneUpTo, reduce,
+  roleOf, seatOf, setup, spaceOf, spacesFor, starterOf, stopUpTo, view,
 } from '../../js/games/landing/logic.js';
 import { ENDINGS } from '../../js/games/landing/endings.js';
 import game from '../../js/games/landing/index.js';
@@ -15,7 +15,7 @@ import { fly } from './landing-bot.mjs';
 const start = (seed = 1, options = {}, startingSeat = 0) => setup({ seed: String(seed), options, startingSeat });
 const act = (state, action, seat = state.turn) => reduce(state, action, { seat, now: 0 });
 const freeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); Object.values(o).forEach(freeze); } return o; };
-const hand = (...values) => values.map((value, id) => ({ id, value }));
+const hand = (...values) => values.map((value, id) => ({ id, value, n: 0 }));
 
 /** A position in the middle of a round. Seat 0 is the pilot. `dice` are plain numbers, `placed` is { slot: value }. */
 function at({ dice = [[3], [3]], placed = {}, ...rest } = {}) {
@@ -30,22 +30,91 @@ const put = (state, slot, die = 0, value = state.dice[state.turn].find((d) => d.
 const roll = (state) => [0, 1].reduce((s, seat) => act(s, { type: 'roll' }, seat), state);
 const FULL = { gear: [true, true, true], flaps: 4, brakes: 3 };
 
+// ---------------------------------------------------------------- the numbers of the original
+
+/**
+ * The tracks as they are printed, written down a second time from the lists of the online version and counted from 1: the planes of each space, how many
+ * traffic dice it shows, and the positions of the axis it allows. Nothing here may be changed to make a flight easier.
+ */
+const ORIGINAL = {
+  'yul-green': { code: 'YUL', planes: [0, 0, 1, 2, 1, 3, 2], dice: {}, axis: {} },
+  'lhr-green': { code: 'LHR', planes: [0, 1, 1, 2, 2, 2], dice: { 1: 1, 3: 1, 5: 1 }, axis: {} },
+  'hnd-green': { code: 'HND', planes: [0, 1, 1, 2, 1, 0, 2, 1], dice: { 1: 2 }, axis: { 3: [0, -1], 5: [-1, -2], 6: [0, -1, -2] } },
+};
+const REROLLS = { green: [6000, 2000], yellow: [6000, 2000], red: [6000], black: [6000] };
+
+test('the flights have the tracks of the original', () => {
+  assert.deepEqual(Object.keys(FLIGHTS), Object.keys(ORIGINAL));
+  for (const [id, { code, planes, dice, axis }] of Object.entries(ORIGINAL)) {
+    const { spaces, level, ...rest } = FLIGHTS[id];
+    assert.deepEqual([rest.code, `${code.toLowerCase()}-${level}`], [code, id]);
+    assert.deepEqual(spaces.map((x) => x.planes), planes, `${id}: planes`);
+    assert.deepEqual(spaces.map((x) => x.dice), planes.map((_, i) => dice[i + 1] ?? 0), `${id}: traffic dice`);
+    assert.deepEqual(spaces.map((x) => x.curve && [...x.curve].sort()), planes.map((_, i) => (axis[i + 1] ? [...axis[i + 1]].sort() : null)), `${id}: axis`);
+    assert.ok(planes.reduce((a, b) => a + b) <= MAX_PLANES, `${id}: enough planes`);
+    assert.ok(spaces.length - 1 <= 2 * LAST_ROUND, `${id}: within reach`);
+  }
+  assert.deepEqual([DEFAULT_FLIGHT, FLIGHTS[DEFAULT_FLIGHT].code], ['yul-green', 'YUL'], 'the first flight of the rulebook');
+});
+
+test('the numbers of the panel are those of the original', () => {
+  assert.deepEqual([...TRAFFIC_DIE], [2, 3, 3, 4, 4, 5]);
+  assert.deepEqual([MAX_PLANES, MAX_COFFEE, DICE, LAST_ROUND + 1], [12, 3, 4, 7]);
+  const spaces = Object.entries(SLOTS).map(([id, { role, takes }]) => [id, role ?? 'both', takes?.join('/') ?? 'any'].join(' ')).sort();
+  assert.deepEqual(spaces, [
+    'axis-p pilot any', 'axis-c copilot any', 'engine-p pilot any', 'engine-c copilot any', 'radio-p pilot any', 'radio-c1 copilot any', 'radio-c2 copilot any',
+    'gear-1 pilot 1/2', 'gear-2 pilot 3/4', 'gear-3 pilot 5/6', 'flaps-1 copilot 1/2', 'flaps-2 copilot 2/3', 'flaps-3 copilot 4/5', 'flaps-4 copilot 5/6',
+    'brakes-1 pilot 2', 'brakes-2 pilot 4', 'brakes-3 pilot 6', 'coffee-1 both any', 'coffee-2 both any', 'coffee-3 both any',
+  ].sort());
+  // The markers begin between 4 and 5 and between 8 and 9, and end between 7 and 8 and behind 12. The one of the brakes is always behind the number of the brake.
+  assert.deepEqual([holdUpTo(start()), oneUpTo(start()), holdUpTo(at(FULL)), oneUpTo(at(FULL))], [4, 8, 7, 12]);
+  assert.deepEqual([0, 1, 2, 3].map((brakes) => stopUpTo({ brakes })), [0, 2, 4, 6]);
+});
+
 // ---------------------------------------------------------------- setup and rolling
 
-test('setup: the starting seat flies, the airport comes from a fixed list, nothing is rolled yet', () => {
+test('setup: the starting seat flies, the flight comes from a fixed list, nothing is rolled yet', () => {
   const s = start('a');
-  assert.deepEqual([s.pilot, s.turn, s.phase, s.round, altitude(s), s.dice, s.airport], [0, 0, 'roll', 0, 6, [[], []], DEFAULT_AIRPORT]);
+  assert.deepEqual([s.pilot, s.turn, s.phase, s.round, altitude(s), s.dice, s.flight], [0, 0, 'roll', 0, 6, [[], []], DEFAULT_FLIGHT]);
   assert.deepEqual([start(1, {}, 1).pilot, start(1, {}, 1).turn], [1, 1]);
-  assert.deepEqual([s.gear, s.flaps, s.brakes, s.coffee, s.tilt, s.speed, s.pos, s.over], [[false, false, false], 0, 0, 0, 0, null, 0, null]);
-  for (const [id, airport] of Object.entries(AIRPORTS)) {
-    const t = start(1, { airport: id });
-    assert.deepEqual([t.airport, t.traffic, t.rerolls], [id, airport.traffic, airport.rerolls.includes(6) ? 1 : 0]);
-    assert.equal(t.traffic[0], 0, 'the first space is free');
-    assert.ok(airportSpace(t) <= 2 * LAST_ROUND, 'the airport is within reach');
-  }
-  for (const airport of [undefined, null, 'nope', '__proto__', 'constructor', 7, ['juniper'], {}]) assert.equal(start(1, { airport }).airport, DEFAULT_AIRPORT);
-  assert.equal(setup({ seed: 'x' }).airport, DEFAULT_AIRPORT, 'missing options are tolerated');
+  assert.deepEqual([s.gear, s.flaps, s.brakes, s.coffee, s.tilt, s.speed, s.pos, s.over, s.arrivals, s.asked], [[false, false, false], 0, 0, 0, 0, null, 0, null, [], null]);
+  for (const id of Object.keys(FLIGHTS)) assert.deepEqual([start(1, { flight: id }).flight, start(1, { flight: id }).rerolls], [id, 1], 'the first reroll lies at 6000 ft');
+  for (const flight of [undefined, null, 'nope', '__proto__', 'constructor', 7, ['lhr-green'], {}]) assert.equal(start(1, { flight }).flight, DEFAULT_FLIGHT);
+  assert.equal(setup({ seed: 'x' }).flight, DEFAULT_FLIGHT, 'missing options are tolerated');
   assert.deepEqual(JSON.parse(JSON.stringify(s)), s, 'plain JSON');
+});
+
+test('traffic die: falls at the start of a round for every sign on our space, and the plane goes where it says', () => {
+  const seen = Array(7).fill(0), planes = ORIGINAL['hnd-green'].planes;
+  for (let i = 0; i < 900; i++) {
+    const s = start(`sky-${i}`, { flight: 'hnd-green' });
+    assert.deepEqual(s.arrivals.map((a) => a.space), s.arrivals.map((a) => a.value - 1), 'our own space counts as 1');
+    assert.equal(s.arrivals.length, 2);
+    assert.deepEqual(s.traffic, planes.map((n, space) => n + s.arrivals.filter((a) => a.space === space).length));
+    for (const { value } of s.arrivals) seen[value]++;
+  }
+  for (const [value, sides] of [[1, 0], [2, 1], [3, 2], [4, 2], [5, 1], [6, 0]]) assert.ok(Math.abs(seen[value] / 1800 - sides / 6) < .05, `${value} came up ${seen[value]} times`);
+  assert.deepEqual([start(1).arrivals, start(1).traffic], [[], ORIGINAL['yul-green'].planes], 'none without a sign');
+  assert.deepEqual(start('x', { flight: 'hnd-green' }).arrivals, start('x', { flight: 'hnd-green' }).arrivals, 'the seed decides');
+});
+
+test('traffic die: again in every round we stay, not for a space we fly through, at most to the airport, and only while there are planes', () => {
+  const next = (rest) => put(at({ flight: 'lhr-green', traffic: [0, 0, 0, 0, 0, 0], turn: 1, dice: [[], [3]], placed: { 'axis-p': 3, 'engine-p': 1, 'engine-c': 1 }, ...rest }), 'axis-c');
+  const stay = next({ arrivals: [{ value: 5, space: 4 }] });
+  assert.deepEqual([stay.pos, stay.round, stay.arrivals.length, stay.traffic.reduce((a, b) => a + b)], [0, 1, 1, 1]);
+  assert.deepEqual([next({ pos: 1 }).arrivals, next({ pos: 1 }).traffic], [[], [0, 0, 0, 0, 0, 0]], 'no sign on the second space');
+  const through = next({ pos: 1, placed: { 'axis-p': 3, 'axis-c': 3, 'engine-p': 5 }, dice: [[], [5]] });
+  assert.equal(through.arrivals.length, 0, 'the last die is still to come');
+  const flown = put(at({ flight: 'lhr-green', traffic: [0, 0, 0, 0, 0, 0], pos: 1, turn: 1, dice: [[], [5]], placed: { 'axis-p': 3, 'axis-c': 3, 'engine-p': 5 } }), 'engine-c');
+  assert.deepEqual([flown.pos, flown.round, flown.arrivals], [3, 1, []], 'the sign on the third space was only passed');
+  for (let i = 0; i < 40; i++) { // from the fifth space the airport is the second: every number goes there
+    const { arrivals, traffic } = next({ seed: `far-${i}`, pos: 4 });
+    assert.deepEqual([arrivals.length, arrivals[0].space, traffic], [1, 5, [0, 0, 0, 0, 0, 1]]);
+  }
+  const full = next({ traffic: [0, 0, 3, 3, 3, 3] });
+  assert.deepEqual([full.arrivals.map((a) => a.space), full.traffic], [[null], [0, 0, 3, 3, 3, 3]], 'all twelve are in the air');
+  const over = next({ round: 5, pos: 4 });
+  assert.deepEqual([over.over.reason, over.arrivals], ['short', []], 'nothing falls after the end');
 });
 
 test('roll: four dice each, once a round, in any order; placing waits for both', () => {
@@ -93,6 +162,11 @@ test('a slot takes one die, of the right colour and number', () => {
   assert.deepEqual(['gear-1', 'gear-2', 'gear-3'].map(takes), ['12', '34', '56']);
   assert.deepEqual(['flaps-1', 'flaps-2', 'flaps-3', 'flaps-4'].map(takes), ['12', '', '', ''], 'in order');
   assert.deepEqual(['brakes-1', 'brakes-2', 'brakes-3'].map(takes), ['2', '', ''], 'in order');
+  const lit = at({ gear: [true, false, true], flaps: 2, brakes: 1 });
+  const again = (id) => [1, 2, 3, 4, 5, 6].filter((v) => accepts(lit, seatOf(lit, SLOTS[id].role), id, v)).join('');
+  assert.deepEqual(['gear-1', 'gear-2', 'gear-3'].map(again), ['12', '34', '56'], 'gear that is out still takes a die');
+  assert.deepEqual(['flaps-1', 'flaps-2', 'flaps-3', 'flaps-4'].map(again), ['12', '23', '45', ''], 'so do flaps');
+  assert.deepEqual(['brakes-1', 'brakes-2', 'brakes-3'].map(again), ['', '4', ''], 'a brake does not');
   for (const [id, { role }] of Object.entries(SLOTS)) if (role) assert.equal(accepts(s, seatOf(s, role === 'pilot' ? 'copilot' : 'pilot'), id, 2), false, `${id} belongs to the ${role}`);
 });
 
@@ -137,6 +211,21 @@ test('engines: flying past the airport loses, waiting there does not', () => {
   assert.equal(go(5, 5, 4).over, null);
 });
 
+test('curves: a space with a curve is only left with the axis in one of its positions, and so is the one flown through', () => {
+  const go = (pos, tilt, p, c, rest = {}) => put(at({ flight: 'hnd-green', traffic: Array(8).fill(0), pos, tilt, turn: 1, dice: [[6, 1], [c, 1]], placed: { 'engine-p': p }, ...rest }), 'engine-c');
+  const allowed = (pos) => [-2, -1, 0, 1, 2].filter((tilt) => !go(pos, tilt, 2, 3).over);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(allowed), [[-2, -1, 0, 1, 2], [-2, -1, 0, 1, 2], [-1, 0], [-2, -1, 0, 1, 2], [-2, -1], [-2, -1, 0], [-2, -1, 0, 1, 2]]);
+  assert.deepEqual([go(2, 1, 2, 3).over, go(2, 1, 2, 3).pos], [{ won: false, reason: 'curve' }, 2]);
+  assert.deepEqual([go(2, 1, 2, 2).over, go(4, 2, 1, 1).over], [null, null], 'staying needs nothing');
+  assert.deepEqual([go(1, 1, 2, 3).over, go(1, 1, 2, 3).pos], [null, 2], 'nor does arriving');
+  assert.deepEqual([go(1, 1, 5, 5).over.reason, go(1, 1, 5, 5).pos, go(1, 0, 5, 5).pos], ['curve', 2, 3], 'flown through');
+  assert.deepEqual([go(4, 0, 5, 5).over.reason, go(4, -1, 5, 5).pos], ['curve', 6], 'both spaces count');
+  assert.equal(go(2, 1, 2, 3, { traffic: [0, 0, 1, 0, 0, 0, 0, 0] }).over.reason, 'curve', 'the curve comes before the plane');
+  // The axis counts as it is when the engines work: a die that lies on the axis alone has not moved it yet.
+  const early = go(2, 1, 2, 3, { placed: { 'engine-p': 2, 'axis-p': 3 } });
+  assert.equal(early.over.reason, 'curve');
+});
+
 // ---------------------------------------------------------------- radio, switches, coffee
 
 test('radio: sends away one plane at the distance of the die, 1 is our own space', () => {
@@ -178,9 +267,11 @@ test('brakes: 2, 4, 6 in order', () => {
   let s = at({ dice: [[4, 2, 6], [1, 1, 1]] });
   assert.equal(put(s, 'brakes-2'), s); assert.equal(put(s, 'brakes-3', 2), s);
   assert.equal(act(s, { type: 'place', die: 0, slot: 'brakes-1', value: 4 }), s);
-  const powers = [brakePower(s)];
-  for (const [slot, die] of [['brakes-1', 1], ['brakes-2', 0], ['brakes-3', 2]]) { s = { ...put(s, slot, die), turn: 0 }; powers.push(brakePower(s)); }
+  const powers = [stopUpTo(s)];
+  for (const [slot, die] of [['brakes-1', 1], ['brakes-2', 0], ['brakes-3', 2]]) { s = { ...put(s, slot, die), turn: 0 }; powers.push(stopUpTo(s)); }
   assert.deepEqual(powers, [0, 2, 4, 6]);
+  const out = at({ dice: [[2], [1]], brakes: 1 });
+  assert.equal(put(out, 'brakes-1'), out, 'a brake that is out takes no second die');
 });
 
 test('coffee: at most three, each changes a die by one, never past 1 or 6', () => {
@@ -201,36 +292,51 @@ test('coffee: at most three, each changes a die by one, never past 1 or 6', () =
 
 // ---------------------------------------------------------------- rerolls
 
-test('reroll: one token lets both roll each remaining die again once', () => {
+test('reroll: one token lets both roll any of their remaining dice again, once and in one go', () => {
   const s = freeze({ ...roll(start('again')), rerolls: 1 });
-  let a = freeze(act(s, { type: 'reroll', die: 2 }, 1)); // out of turn is fine
-  assert.deepEqual([a.rerolls, a.again, a.turn, a.last.used], [0, [[0, 1, 2, 3], [0, 1, 3]], 0, true]);
-  assert.deepEqual(a.dice[1].filter((d) => d.id !== 2), s.dice[1].filter((d) => d.id !== 2), 'only that die');
-  assert.equal(act(a, { type: 'reroll', die: 2 }, 1), a, 'once per die');
-  a = freeze(act(a, { type: 'reroll', die: 0 }, 0));
-  assert.deepEqual([a.rerolls, a.again, a.last.used], [0, [[1, 2, 3], [0, 1, 3]], false]);
-  const placed = act(a, { type: 'place', die: 3, slot: 'coffee-1', value: a.dice[0][3].value }, 0);
-  assert.deepEqual(placed.again, [[], [0, 1, 3]], 'my chance ends when I place, the partner keeps theirs');
-  const more = act(freeze({ ...a, rerolls: 1 }), { type: 'reroll', die: 2 }, 1);
-  assert.deepEqual([more.rerolls, more.again], [0, [[0, 1, 2, 3], [0, 1, 3]]], 'a second token starts over');
+  const a = freeze(act(s, { type: 'reroll', dice: [2, 0] }, 1)); // out of turn is fine
+  assert.deepEqual([a.rerolls, a.asked, a.turn, a.last.used, a.last.count], [0, 0, 0, true, 2]);
+  assert.deepEqual([a.dice[1][1], a.dice[1][3]], [s.dice[1][1], s.dice[1][3]], 'only the chosen dice');
+  assert.deepEqual([a.dice[1].map((d) => d.n), a.dice[0]], [[1, 0, 1, 0], s.dice[0]]);
+  for (const [action, seat] of [[{ type: 'reroll', dice: [1] }, 1], [{ type: 'place', die: 0, slot: 'coffee-1', value: a.dice[0][0].value }, 0]]) assert.equal(act(a, action, seat), a, 'first the partner answers');
+  const b = freeze(act(a, { type: 'reroll', dice: [3] }, 0));
+  assert.deepEqual([b.rerolls, b.asked, b.turn, b.last.used, b.last.count, b.dice[0].map((d) => d.n)], [0, null, 0, false, 1, [0, 0, 0, 1]], 'and it is the same player\'s turn as before');
+  for (const seat of [0, 1]) assert.equal(act(b, { type: 'reroll', dice: [1] }, seat), b, 'that was all');
+  assert.notEqual(act(b, { type: 'place', die: 0, slot: 'coffee-1', value: b.dice[0][0].value }, 0), b);
+  const keep = act(a, { type: 'reroll', dice: [] }, 0);
+  assert.deepEqual([keep.asked, keep.dice, keep.last.count], [null, a.dice, 0], 'the partner may keep everything');
+  const both = act(act(freeze({ ...b, rerolls: 1 }), { type: 'reroll', dice: [] }, 0), { type: 'reroll', dice: [2] }, 1);
+  assert.deepEqual([both.rerolls, both.dice[0], both.dice[1].map((d) => d.n)], [0, b.dice[0], [1, 0, 2, 0]], 'a second one works the same way, also for the partner alone');
 });
 
-test('reroll: needs a token, an own unplaced die, and dice on the table', () => {
+test('reroll: a partner without dice is not asked, one without dice may still use the token for the other', () => {
+  const s = at({ rerolls: 1, dice: [[], [3, 4]], turn: 1 });
+  const mine = act(s, { type: 'reroll', dice: [1] }, 1);
+  assert.deepEqual([mine.asked, mine.rerolls, mine.dice[1][1].n], [null, 0, 1]);
+  const theirs = act(s, { type: 'reroll', dice: [] }, 0);
+  assert.deepEqual([theirs.asked, theirs.rerolls], [1, 0]);
+  const nobody = act(s, { type: 'reroll', dice: [] }, 1);
+  assert.equal(nobody, s, 'a token is not spent when nobody would roll');
+});
+
+test('reroll: needs a token, own unplaced dice, and a round that has begun', () => {
   const none = freeze({ ...roll(start('no')), rerolls: 0 });
-  assert.equal(act(none, { type: 'reroll', die: 0 }, 0), none);
+  assert.equal(act(none, { type: 'reroll', dice: [0] }, 0), none);
   const s = freeze({ ...none, rerolls: 1, dice: [hand(1, 2).slice(1), hand(3)] });
-  for (const die of [0, 2, 4, -1, '1', null, undefined, {}]) assert.equal(act(s, { type: 'reroll', die }, 0), s, String(die));
+  for (const dice of [[0], [2], [4], [-1], ['1'], [null], [1, 1], [1, 0], 1, '1', null, undefined, {}, { length: 1, 0: 1 }]) assert.equal(act(s, { type: 'reroll', dice }, 0), s, JSON.stringify(dice));
   const before = start('early');
-  assert.equal(act(before, { type: 'reroll', die: 0 }, 0), before);
+  assert.equal(act(before, { type: 'reroll', dice: [0] }, 0), before);
+  const half = act(before, { type: 'roll' }, 0);
+  assert.equal(act(half, { type: 'reroll', dice: [0] }, 0), half, 'the partner still thinks');
   const seen = new Set();
-  for (let i = 0; i < 80; i++) seen.add(act(freeze({ ...roll(start(i)), rerolls: 1 }), { type: 'reroll', die: 0 }, 0).dice[0][0].value);
+  for (let i = 0; i < 80; i++) seen.add(act(freeze({ ...roll(start(i)), rerolls: 1 }), { type: 'reroll', dice: [0] }, 0).dice[0][0].value);
   assert.equal(seen.size, 6, 'any number can come up');
 });
 
-test('rerolls arrive with the altitudes of the airport', () => {
-  for (const [airport, { rerolls }] of Object.entries(AIRPORTS)) for (let round = 0; round < LAST_ROUND - 1; round++) {
-    const s = put(at({ airport, round, turn: 1, dice: [[], [3]], placed: { 'axis-p': 3, 'engine-p': 1, 'engine-c': 1 }, rerolls: 0 }), 'axis-c');
-    assert.deepEqual([s.round, s.rerolls], [round + 1, rerolls.includes(LAST_ROUND - round - 1) ? 1 : 0], `${airport} at ${altitude(s)}`);
+test('rerolls arrive with the altitudes of the track', () => {
+  for (const [flight, { level }] of Object.entries(FLIGHTS)) for (let round = 0; round < LAST_ROUND - 1; round++) {
+    const s = put(at({ flight, traffic: FLIGHTS[flight].spaces.map(() => 0), round, turn: 1, dice: [[], [3]], placed: { 'axis-p': 3, 'engine-p': 1, 'engine-c': 1 }, rerolls: 0 }), 'axis-c');
+    assert.deepEqual([s.round, s.rerolls], [round + 1, REROLLS[level].includes(altitude(s) * 1000) ? 1 : 0], `${flight} at ${altitude(s)}`);
   }
 });
 
@@ -264,9 +370,9 @@ test('0 ft away from the airport is a crash, at the airport the last round begin
 
 // ---------------------------------------------------------------- the last round
 
-test('last round: the speed must be below the brakes, and the plane does not move', () => {
+test('last round: the brakes hold up to 2, 4 and 6, and the plane does not move', () => {
   const go = (p, c, brakes) => put(at({ ...FULL, brakes, round: 6, pos: 6, turn: 1, dice: [[1], [c, 1]], placed: { 'engine-p': p } }), 'engine-c');
-  for (const [p, c, brakes, lost] of [[1, 1, 0, true], [1, 1, 1, true], [1, 1, 2, false], [1, 2, 2, false], [2, 2, 2, true], [2, 3, 3, false], [3, 3, 3, true], [6, 6, 3, true]]) {
+  for (const [p, c, brakes, lost] of [[1, 1, 0, true], [1, 1, 1, false], [1, 2, 1, true], [1, 2, 2, false], [2, 2, 2, false], [2, 3, 2, true], [2, 3, 3, false], [3, 3, 3, false], [3, 4, 3, true], [6, 6, 3, true]]) {
     const s = go(p, c, brakes);
     assert.deepEqual([s.over?.reason ?? null, s.pos, s.speed], [lost ? 'overrun' : null, 6, p + c], `speed ${p + c}, brakes ${brakes * 2}`);
   }
@@ -281,7 +387,7 @@ test('landing: everything has to be right', () => {
   assert.deepEqual(land({ flaps: 3 }).over, { won: false, reason: 'flaps' });
   assert.deepEqual([land({}, 4).over.reason, land({}, 1).over.reason, land({ tilt: 1 }, 2).over.reason], ['tilt', 'tilt', 'landed']);
   const over = land();
-  for (const action of [{ type: 'roll' }, { type: 'reroll', die: 0 }, { type: 'place', die: 0, slot: 'coffee-1', value: 3 }]) for (const seat of [0, 1]) assert.equal(act(over, action, seat), over, 'nothing moves after the end');
+  for (const action of [{ type: 'roll' }, { type: 'reroll', dice: [0] }, { type: 'reroll', dice: [] }, { type: 'place', die: 0, slot: 'coffee-1', value: 3 }]) for (const seat of [0, 1]) assert.equal(act(over, action, seat), over, 'nothing moves after the end');
 });
 
 // ---------------------------------------------------------------- nobody gets stuck, and bad input
@@ -304,6 +410,8 @@ test('malformed actions and wrong seats change nothing and never throw', () => {
     if (x !== value) assert.equal(act(s, { type: 'place', die: 0, slot: 'coffee-1', value: x }), s, 'value');
   }
   assert.equal(act(s, { type: 'place', die: 0, slot: 'coffee-1', value: String(value) }), s);
+  for (const x of odd) if (!Array.isArray(x) || x.length > 1) for (const seat of [0, 1]) assert.equal(act(s, { type: 'reroll', dice: x }, seat), s, 'dice');
+  for (const list of [[[]], [{}], [NaN], ['0'], [0, 0], Array(5000).fill(0), [0, 1, 2, 3, 4]]) assert.equal(act(s, { type: 'reroll', dice: list }), s, 'dice');
   for (const seat of [1, 2, -1, '0', null, undefined, NaN, {}]) assert.equal(reduce(s, { type: 'place', die: 0, slot: 'coffee-1', value }, { seat, now: 0 }), s);
   assert.equal(reduce(s, { type: 'roll' }), s); assert.equal(reduce(null, { type: 'roll' }, { seat: 0 }), null);
 });
@@ -315,20 +423,20 @@ test('view: never the partner\'s dice, the seed or anything a future roll could 
   const random = createRng('leaks');
   let compared = 0;
   for (let game = 0; game < 120; game++) {
-    let s = freeze(start(`leak-${game}`, { airport: random.pick(Object.keys(AIRPORTS)) }, game % 2));
+    let s = freeze(start(`leak-${game}`, { flight: random.pick(Object.keys(FLIGHTS)) }, game % 2));
     while (!s.over) {
       s = freeze(step(s, random, .95));
       for (const seat of [0, 1]) {
         const v = view(s, seat), text = JSON.stringify(v);
         assert.deepEqual(JSON.parse(text), v, 'plain JSON');
-        assert.ok(!/seed|times|leak-/.test(text));
+        assert.ok(!/seed|leak-/.test(text));
         assert.deepEqual(v.dice[1 - seat], s.dice[1 - seat].map(({ id }) => ({ id })), 'ids only, also after the end');
         assert.deepEqual(v.dice[seat], s.dice[seat]);
-        const twin = { ...s, seed: 'other', times: [[7, 7, 7, 7], [7, 7, 7, 7]], secret: 1, dice: s.dice.map((d, who) => (who === seat ? d : d.map((x) => ({ ...x, value: 7 - x.value })))) };
+        const twin = { ...s, seed: 'other', secret: 1, dice: s.dice.map((d, who) => (who === seat ? d : d.map((x) => ({ ...x, value: 7 - x.value, n: x.n + 1 })))) };
         assert.deepEqual(view(twin, seat), v);
         compared++;
       }
-      if (s.last.type === 'reroll') assert.ok(!('value' in s.last), 'the log does not tell what came up');
+      if (s.last.type === 'reroll') assert.deepEqual(Object.keys(s.last).sort(), ['count', 'n', 'seat', 'type', 'used'], 'how many dice, but neither which ones nor what came up');
     }
   }
   assert.ok(compared > 3000, `only ${compared} views compared`);
@@ -339,13 +447,13 @@ test('view: never the partner\'s dice, the seed or anything a future roll could 
 test('vet: a real view comes through as it is', () => {
   const random = createRng('vet');
   for (let game = 0; game < 40; game++) {
-    let s = start(`vet-${game}`, { airport: random.pick(Object.keys(AIRPORTS)) }, game % 2);
+    let s = start(`vet-${game}`, { flight: random.pick(Object.keys(FLIGHTS)) }, game % 2);
     for (;;) {
       for (const seat of [0, 1]) {
         const v = view(s, seat), w = vet(v), { seat: _, last, dice, tilt, ...rest } = v;
         for (const [key, value] of Object.entries(rest)) assert.deepEqual(w[key], value, key);
         assert.equal(w.tilt, Math.max(-MAX_TILT - 1, Math.min(MAX_TILT + 1, tilt)));
-        assert.deepEqual([w.dice[seat], w.dice[1 - seat]], [dice[seat], dice[1 - seat].map(({ id }) => ({ id, value: 0 }))]);
+        assert.deepEqual([w.dice[seat], w.dice[1 - seat]], [dice[seat], dice[1 - seat].map(({ id }) => ({ id, value: 0, n: 0 }))]);
         for (const [key, value] of Object.entries(w.last)) if (key in last) assert.deepEqual(value, last[key], `last.${key}`);
       }
       if (s.over) break;
@@ -357,7 +465,7 @@ test('vet: a real view comes through as it is', () => {
 test('vet: whatever else arrives becomes a well-formed view with nothing foreign in it', () => {
   const random = createRng('poison'), EVIL = '"><img src=x onerror=alert(1)>', real = view(roll(start('p')), 1);
   const bad = () => random.pick([EVIL, '__proto__', 'constructor', null, true, -1, 1.5, 1e300, NaN, Infinity, [], {}, [[EVIL]], { length: 9 }, Array(300).fill(EVIL), Array(300).fill({ id: 1, value: EVIL }), { [EVIL]: EVIL }, { 'axis-p': EVIL, 'coffee-1': { seat: EVIL, die: 1e9, value: '3' } }, [EVIL, Array(50).fill({ id: 2, value: 3 })], { won: 'yes', reason: EVIL }]);
-  const words = new Set([...Object.keys(AIRPORTS), ...Object.keys(SLOTS), ...REASONS, 'roll', 'place', 'reroll', 'setup']);
+  const words = new Set([...Object.keys(FLIGHTS), ...Object.keys(SLOTS), ...REASONS, 'roll', 'place', 'reroll', 'setup']);
   for (let i = 0; i < 4000; i++) {
     const raw = i % 9 ? Object.fromEntries(Object.entries(real).map(([k, v]) => [k, random.next() < .5 ? bad() : v])) : bad();
     if (i % 3 === 0 && raw && typeof raw === 'object') raw.last = Object.fromEntries(Object.keys(real.last).concat('slot', 'value', 'speed').map((k) => [k, bad()]));
@@ -365,7 +473,8 @@ test('vet: whatever else arrives becomes a well-formed view with nothing foreign
     assert.ok(text.length < 1600, 'bounded');
     for (const [, word] of text.matchAll(/:"([^"]*)"/g)) assert.ok(words.has(word), word);
     assert.deepEqual(vet(w), w, 'nothing left to correct');
-    assert.ok(w.traffic.length >= 2 && w.pos < w.traffic.length && w.dice.length === 2 && w.dice.flat().every((d) => d.id < DICE && d.value <= 6));
+    assert.ok(w.traffic.length === FLIGHTS[w.flight].spaces.length && w.pos < w.traffic.length && w.dice.length === 2 && w.dice.flat().every((d) => d.id < DICE && d.value <= 6));
+    assert.ok(w.traffic.every((n) => n >= 0 && n <= MAX_PLANES) && w.arrivals.length <= 3 && w.arrivals.every((x) => x.value >= 2 && x.value <= 5 && (x.space === null || x.space < w.traffic.length)));
     for (const seat of [0, 1]) for (const slot of Object.keys(SLOTS)) assert.equal(typeof accepts(w, seat, slot, 3), 'boolean'); // and the rules can be asked about it
   }
 });
@@ -391,7 +500,9 @@ test('every way to end has its own picture and words', () => {
 /** One random action for whoever may act. `care` is how likely they fill the axis and engines in time and avoid a move that loses at once. */
 function step(s, random, care = 0) {
   if (s.phase === 'roll') return act(s, { type: 'roll' }, s.rolled[0] ? 1 : s.rolled[1] ? 0 : random.int(2));
-  if (random.next() < .08) { const seat = random.int(2), dice = s.dice[seat]; if (dice.length) { const next = act(s, { type: 'reroll', die: random.pick(dice).id }, seat); if (next !== s) return next; } }
+  const some = (seat) => s.dice[seat].filter(() => random.next() < .5).map((d) => d.id);
+  if (s.asked !== null) return act(s, { type: 'reroll', dice: some(s.asked) }, s.asked);
+  if (random.next() < .08) { const seat = random.int(2), next = act(s, { type: 'reroll', dice: some(seat) }, seat); if (next !== s) return next; }
   let options = [];
   for (const { id: die, value } of s.dice[s.turn]) for (const slot of Object.keys(SLOTS)) for (let v = value - s.coffee; v <= value + s.coffee; v++) if (accepts(s, s.turn, slot, v)) options.push({ type: 'place', die, slot, value: v });
   assert.ok(options.length, 'there is always a slot');
@@ -403,15 +514,15 @@ function step(s, random, care = 0) {
 
 /** The start of a round late in the descent, so random crews get to see the runway as well. */
 function late(game, random) {
-  const s = start(`late-${game}`, { airport: random.pick(Object.keys(AIRPORTS)) }, game % 2), end = airportSpace(s), round = 4 + random.int(3), clear = random.next() < .8;
-  return { ...s, round, turn: starterOf(s, round), pos: end - (round === LAST_ROUND ? 0 : random.int(3)), traffic: s.traffic.map((n) => (clear ? 0 : n)), tilt: random.int(3) - 1,
+  const s = start(`late-${game}`, { flight: random.pick(Object.keys(FLIGHTS)) }, game % 2), end = airportSpace(s), round = 4 + random.int(3), clear = random.next() < .8;
+  return { ...s, round, turn: starterOf(s, round), pos: end - (round === LAST_ROUND ? 0 : random.int(3)), traffic: s.traffic.map((n) => (clear ? 0 : n)), arrivals: [], tilt: random.int(3) - 1,
     gear: [0, 1, 2].map(() => random.next() < .9), flaps: random.next() < .8 ? 4 : random.int(4), brakes: random.next() < .8 ? 3 : random.int(3), coffee: random.int(4), rerolls: random.int(2) };
 }
 
 test('fuzz: random games always end, keep to the limits and never change their input', () => {
   const random = createRng('fuzz'), reasons = {}, kinds = {};
   for (let game = 0; game < 2500; game++) {
-    let s = freeze(game % 8 < 4 ? start(`fuzz-${game}`, { airport: random.pick(Object.keys(AIRPORTS)) }, game % 2) : late(game, random)), steps = 0;
+    let s = freeze(game % 8 < 4 ? start(`fuzz-${game}`, { flight: random.pick(Object.keys(FLIGHTS)) }, game % 2) : late(game, random)), steps = 0;
     const care = [0, .9, .99, 1][game % 4];
     while (!s.over) {
       assert.ok(++steps < 90, 'terminates');
@@ -422,21 +533,24 @@ test('fuzz: random games always end, keep to the limits and never change their i
       assert.ok(next.coffee >= 0 && next.coffee <= MAX_COFFEE && next.rerolls >= 0 && next.rerolls <= 2);
       assert.ok(Math.abs(next.tilt) <= MAX_TILT || next.over.reason === 'spin');
       assert.ok(next.pos >= s.pos && next.pos <= airportSpace(next) && next.pos - s.pos <= 2);
-      assert.ok(next.traffic.every((n, i) => n >= 0 && n <= s.traffic[i]));
+      const came = next.round > s.round || next === s ? next.arrivals : []; // planes only ever come with the traffic die
+      assert.ok(next.traffic.every((n, i) => n >= 0 && n <= s.traffic[i] + came.filter((x) => x.space === i).length));
+      assert.ok(next.traffic.reduce((x, y) => x + y) <= MAX_PLANES && came.length === (next.round > s.round && next.over?.reason !== 'short' ? spaceOf(next).dice : 0));
       assert.ok(next.flaps >= s.flaps && next.brakes >= s.brakes && s.gear.every((on, i) => !on || next.gear[i]), 'switches stay on');
       if (next.phase === 'place') assert.equal(Object.keys(next.placed).length + next.dice.flat().length <= 2 * DICE, true);
       s = next;
     }
     reasons[s.over.reason] = (reasons[s.over.reason] ?? 0) + 1;
   }
-  for (const reason of ['landed', 'spin', 'collision', 'overshoot', 'axis', 'engines', 'short', 'overrun', 'traffic', 'gear', 'flaps', 'tilt']) assert.ok(reasons[reason] > 5, `${reason}: ${JSON.stringify(reasons)}`);
+  for (const reason of REASONS) assert.ok(reasons[reason] > 5, `${reason}: ${JSON.stringify(reasons)}`);
   assert.ok(kinds.reroll > 200 && kinds.place > 5000, JSON.stringify(kinds));
 });
 
-test('a crew that sees everything lands: often at the first airport, sometimes at the hard ones', () => {
-  const rate = (airport, games) => { let won = 0; for (let i = 0; i < games; i++) if (fly(`crew-${i}`, airport, i % 2).over.won) won++; return won / games; };
-  const easy = rate('lantern', 16), middle = rate('juniper', 6), hard = rate('thimble', 6);
-  assert.ok(easy >= .75, `Lantern Bay ${easy}`);
-  assert.ok(middle >= .25, `Juniper Pass ${middle}`);
-  assert.ok(hard > 0, `Cape Thimble ${hard}`);
+test('every flight can be landed by a crew that sees all dice', () => {
+  const least = { 'yul-green': .7, 'lhr-green': .4, 'hnd-green': .3 }, games = 12;
+  for (const flight of Object.keys(FLIGHTS)) {
+    let won = 0;
+    for (let i = 0; i < games; i++) if (fly(`crew-${i}`, flight, i % 2).over.won) won++;
+    assert.ok(won / games >= least[flight], `${flight}: ${won} of ${games}`);
+  }
 });

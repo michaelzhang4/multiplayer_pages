@@ -21,18 +21,22 @@ const HEIGHT = [11, 30, 46, 63, 81, 99, 117];
 const pick = (list, at) => { const i = clamp(Math.floor(at), 0, list.length - 2), t = clamp(at, 0, list.length - 1) - i; return list[i] + (list[i + 1] - list[i]) * t; };
 export const BANK = 7.5; // degrees the horizon turns for each mark of the axis
 
-/** What each airport looks like. Sea is the side with water: -1 left, 1 right, 0 both, null none. */
+/**
+ * What each airport looks like, in a few strokes. Sea is the side with water: -1 left, 1 right, 0 both, null none. `cone`: one high mountain far away,
+ * as [place across the view, height]. `trees`: how many firs stand beside the runway.
+ */
 const SCENERY = {
-  lantern: { name: 'LANTERN BAY', sea: -1, ridge: [.05, .035], ground: ['#26345a', '#141c33'], extras: [['boat', -190, 420, 2.4], ['boat', -330, 760, 3], ['boat', -120, -160, 1.6], ['hangar', 142, 300, 1], ['hangar', 196, 330, 1]] },
-  juniper: { name: 'JUNIPER PASS', sea: null, ridge: [.21, .13], snow: true, ground: ['#26304f', '#131a2c'], extras: [['hangar', -100, 330, 1]] },
-  thimble: { name: 'CAPE THIMBLE', sea: 0, ridge: [.018, .012], ground: ['#1f3560', '#101a33'], extras: [['lighthouse', -150, 520, 2.3], ['boat', 260, 640, 3], ['boat', 180, -240, 1.8], ['boat', -260, -60, 2]] },
+  YUL: { name: 'MONTRÉAL', sea: null, ridge: [.055, .03], trees: 60, ground: ['#28345a', '#141c31'], extras: [['hangar', -100, 330, 1], ['hangar', -156, 350, 1]] },
+  LHR: { name: 'HEATHROW', sea: null, ridge: [.022, .014], trees: 14, crowd: 1.7, ground: ['#27315a', '#141b30'], extras: [['hangar', -100, 330, 1], ['hangar', 112, 420, 1.1], ['hangar', 166, 440, 1.1]] },
+  HND: { name: 'HANEDA', sea: 1, ridge: [.03, .02], cone: [-.36, .15], crowd: 1.4, ground: ['#26345a', '#141c33'], extras: [['boat', 190, 420, 2.4], ['boat', 330, 760, 3], ['boat', 120, -160, 1.6], ['boat', 250, -520, 2], ['hangar', -142, 300, 1], ['hangar', -196, 330, 1]] },
 };
 
 const COLOURS = { white: '#fff4dc', amber: '#ffc65c', green: '#6ff0a4', red: '#ff5a4a', blue: '#6db3ff', town: '#f3b765', dim: '#8d9ccb' };
 const SIZES = [.55, .85, 1.25, 1.8, 2.6, 3.8, 5.4]; // radii in px a light can have
 
+/** @param {string} airport   its code, like YUL */
 export function createScene(airport, calm) {
-  const look = SCENERY[airport] ?? SCENERY.lantern, rng = createRng(`landing-scenery-${airport}`);
+  const look = SCENERY[airport] ?? SCENERY.YUL, rng = createRng(`landing-scenery-${airport}`);
   const between = (a, b) => a + rng.next() * (b - a);
   const node = document.createElementNS(NS, 'svg');
   node.setAttribute('class', 'lp-world');
@@ -77,7 +81,7 @@ export function createScene(airport, calm) {
   for (let z = 0; z < RUNWAY; z += 26) { light(46, z, 'blue', .7); light(60, z, 'blue', .6); }
   const dry = (x, z) => (look.sea === null ? true : look.sea === 0 ? Math.hypot(x / 1.3, z - 320) < 380 : x * -look.sea > 34 + 26 * Math.sin(z / 170));
   const towns = look.sea === 0 ? [[110, 300, 40, 26], [-90, 210, 36, 16], [140, 480, 50, 18]] : [[230, 260, 90, 46], [420, 900, 160, 40], [260, -420, 120, 34], [620, 420, 170, 40], [160, -950, 110, 26], [-300, 700, 130, 34], [-420, -300, 150, 34], [340, -1450, 130, 24], [-240, -1050, 120, 24], [90, 760, 60, 24], [150, -640, 60, 34], [300, -180, 80, 40], [210, -1230, 80, 26], [430, -820, 120, 34], [-170, -520, 70, 24], [260, 1540, 110, 36], [560, 1900, 170, 40], [-330, 1760, 130, 30], [180, 2280, 120, 34]];
-  for (const [cx, cz, spread, count] of towns) for (let i = 0; i < count; i++) {
+  for (const [cx, cz, spread, count] of towns) for (let i = 0; i < count * (look.crowd ?? 1); i++) {
     const a = between(0, 6.283), r = spread * Math.sqrt(-2 * Math.log(1 - rng.next() * .95)) * .7, x = cx + Math.cos(a) * r * 1.3, z = cz + Math.sin(a) * r;
     if (dry(x, z) && (Math.abs(x) > 70 || z > RUNWAY + 60 || z < -340)) light(x, z, rng.next() < .7 ? 'town' : 'dim', between(.6, 1.25));
   }
@@ -96,7 +100,7 @@ export function createScene(airport, calm) {
   // ------------------------------------------------------------ things that stand up
   const things = [];
   const stand = (html, x, z, size = 1, y = 0, cls = '') => things.push({ g: null, html, x, z, y, size, cls });
-  if (look.sea === null) for (let i = 0; i < 70; i++) { const side = rng.next() < .5 ? -1 : 1; stand(pineSVG, side * between(70, 420), between(-1500, 900), between(1, 2.1)); }
+  for (let i = 0; i < (look.trees ?? 0); i++) { const side = rng.next() < .5 ? -1 : 1; stand(pineSVG, side * between(70, 420), between(-1500, 900), between(1, 2.1)); }
   const parts = { boat: boatSVG, hangar: hangarSVG, lighthouse: lighthouseSVG };
   stand(terminalSVG(look.name), look.sea === -1 ? 118 : -118, RUNWAY + 60, 1.25);
   stand(towerSVG, look.sea === -1 ? 236 : -226, 560, 1.15);
@@ -135,7 +139,12 @@ export function createScene(airport, calm) {
       }
       return [`${d}L${f1(R)} 0z`, caps];
     };
-    const [far, caps] = hills(look.ridge[0], f * .42, 1);
+    let [far, caps] = hills(look.ridge[0], f * .42, 1);
+    if (look.cone) { // its slopes get steeper towards the top, and the snow has a ragged edge
+      const x = look.cone[0] * Math.min(W, 1500), y = -look.cone[1] * f, p = (u, v) => `${f1(x + u * f)} ${f1(y * v)}`;
+      far += `M${p(-.46, 0)}Q${p(-.16, .16)} ${p(-.035, 1)}L${p(.035, 1)}Q${p(.16, .16)} ${p(.46, 0)}z`;
+      caps += `M${p(-.035, 1)}L${p(.035, 1)}L${p(.078, .66)}L${p(.05, .72)}L${p(.03, .6)}L${p(.004, .7)}L${p(-.026, .58)}L${p(-.05, .7)}L${p(-.08, .65)}z`;
+    }
     back.setAttribute('d', far); snow.setAttribute('d', caps); front.setAttribute('d', hills(look.ridge[1], f * .27, 2)[0]);
     draw();
   }
@@ -214,11 +223,11 @@ export function createScene(airport, calm) {
 
   // ------------------------------------------------------------ other planes
   // Where the planes of one space fly, seen from right behind them: beside the runway, never in front of it.
-  const PLACES = [[.62, -.2], [-.6, -.31], [.3, -.42]];
+  const PLACES = [[.62, -.2], [-.6, -.31], [.3, -.42], [-.3, -.5], [.86, -.36]];
   const span = () => clamp(W * .2, 84, 250) / 200;
 
   function seat(p, f = focal()) {
-    const k = Math.max(p.space - cam.s, -.4), far = 1 / (1 + 1.05 * Math.max(k, 0)), [ax, ay] = PLACES[p.nth % 3], side = p.space % 2 ? -1 : 1;
+    const k = Math.max(p.space - cam.s, -.4), far = 1 / (1 + 1.05 * Math.max(k, 0)), [ax, ay] = PLACES[p.nth], side = p.space % 2 ? -1 : 1;
     const reach = Math.min(W * .5, 700), hit = p.space === Math.round(cam.s) && p.nth === 0 ? cam.rush : 0;
     const x = (side * ax * reach * (far * .92 + .05)) * (1 - hit) + cam.yaw * f, y = (ay * window_ * (far * .82 + .1)) * (1 - hit) - 6 + hit * 20, s = span() * far * (1 + hit * 4.6);
     p.at = [x, y, s];
@@ -226,10 +235,10 @@ export function createScene(airport, calm) {
     p.g.style.opacity = k < -.2 ? 0 : 1;
   }
 
-  /** Makes the sky match the number of planes per space. The ones that are gone turn away if `fresh`, otherwise they just vanish. */
+  /** Makes the sky match the number of planes per space. If `fresh`, the ones that are gone turn away and new ones fly in, otherwise that just is so. */
   function traffic(counts, fresh = false) {
     const want = new Set();
-    counts.forEach((n, space) => { for (let nth = 0; nth < Math.min(n, 3); nth++) want.add(`${space}:${nth}`); });
+    counts.forEach((n, space) => { for (let nth = 0; nth < Math.min(n, PLACES.length); nth++) want.add(`${space}:${nth}`); });
     for (const p of planes.filter((q) => !q.leaving && !want.has(q.id))) if (fresh && !calm.matches) leave(p); else { p.g.remove(); planes = planes.filter((q) => q !== p); }
     for (const id of [...want].sort((a, b) => parseInt(b, 10) - parseInt(a, 10))) {
       if (planes.some((p) => p.id === id && !p.leaving)) continue;
@@ -239,6 +248,11 @@ export function createScene(airport, calm) {
       const nearer = planes.filter((q) => q !== p && q.space < space).sort((a, b) => b.space - a.space)[0];
       if (nearer) air.insertBefore(g, nearer.g);
       seat(p);
+      if (fresh && !calm.matches && space >= cam.s) {
+        const [x, y, s] = p.at, from = x < 0 ? -1 : 1, away = Math.min(W * .42, 460);
+        g.animate([{ transform: `translate(${x + from * away}px, ${y - window_ * .16}px) rotate(${-from * 26}deg) scale(${s * 1.5})`, opacity: 0 }, { transform: `translate(${x + from * away * .2}px, ${y - 4}px) rotate(${-from * 14}deg) scale(${s * 1.08})`, opacity: 1, offset: .6 }, { transform: `translate(${x}px, ${y}px) rotate(0deg) scale(${s})` }],
+          { duration: 1300, easing: 'cubic-bezier(.2,.5,.3,1)' });
+      }
     }
   }
 

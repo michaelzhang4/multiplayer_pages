@@ -24,6 +24,11 @@ export const ENDINGS = {
     ],
     still: ({ tilt, mark }) => { mark('is-dark'); return { roll: -side(tilt) * 205, pitch: -.3, h: 34 }; },
   },
+  curve: {
+    title: 'Off course', line: 'The axis was not in a position this curve allows.',
+    steps: (s) => { const to = s.tilt > 0 ? 1 : -1; return [{ to: { open: 1, yaw: -to * .16 }, ms: 900, ease: 'in' }, { to: { yaw: -to * .5, h: 22, shake: .7, blur: 5 }, ms: 900, ease: 'in', then: () => { s.mark('is-hit'); s.mark('is-dark'); s.sound('boom'); } }, { to: { roll: -to * 24, pitch: -.1, shake: 0, blur: 0 }, ms: 900, ease: 'out' }]; },
+    still: ({ tilt, mark }) => { const to = tilt > 0 ? 1 : -1; mark('is-hit'); mark('is-dark'); return { yaw: -to * .5, roll: -to * 24, pitch: -.1, h: 22 }; },
+  },
   collision: {
     title: 'Collision', line: 'There was still a plane in this space.',
     steps: (s) => [{ to: { open: 1 }, ms: 600 }, { to: { rush: 1, roll: 9, shake: .4 }, ms: 620, ease: 'in', then: () => { s.mark('is-hit'); s.mark('is-dark'); s.sound('boom'); } }, { to: { roll: 17, pitch: -.12, shake: 0, rush: 1.6 }, ms: 1000, ease: 'out' }],
@@ -50,7 +55,7 @@ export const ENDINGS = {
     still: ({ mark }) => { mark('is-dim'); return { h: 1.7, roll: 7 }; },
   },
   overrun: {
-    title: 'Too fast', line: ({ speed, brakes }) => (brakes > 0 ? `Speed ${speed}, and the brakes hold below ${brakes * 2}.` : `Speed ${speed}, and no brakes.`),
+    title: 'Too fast', line: ({ speed, brakes }) => (brakes > 0 ? `Speed ${speed}, and the brakes stop you up to ${brakes * 2}.` : `Speed ${speed}, and no brakes.`),
     steps: (s) => [...approach(s, { roll: 0 }), { to: { d: -640, shake: .9, pitch: 0, blur: 13 }, ms: 1300, ease: 'line' }, { to: { d: -735, shake: 2, roll: -8, pitch: -.03, blur: 0 }, ms: 900, ease: 'out', then: () => { s.smoke(); s.sound('boom'); } }, { to: { shake: 0 }, ms: 300, then: () => s.mark('is-dim') }],
     still: ({ mark }) => { mark('is-dim'); return { d: -735, h: LAND.h, roll: -8, pitch: -.03 }; },
   },

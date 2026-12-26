@@ -248,7 +248,8 @@ const checks = {
       const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
       const die = { id: EVIL, value: EVIL }, put = { seat: EVIL, die: EVIL, value: EVIL }, placed = Object.fromEntries(['axis-p', 'engine-c', 'coffee-2', 'gear-1', '__proto__', EVIL].map((slot) => [slot, put]));
       const place = { type: 'place', seat: 0, die: 1, slot: 'engine-p', value: EVIL, speed: EVIL, tilt: EVIL, on: EVIL };
-      const kinds = [(s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, airport: EVIL, traffic: many(1e9), pos: 1e9, dice: [many(die), many({ id: 2, value: 1e9 })], again: EVIL, placed, last: { ...place, n } }),
+      const kinds = [(s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, flight: EVIL, traffic: many(1e9), arrivals: many({ value: 1e9, space: 1e9 }), pos: 1e9, dice: [many(die), many({ id: 2, value: 1e9, n: EVIL })], asked: EVIL, placed, last: { ...place, n } }),
+        (s, n) => ({ ...s, flight: '__proto__', arrivals: many({ value: EVIL, space: EVIL }), round: 3, phase: 'place', asked: 1, dice: [many(die), many({ id: 1, value: 3, n: -1 })], last: { n, type: 'reroll', seat: 0, count: 1e9, used: EVIL } }),
         (s, n) => ({ ...s, tilt: 1e300, speed: EVIL, gear: EVIL, flaps: EVIL, brakes: -5, coffee: EVIL, rerolls: EVIL, round: EVIL, phase: 'place', turn: 1, rolled: EVIL, last: { ...place, slot: EVIL, n } }),
         (s, n) => ({ ...s, dice: { 0: EVIL, 1: EVIL }, last: { ...place, slot: '__proto__', die: EVIL, seat: EVIL, n } }), (s, n) => ({ ...s, last: { n, type: '__proto__', seat: EVIL } }), (s) => leaves(s), () => EVIL, () => [], () => ({}),
         (s, n) => ({ ...s, over: { won: EVIL, reason: EVIL }, speed: EVIL, brakes: EVIL, last: { ...place, n } }), (s, n) => ({ ...s, over: { won: true, reason: '__proto__' }, last: { ...place, n } }), (s, n) => ({ ...s, over: EVIL, last: { n, type: EVIL } })];
@@ -276,7 +277,7 @@ const checks = {
     const before = await state();
     await r.guest.evaluate((EVIL) => {
       const { api, state: { dice } } = window.__mp, mine = dice[1][0], place = { type: 'place', die: 0, slot: 'coffee-1', value: mine.value };
-      for (const a of [place, { ...place, slot: 'axis-p' }, { ...place, slot: EVIL }, { ...place, slot: '__proto__' }, { ...place, die: EVIL }, { ...place, value: EVIL }, { ...place, seat: 0 }, { type: 'roll' }, { type: 'pass', die: 0 }, { type: 'reroll', die: EVIL }, { type: 'reroll', die: 9 }, { type: '__proto__' }, { type: 'reroll', die: { valueOf: 0 } }]) api.dispatch(a);
+      for (const a of [place, { ...place, slot: 'axis-p' }, { ...place, slot: EVIL }, { ...place, slot: '__proto__' }, { ...place, die: EVIL }, { ...place, value: EVIL }, { ...place, seat: 0 }, { type: 'roll' }, { type: 'pass', die: 0 }, { type: 'reroll', dice: EVIL }, { type: 'reroll', dice: [9] }, { type: 'reroll', dice: [0, 0] }, { type: 'reroll', dice: [EVIL] }, { type: 'reroll' }, { type: '__proto__' }, { type: 'reroll', dice: [{ valueOf: 0 }] }]) api.dispatch(a);
     }, EVIL);
     await r.host.waitForTimeout(900);
     assert.equal(await state(), before, 'none of it counts: it is the pilot\'s turn');

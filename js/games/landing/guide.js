@@ -1,7 +1,7 @@
 // The pages of "How to play": one for each instrument, drawn with the instruments themselves. What changes on a page swings from its
 // old place to the new one again and again (.lp-g-was, .lp-g-dash, .lp-g-go in style.css); without motion the new place is what you see.
 import { arrow, cross, frame, label, picture, pointer, tick } from '../../core/guide-art.js';
-import { CLOUDS, TILT_STEP, airportSVG, axisDialSVG, cupSVG, fanSVG, gearSVG, leverSVG, pipsSVG, planeTopSVG, polar, rerollSVG, speedAngle, speedDialSVG, speedMarks, towerSVG, wavesSVG, wingSVG, yokeSVG } from './art.js';
+import { CLOUDS, TILT_STEP, airportSVG, axisDialSVG, cupSVG, curveSVG, fanSVG, gearSVG, leverSVG, pipsSVG, planeTopSVG, polar, rerollSVG, skyDieSVG, speedAngle, speedDialSVG, speedMarks, towerSVG, wavesSVG, wingSVG, yokeSVG } from './art.js';
 
 const PANEL = '#1b2236', AMBER = '#ffc65c', PAPER = '#f5f0e6', INK = '#1a1c27';
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -16,8 +16,8 @@ const plate = (x, y, w, h, r = 14) => `<rect x="${x}" y="${y}" width="${w}" heig
 /** Another plane, with its middle at x, y. */
 const plane = (x, y, size, color = PAPER) => `<g color="${color}">${put(planeTopSVG, x - size / 2, y - size / 2, size / 24)}</g>`;
 
-/** A die as it lies in the tray, `s` wide. 0 is a die that shows nothing. */
-const die = (x, y, s, value, role = 'pilot') => `<g class="lp-cut is-${role}" transform="translate(${r1(x)} ${r1(y)}) scale(${s / 100})"><rect class="top" x="1.500" y="1.500" width="97" height="97" rx="20"/>${value ? pipsSVG(value) : ''}</g>`;
+/** A die as it lies in the tray, `s` wide. 0 is a die that shows nothing, and the traffic die ('sky') shows its plane then. */
+const die = (x, y, s, value, role = 'pilot') => `<g class="lp-cut is-${role}" transform="translate(${r1(x)} ${r1(y)}) scale(${s / 100})"><rect class="top" x="1.500" y="1.500" width="97" height="97" rx="20"/>${value ? pipsSVG(value) : role === 'sky' ? put(skyDieSVG.replace('<svg', '<svg class=""'), 0, 0) : ''}</g>`;
 
 /** A slot, `s` wide: with the numbers it takes, or its switch once that is on, or the die that lies in it. `sign`: a drawing on 100 x 100. */
 function slot(x, y, s, { role = 'pilot', takes = '', on = false, value = 0, sign = '' } = {}) {
@@ -27,8 +27,8 @@ function slot(x, y, s, { role = 'pilot', takes = '', on = false, value = 0, sign
 }
 
 const swing = (to, from) => `lp-g-was" ${css({ transform: to, '--was': from })}`;
-function axis(x, y, k, tilt, was = tilt) {
-  return put(axisDialSVG(), x, y, k).replace('class="pointer"', `class="pointer ${swing(`rotate(${tilt * TILT_STEP}deg)`, `rotate(${was * TILT_STEP}deg)`)}`).replace('class="ball"', `class="ball ${swing(`rotate(${-tilt * 11}deg)`, `rotate(${-was * 11}deg)`)}`);
+function axis(x, y, k, tilt, was = tilt, curve = null) {
+  return put(axisDialSVG(), x, y, k).replace(/data-tilt="(-?\d)"/g, (all, t) => `${all} data-sign="${!curve ? 'line' : curve.includes(Number(t)) ? 'go' : 'no'}"`).replace('class="pointer"', `class="pointer ${swing(`rotate(${tilt * TILT_STEP}deg)`, `rotate(${was * TILT_STEP}deg)`)}`).replace('class="ball"', `class="ball ${swing(`rotate(${-tilt * 11}deg)`, `rotate(${-was * 11}deg)`)}`);
 }
 /** The speed dial with this many switches on, and how it was just before. `final`: as it looks in the last round. `small`: without numbers. */
 function dial(x, y, k, now, was = now) {
@@ -70,12 +70,13 @@ export default [
       ${strip(136, 232, 336, 34, Array(8).fill(0), { airport: 6 })}${cross(451, 249, .8)}${arrow(292, 58, 396, 191)}<g class="lp-g-go" style="--to:translate(120px,152px)"><g transform="rotate(52 276 37)">${plane(276, 37, 50, '#fff')}</g></g>`),
   },
   {
-    title: 'Roll, then take turns',
-    text: 'Each round you both roll four dice in secret. Then take turns: drag one onto a slot in your colour with its number, or click the slot.',
+    title: 'Plan, roll, be silent',
+    text: 'First plan together, without a word about dice. Then roll, be silent for the round, and take turns: drag a die onto a slot of your colour, or click it.',
     art: () => picture(`${plate(10, 8, 300, 128)}${plate(320, 8, 150, 128)}${label(26, 30, 'Pilot', { anchor: 'start' })}${label(336, 30, 'Co-pilot', { anchor: 'start' })}
       ${each(['1 2', '3 4', '5 6'], (takes, i) => slot(24 + i * 72, 52, 60, { takes }))}${slot(240, 52, 60)}${label(270, 90, 'any', { color: '#aab3d2' })}${slot(334, 52, 56, { role: 'copilot', takes: '2 3' })}${slot(402, 52, 56, { role: 'copilot', takes: '4 5' })}
       <rect x="10" y="150" width="300" height="112" rx="18" fill="#1c1a1d" stroke="${AMBER}" stroke-width="3" stroke-opacity=".8"/><rect x="320" y="150" width="150" height="112" rx="18" fill="#10151f" stroke="#35405f" stroke-width="3"/>
-      ${each([6, 1, 4], (v, i) => die(100 + i * 69, 179, 54, v))}${each([0, 1, 2, 3], (i) => die(345 + (i % 2) * 64, 164.5 + Math.floor(i / 2) * 47, 36, 0, 'copilot'))}
+      ${each([6, 1, 4], (v, i) => die(100 + i * 69, 179, 54, v))}${each([0, 1, 2, 3], (i) => die(334 + i * 32, 214, 28, 0, 'copilot'))}
+      <g transform="translate(395 180)"><path d="M-30 -20h60a9 9 0 0 1 9 9v20a9 9 0 0 1 -9 9h-34l-13 12v-12h-13a9 9 0 0 1 -9 -9v-20a9 9 0 0 1 9 -9z" fill="${PAPER}"/><g fill="${INK}"><circle cx="-15" r="4.500"/><circle r="4.500"/><circle cx="15" r="4.500"/></g>${cross(0, 0, 1.5)}</g>
       <rect x="20" y="170" width="72" height="72" rx="19" fill="none" stroke="${AMBER}" stroke-width="4"/>${arrow(64, 164, 116, 116, { bend: -.2 })}<g class="lp-g-go" style="--to:translate(83.100px,-75.700px) scale(.7655)">${die(27, 177, 58, 3)}</g>${pointer(150, 98)}`, PANEL),
   },
   {
@@ -108,7 +109,7 @@ export default [
   },
   {
     title: 'Coffee and rerolls',
-    text: 'Any die makes a coffee you both can use: each changes a die by one as it is placed. A reroll lets you both roll dice you still hold again.',
+    text: 'Any die makes a coffee for either of you: it changes a die by one. A reroll lets you both roll any dice you still hold again, once.',
     art: () => picture(`${plate(8, 10, 226, 250, 18)}${plate(246, 10, 226, 250, 18)}
       ${slot(28, 22, 66, { role: 'both', value: 2 })}${arrow(108, 56, 146, 56)}${put(cupSVG, 158, 22, 2.5, 'is-full')}
       ${die(28, 117, 62, 4)}${each(['−', '+'], (sign, i) => `<rect x="${23 + i * 37}" y="194" width="35" height="34" rx="9" fill="#3d4a72"/><text x="${40.5 + i * 37}" y="219" text-anchor="middle" font-size="26" font-weight="700" fill="${PAPER}">${sign}</text>`)}${arrow(106, 148, 142, 148)}${put(cupSVG, 104, 92, 1.7, 'is-full')}${die(154, 117, 62, 5)}${pointer(86, 219)}
@@ -116,21 +117,25 @@ export default [
       ${die(268, 151, 62, 1)}${arrow(346, 182, 380, 182)}${die(390, 151, 62, 6)}`, PANEL),
   },
   {
-    title: 'Brakes',
-    text: 'In the last round the plane stays put, and your speed has to be lower than the red marker. Each brake moves it up, from left to right.',
-    art: () => picture(`${plate(8, 10, 212, 118)}${label(114, 36, 'Brakes')}${each(['2', '4', '6'], (takes, i) => slot(20 + i * 65, 58, 58, { takes, on: i < 2 }))}
-      ${plate(8, 142, 212, 118)}${die(28, 172, 58, 1)}${label(104, 211, '+', { size: 30 })}${die(122, 172, 58, 2, 'copilot')}${dial(352, 137, 1.48, { brakes: 2, speed: 3, final: true }, { brakes: 1 })}`, PANEL),
+    title: 'Traffic and curves',
+    text: 'A die on your space brings a new plane each round you start there. Fly on from a curve only with the axis on one of its arrows.',
+    art() {
+      const go = [-1, 0], c = 92, sign = (x, y, k) => `<g transform="translate(${x} ${y}) scale(${k})">${put(curveSVG(go), 0, 0)}</g>`;
+      return picture(`${strip(10, 12, 460, 82, [0, 1, 0, 0, 0], { size: 40 })}${die(40, 20, 26, 0, 'sky')}${sign(294, 74, 1.2)}
+        ${die(62, 138, 84, 3, 'sky')}${arrow(156, 168, 238, 100, { bend: .2 })}<g class="lp-g-pop" style="--i:1">${plane(10 + c * 2.5 + 4, 57, 40)}</g>
+        ${plate(268, 106, 202, 156, 18)}${axis(360, 184, 1.2, -1, 2, go)}${tick(446, 130)}`, PANEL);
+    },
   },
   {
     title: 'Safe landing',
-    text: 'You land when gear and flaps are all green, no other plane is left, the axis is level and your speed is low enough. Anything less is a crash.',
+    text: 'In the last round the brakes must hold: up to speed 2, 4 or 6. Gear and flaps must be out, the axis level and no plane left.',
     art() {
-      const tiles = {
-        Gear: `<g class="lp-status is-out">${put(gearSVG, 27, 6, 1.5).replaceAll('class="leg"', 'class="leg is-down"')}</g>`, Flaps: `<g class="lp-status is-out">${put(wingSVG, 8, 18, 1.08).replace('class="flap"', `class="flap" ${css({ transform: 'rotate(44deg)' })}`)}</g>`,
-        'No planes': put(airportSVG, 31, 16, 2.2), Axis: axis(75, 49, .74, 0), Speed: dial(75, 49, .64, { brakes: 3, speed: 3.5, final: true, small: true }),
-      };
-      return picture(`${each(Object.entries(tiles), ([name, body], i) => { const x = 8 + (i % 3) * 157, y = 8 + Math.floor(i / 3) * 130; return `${plate(x, y, 150, 124)}<g transform="translate(${x} ${y})">${body}${label(75, 114, name)}<g class="lp-g-pop" style="--i:${i}">${tick(131, 20, .8)}</g></g>`; })}
-        <rect x="322" y="138" width="150" height="124" rx="14" fill="${AMBER}"/><g transform="rotate(8 397 200)">${plane(397, 200, 98, INK)}</g>`, PANEL);
+      const tiles = [
+        `<g class="lp-status is-out">${put(gearSVG, 8, 2, .88).replaceAll('class="leg"', 'class="leg is-down"')}</g>`, `<g class="lp-status is-out">${put(wingSVG, 2, 10, .62).replace('class="flap"', `class="flap" ${css({ transform: 'rotate(44deg)' })}`)}</g>`,
+        put(airportSVG, 6, 5, 1.62), axis(38, 28, .44, 0),
+      ];
+      return picture(`${plate(8, 10, 212, 118)}${label(114, 36, 'Brakes')}${each(['2', '4', '6'], (takes, i) => slot(20 + i * 65, 58, 58, { takes, on: i < 2 }))}${dial(352, 137, 1.48, { brakes: 2, speed: 4, final: true }, { brakes: 1 })}
+        ${each(tiles, (body, i) => { const x = 8 + (i % 2) * 109, y = 138 + Math.floor(i / 2) * 64; return `${plate(x, y, 103, 58, 11)}<g transform="translate(${x} ${y})">${body}<g class="lp-g-pop" style="--i:${i}">${tick(84, 29, .8)}</g></g>`; })}`, PANEL);
     },
   },
 ];

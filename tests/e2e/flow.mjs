@@ -385,13 +385,14 @@ const scenarios = {
     const { pilot } = s;
     while (!s.over) {
       const { seat, action } = crew(s), me = g.both[seat], { n } = s.last;
-      await awake(g.both[s.phase === 'roll' ? seat : s.turn]);
-      if (action.type !== 'roll') await me.click(`die-${action.die}`);
+      await awake(g.both[s.phase === 'roll' ? seat : s.asked ?? s.turn]);
+      if (action.type === 'reroll') { if (s.asked === null) await me.click('reroll'); for (const die of action.dice) await me.click(`die-${die}`); }
       if (action.type === 'place') {
+        await me.click(`die-${action.die}`);
         const { value } = s.dice[seat].find((d) => d.id === action.die);
         for (let i = Math.abs(action.value - value); i > 0; i--) await me.click(action.value > value ? 'more' : 'less');
       }
-      await me.click(action.type === 'place' ? `slot-${action.slot}` : action.type);
+      await me.click(action.type === 'place' ? `slot-${action.slot}` : action.type === 'reroll' ? 'again' : 'roll');
       s = await cockpit(n + 1);
       assert.deepEqual([s.last.type, s.last.seat, s.last.n], [action.type, seat, n + 1]);
       if (reloads < 2 && s.phase === 'place' && s.dice.flat().length === 5) {

@@ -1,22 +1,15 @@
 // Land the Plane, pure rules. A pilot and a co-pilot share one cockpit: each rolls four dice in secret, then they take turns
 // putting one die on the panel. Seven rounds take them from 6000 ft down to the runway.
 import { createRng } from '../../core/rng.js';
+import { DEFAULT_FLIGHT, FLIGHTS, REROLLS_AT } from './flights.js';
 
+export { DEFAULT_FLIGHT, FLIGHTS };
 export const LAST_ROUND = 6; // rounds 0 to 6; the altitude in thousands of feet is LAST_ROUND - round
 export const DICE = 4;
 export const MAX_COFFEE = 3;
 export const MAX_TILT = 2; // one mark further and the plane rolls over
-
-/**
- * Airports are this game's own. `traffic` counts the other planes in each space, from where we start to the airport itself.
- * `rerolls` lists the altitudes (in thousands of feet) that bring a reroll.
- */
-export const AIRPORTS = {
-  lantern: { name: 'Lantern Bay', traffic: [0, 1, 0, 2, 1, 2, 1], rerolls: [6, 2] },
-  juniper: { name: 'Juniper Pass', traffic: [0, 1, 1, 2, 1, 2, 2, 1, 2], rerolls: [6] },
-  thimble: { name: 'Cape Thimble', traffic: [0, 2, 3, 2, 3, 3], rerolls: [5] },
-};
-export const DEFAULT_AIRPORT = 'lantern';
+export const MAX_PLANES = 12; // as many as there are: when all of them are on the approach, no other one comes
+export const TRAFFIC_DIE = Object.freeze([2, 3, 3, 4, 4, 5]);
 
 /** Every place a die can go. `takes` is null for any number. Flaps and brakes go in the order of `step`. */
 const slot = (kind, role, takes = null, step = 0) => Object.freeze({ kind, role, takes, step });
@@ -34,19 +27,18 @@ export const SLOTS = Object.freeze({
 // ---------------------------------------------------------------- setup
 
 export function setup({ seed, options, startingSeat } = {}) {
-  const airport = typeof options?.airport === 'string' && Object.hasOwn(AIRPORTS, options.airport) ? options.airport : DEFAULT_AIRPORT;
+  const flight = typeof options?.flight === 'string' && Object.hasOwn(FLIGHTS, options.flight) ? options.flight : DEFAULT_FLIGHT;
   const pilot = startingSeat === 1 ? 1 : 0;
-  return {
+  return newTraffic({
     seed: String(seed), // hidden: every roll comes from it
-    airport,
+    flight,
     pilot,           // the seat that flies; the pilot also starts, so roles swap with each rematch
     round: 0,
     phase: 'roll',   // 'roll' until both have rolled, then 'place'
     turn: pilot,
     rolled: [false, false],
-    dice: [[], []],  // unplaced dice, { id, value }: hidden from the partner
-    times: [Array(DICE).fill(0), Array(DICE).fill(0)], // how often each die was rolled again this round
-    again: [[], []], // ids of the dice each player may still roll again on the reroll that was used
+    dice: [[], []],  // unplaced dice, { id, value, n }: hidden from the partner. `n` counts how often it was rolled again this round
+    asked: null,     // the seat that still has to say which dice it rolls again, after the partner used a reroll
     placed: {},      // slot -> { seat, die, value }; a player's dice stay on the panel until they pick them up to roll
     tilt: 0,         // marks towards the co-pilot (positive) or the pilot (negative)
     speed: null,     // sum of this round's engines
@@ -54,12 +46,27 @@ export function setup({ seed, options, startingSeat } = {}) {
     flaps: 0,
     brakes: 0,
     coffee: 0,
-    rerolls: AIRPORTS[airport].rerolls.includes(LAST_ROUND) ? 1 : 0,
-    traffic: AIRPORTS[airport].traffic.slice(),
+    rerolls: rerollAt(flight, 0),
+    traffic: FLIGHTS[flight].spaces.map((space) => space.planes),
+    arrivals: [],    // the traffic dice of this round, { value, space }: where each new plane went, null when there was none left
     pos: 0,          // our space on the approach
     over: null,      // { won, reason }
     last: { n: 0, type: 'setup' },
-  };
+  });
+}
+
+const rerollAt = (flight, round) => (REROLLS_AT[FLIGHTS[flight].level].includes(LAST_ROUND - round) ? 1 : 0);
+
+/** A round begins: the traffic die falls once for each of its signs on our space. The new plane comes in that many spaces ahead, ours being the first. */
+function newTraffic(state) {
+  const traffic = state.traffic.slice(), airport = traffic.length - 1;
+  const rng = createRng(`landing:${state.seed}:${state.round}:traffic`);
+  const arrivals = Array.from({ length: spaceOf(state).dice }, () => {
+    const value = rng.pick(TRAFFIC_DIE), space = traffic.reduce((a, b) => a + b) < MAX_PLANES ? Math.min(state.pos + value - 1, airport) : null;
+    if (space !== null) traffic[space]++;
+    return { value, space };
+  });
+  return { ...state, traffic, arrivals };
 }
 
 // ---------------------------------------------------------------- questions about a position
@@ -71,28 +78,31 @@ export const seatOf = (state, role) => (role === 'pilot' ? state.pilot : 1 - sta
 export const starterOf = (state, round = state.round) => (round % 2 ? 1 - state.pilot : state.pilot);
 export const altitude = (state) => LAST_ROUND - state.round;
 export const airportSpace = (state) => state.traffic.length - 1;
+/** What is printed on a space of the approach: { planes, dice, curve }. */
+export const spaceOf = (state, pos = state.pos) => FLIGHTS[state.flight].spaces[pos];
 
 /** Up to this speed the plane stays where it is. Every landing gear switch raises it. */
 export const holdUpTo = (state) => 4 + state.gear.filter(Boolean).length;
 /** Up to this speed it moves one space, above it two. Every flap raises it. */
 export const oneUpTo = (state) => 8 + state.flaps;
 export const spacesFor = (state, speed) => (speed > oneUpTo(state) ? 2 : speed > holdUpTo(state) ? 1 : 0);
-/** On the runway the speed has to be lower than this. */
-export const brakePower = (state) => state.brakes * 2;
+/** On the runway the plane stops up to this speed. Without a brake it never does. */
+export const stopUpTo = (state) => state.brakes * 2;
 
 /** Would this slot take that number from this player right now? Whose turn it is does not matter here. */
 export function accepts(state, seat, id, value) {
   if (typeof id !== 'string' || !Object.hasOwn(SLOTS, id) || !Number.isInteger(value) || value < 1 || value > 6) return false;
   const { kind, role, takes, step } = SLOTS[id];
   if (Object.hasOwn(state.placed, id) || (role && role !== roleOf(state, seat)) || (takes && !takes.includes(value))) return false;
-  // A switch that is already on still takes a matching die; nothing happens then.
-  return kind === 'flaps' || kind === 'brakes' ? step <= state[kind] : true;
+  // Gear and flaps that are already out still take a matching die, and nothing happens then. A brake does not.
+  return kind === 'flaps' ? step <= state.flaps : kind === 'brakes' ? step === state.brakes : true;
 }
 
 // ---------------------------------------------------------------- actions
-// { type: 'roll' }                                  my four dice, once per round
-// { type: 'place', die: id, slot, value }           value differs from the die by one for each coffee spent
-// { type: 'reroll', die: id }                       the first one uses a token, then both may roll each unplaced die again once
+// { type: 'roll' }                          my four dice, once per round
+// { type: 'place', die: id, slot, value }   value differs from the die by one for each coffee spent
+// { type: 'reroll', dice: [ids] }           uses a reroll and rolls these dice again, in one go. It may be anybody's turn. Then the partner answers with
+//                                           the same action, for any of their own dice or none, and nobody places a die before that
 // There is no pass: with four dice each, some slot of your own always takes the one you hold.
 
 export function reduce(state, action, ctx) {
@@ -101,7 +111,7 @@ export function reduce(state, action, ctx) {
   switch (action.type) {
     case 'roll': return roll(state, seat);
     case 'place': return place(state, seat, action);
-    case 'reroll': return reroll(state, seat, action.die);
+    case 'reroll': return reroll(state, seat, action.dice);
     default: return state;
   }
 }
@@ -118,31 +128,27 @@ function roll(state, seat) {
     ...state,
     rolled,
     phase: rolled[0] && rolled[1] ? 'place' : 'roll',
-    dice: swap(state.dice, seat, Array.from({ length: DICE }, (_, id) => ({ id, value: throwDie(state, seat, id, 0) }))),
+    dice: swap(state.dice, seat, Array.from({ length: DICE }, (_, id) => ({ id, value: throwDie(state, seat, id, 0), n: 0 }))),
     placed: Object.fromEntries(Object.entries(state.placed).filter(([, d]) => d.seat !== seat)),
     speed: null,
   }, { type: 'roll', seat });
 }
 
-function reroll(state, seat, id) {
-  const own = state.dice[seat].find((d) => d.id === id);
-  if (state.phase !== 'place' || !own) return state;
-  const free = state.again[seat].includes(id);
-  if (!free && state.rerolls < 1) return state;
-  const again = free ? state.again : state.dice.map((dice) => dice.map((d) => d.id));
-  const times = state.times[seat][id] + 1;
-  const value = throwDie(state, seat, id, times);
+function reroll(state, seat, ids) {
+  const own = state.dice[seat], other = 1 - seat, answer = state.asked === seat, theirs = state.dice[other].length;
+  if (state.phase !== 'place' || (!answer && (state.asked !== null || state.rerolls < 1))) return state;
+  if (!Array.isArray(ids) || new Set(ids).size !== ids.length || !ids.every((id) => own.some((d) => d.id === id))) return state;
+  if (!answer && !ids.length && !theirs) return state; // nobody would roll anything
   return commit({
     ...state,
-    rerolls: state.rerolls - (free ? 0 : 1),
-    again: swap(again, seat, again[seat].filter((x) => x !== id)),
-    times: swap(state.times, seat, swap(state.times[seat], id, times)),
-    dice: swap(state.dice, seat, state.dice[seat].map((d) => (d.id === id ? { id, value } : d))),
-  }, { type: 'reroll', seat, die: id, used: !free });
+    rerolls: state.rerolls - (answer ? 0 : 1),
+    asked: !answer && theirs ? other : null,
+    dice: swap(state.dice, seat, own.map((d) => (ids.includes(d.id) ? { id: d.id, value: throwDie(state, seat, d.id, d.n + 1), n: d.n + 1 } : d))),
+  }, { type: 'reroll', seat, count: ids.length, used: !answer });
 }
 
 function place(state, seat, { die, slot: id, value }) {
-  if (state.phase !== 'place' || state.turn !== seat) return state;
+  if (state.phase !== 'place' || state.turn !== seat || state.asked !== null) return state;
   const own = state.dice[seat].find((d) => d.id === die);
   if (!own || !accepts(state, seat, id, value)) return state;
   const cups = Math.abs(value - own.value);
@@ -150,7 +156,6 @@ function place(state, seat, { die, slot: id, value }) {
   const next = {
     ...state,
     dice: swap(state.dice, seat, state.dice[seat].filter((d) => d.id !== die)),
-    again: swap(state.again, seat, []), // placing a die ends the chance to roll the others again
     placed: { ...state.placed, [id]: { seat, die, value } },
     coffee: state.coffee - cups,
   };
@@ -172,10 +177,12 @@ const EFFECTS = {
     const p = state.placed['engine-p'], c = state.placed['engine-c'];
     if (!p || !c) return {};
     const speed = p.value + c.value;
-    if (state.round === LAST_ROUND) return { changes: { speed, ...(speed < brakePower(state) ? {} : crash('overrun')) }, speed, moved: 0 };
+    if (state.round === LAST_ROUND) return { changes: { speed, ...(speed > stopUpTo(state) ? crash('overrun') : {}) }, speed, moved: 0 };
     let { pos } = state, end = {};
-    for (let left = spacesFor(state, speed); left > 0 && !end.over; left--) {
-      if (state.traffic[pos] > 0) end = crash('collision');
+    for (let left = spacesFor(state, speed); left > 0 && !end.over; left--) { // a space is only left when nothing there forbids it
+      const { curve } = spaceOf(state, pos);
+      if (curve && !curve.includes(state.tilt)) end = crash('curve');
+      else if (state.traffic[pos] > 0) end = crash('collision');
       else if (pos === airportSpace(state)) end = crash('overshoot');
       else pos++;
     }
@@ -188,7 +195,7 @@ const EFFECTS = {
   },
   gear: (state, value, { step }) => (state.gear[step] ? { on: false } : { changes: { gear: state.gear.map((on, i) => on || i === step) }, on: true }),
   flaps: (state, value, { step }) => (step < state.flaps ? { on: false } : { changes: { flaps: step + 1 }, on: true }),
-  brakes: (state, value, { step }) => (step < state.brakes ? { on: false } : { changes: { brakes: step + 1 }, on: true }),
+  brakes: (state) => ({ changes: { brakes: state.brakes + 1 }, on: true }),
   coffee: (state) => (state.coffee < MAX_COFFEE ? { changes: { coffee: state.coffee + 1 }, on: true } : { on: false }),
 };
 
@@ -212,11 +219,10 @@ function endRound(state) {
     phase: 'roll',
     turn: starterOf(state, round),
     rolled: [false, false],
-    times: state.times.map((t) => t.map(() => 0)),
-    again: [[], []],
-    rerolls: state.rerolls + (AIRPORTS[state.airport].rerolls.includes(LAST_ROUND - round) ? 1 : 0),
+    rerolls: state.rerolls + rerollAt(state.flight, round),
+    arrivals: [],
   };
-  return round === LAST_ROUND && next.pos !== airportSpace(next) ? { ...next, ...crash('short') } : next;
+  return round === LAST_ROUND && next.pos !== airportSpace(next) ? { ...next, ...crash('short') } : newTraffic(next);
 }
 
 /** The speed was already compared with the brakes when the second engine die was placed. */
@@ -236,14 +242,14 @@ export const isOver = (state) => !!state?.over;
 export function view(state, seat) {
   return {
     seat,
-    airport: state.airport,
+    flight: state.flight,
     pilot: state.pilot,
     round: state.round,
     phase: state.phase,
     turn: state.turn,
     rolled: state.rolled,
     dice: state.dice.map((dice, s) => (s === seat ? dice : dice.map(({ id }) => ({ id })))),
-    again: state.again,
+    asked: state.asked,
     placed: state.placed,
     tilt: state.tilt,
     speed: state.speed,
@@ -253,6 +259,7 @@ export function view(state, seat) {
     coffee: state.coffee,
     rerolls: state.rerolls,
     traffic: state.traffic,
+    arrivals: state.arrivals,
     pos: state.pos,
     over: state.over,
     last: state.last,
