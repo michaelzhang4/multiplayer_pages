@@ -30,6 +30,20 @@ export const skyDieSVG = '<svg viewBox="0 0 100 100" aria-hidden="true"><path tr
 /** The five positions of the axis from left to right: an arrow where this curve lets the plane go on, a cross where it does not. */
 export const curveSVG = (allowed) => `<svg class="lp-curve" viewBox="0 0 60 12" aria-hidden="true">${[-2, -1, 0, 1, 2].map((t) => { const x = 30 + t * 12; return allowed.includes(t) ? `<path class="go" d="M${x} 1l5.200 9.500h-10.400z"/>` : `<path class="no" d="M${x - 2.6} 3.700l5.200 5.200M${x + 2.6} 3.700l-5.200 5.200"/>`; }).join('')}</svg>`;
 
+/** What leaks out of the tank. */
+export const dropSVG = '<svg class="lp-leak" viewBox="0 0 40 40" aria-hidden="true"><path class="tank" d="M7 4h26v9a4 4 0 0 1-4 4h-6.500M7 4v9a4 4 0 0 0 4 4h6"/><path class="drip" d="M20 14c3.600 5 6 8.300 6 12.200a6 6 0 0 1-12 0C14 22.300 16.400 19 20 14z"/><path class="puddle" d="M9 37h22"/></svg>';
+
+/** The ability cards: what it takes, and what comes of it. */
+const PAIR = (sign) => `<rect x="2.500" y="2.500" width="7" height="7" rx="1.900"/><rect x="14.500" y="2.500" width="7" height="7" rx="1.900"/><path d="${sign}"/>`, icon = (body) => `<svg class="lp-ability__icon" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+export const CARD_ICONS = {
+  anticipation: icon('<rect x="3" y="9.500" width="11.500" height="11.500" rx="3"/><circle class="full" cx="8.750" cy="15.250" r="1.900"/><path d="M10 4.700a8.300 8.300 0 0 1 10 7.600M22.500 9.300l-2.500 3.300-3.300-2.400"/>'),
+  adaptation: icon('<rect x="7.200" y="7.200" width="9.600" height="9.600" rx="2.600"/><circle class="full" cx="12" cy="12" r="1.700"/><path d="M3.300 19V6M1 8.500L3.300 6l2.300 2.500M20.700 5v13M18.400 15.500l2.300 2.500 2.300-2.500"/>'),
+  mastery: icon(`${PAIR('M11 4.800h2M11 7.200h2')}<path d="M16.300 18.400a4.500 4.500 0 1 1-1.500-4.200M15.600 11.700v3h-3"/>`),
+  synchronisation: icon(`${PAIR('M10.700 6h2.600M12 4.700v2.600')}<rect class="full" x="7" y="12.500" width="10" height="10" rx="2.600"/><path class="cut" d="M9.600 20l1.800-2.300-2-.9M14.700 14.800l-3.300 2.900.5 2.600M14.700 14.800l-1.800 3.600"/>`),
+  together: icon('<rect x="2" y="8.200" width="7.600" height="7.600" rx="2"/><rect class="full" x="14.400" y="8.200" width="7.600" height="7.600" rx="2"/><path d="M6 5.200c3.200-3 8.800-3 12 0M18.300 2v3.400h-3.400M18 18.800c-3.200 3-8.800 3-12 0M5.700 22v-3.400h3.400"/>'),
+  control: icon(`${PAIR('M11 4.800h2M11 7.200h2')}<path d="M6.500 13.500h9v4a4 4 0 0 1-4 4h-1a4 4 0 0 1-4-4zM15.500 14.700h1.200a1.900 1.900 0 0 1 0 3.800h-1.300"/>`),
+};
+
 // ---------------------------------------------------------------- behind the wells
 
 /** Control yoke: the axis wells sit between its horns. */
@@ -79,10 +93,10 @@ const FROM = speedAngle(1.5), TO = speedAngle(12.5);
 
 /** Where everything on the speed dial belongs: the zones as CSS for their dashes, the markers and the needle in degrees. */
 export function speedMarks({ hold, one, stop, speed }) {
-  const brake = stop ? stop + .5 : 1.5, dash = (from, to) => ({ strokeDasharray: `${Math.max(to - from, 0)} 40`, strokeDashoffset: `${1.5 - from}` });
+  const brake = stop ? stop + .5 : 1.5, to = speed === null ? .6 : Math.min(13, Math.max(1, speed)), dash = (from, to) => ({ strokeDasharray: `${Math.max(to - from, 0)} 40`, strokeDashoffset: `${1.5 - from}` });
   return {
     zones: { one: dash(hold + .5, one + .5), two: dash(one + .5, 12.5), safe: dash(1.5, brake), over: dash(brake, 12.5) },
-    turns: { 'bug--gear': speedAngle(hold + .5), 'bug--flaps': speedAngle(one + .5), 'bug--brakes': speedAngle(brake), needle: speedAngle(speed ?? .6) },
+    turns: { 'bug--gear': speedAngle(hold + .5), 'bug--flaps': speedAngle(one + .5), 'bug--brakes': speedAngle(brake), needle: speedAngle(to) }, // with the wind, a speed can lie beside the scale
   };
 }
 
@@ -119,6 +133,7 @@ export const terminalSVG = (name) => `<path class="wall" d="M-62 0v-15q31 -9 62 
 export const towerSVG = '<path class="wall" d="M-3.200 0L-2.400 -34h4.800L3.200 0z"/><path class="wall" d="M-7 -34h14l1.500 3h-17z"/><path class="lit" d="M-7.500 -42.500h15L6.500 -34.500h-13z"/><path class="wall" d="M-8.500 -45h17v2.800h-17zM-.5 -54h1v9h-1z"/><g class="beacon"><circle class="halo red" cy="-54.500" r="4.500"/><circle class="red" cy="-54.500" r="1.400"/></g>';
 export const hangarSVG = '<path class="wall" d="M-20 0v-9q20 -13 40 0V0z"/><path class="lit" d="M-13 0v-7.500h26V0z"/><path class="wall" d="M-7 0v-7.500h1.400V0zM5.600 0v-7.500H7V0z"/>';
 export const lighthouseSVG = '<path class="wall" d="M-26 0q8 -9 20 -9h16q12 1 18 9z"/><path class="pale" d="M-4 -8L-2.600 -38h5.200L4 -8z"/><path class="band" d="M-3.500 -18h7l-.4 -7h-6.200zM-2.900 -31h5.800l-.3 -5h-5.200z"/><path class="lit" d="M-2.600 -44h5.200v6h-5.200z"/><path class="wall" d="M-3.600 -44L0 -48.500 3.600 -44zM-3.800 -38h7.600v1.300h-7.600z"/>';
+export const twinsSVG = `<path class="wall" d="M-9 0V-60L-6 -78L-3 -60V0zM3 0V-60L6 -78L9 -60V0zM-3 -36H3v3H-3z"/><g class="lit">${windows(-7.600, -56, 2, 7, 2.300, 7.500, 1.200, 3.600, [3, 8])}${windows(4.400, -56, 2, 7, 2.300, 7.500, 1.200, 3.600, [5, 10])}</g>`;
 export const pineSVG = '<path class="tree" d="M0 -15l4 7h-2l3.500 6H.7V0H-.7v-2h-4.800l3.500 -6h-2z"/>';
 export const boatSVG = '<path class="wall" d="M-9 -2.500h18L6.500 1h-13z"/><path class="wall" d="M-3 -6h6v3.500h-6z"/><rect class="lit" x="-2" y="-5.300" width="4" height="1.700"/><path class="wall" d="M-.3 -12h.6v6h-.6z"/><circle class="halo white" cy="-12.500" r="2.500"/><circle class="white" cy="-12.500" r=".8"/>';
 

@@ -1,7 +1,7 @@
 // The pages of "How to play": one for each instrument, drawn with the instruments themselves. What changes on a page swings from its
 // old place to the new one again and again (.lp-g-was, .lp-g-dash, .lp-g-go in style.css); without motion the new place is what you see.
 import { arrow, cross, frame, label, picture, pointer, tick } from '../../core/guide-art.js';
-import { CLOUDS, TILT_STEP, airportSVG, axisDialSVG, cupSVG, curveSVG, fanSVG, gearSVG, leverSVG, pipsSVG, planeTopSVG, polar, rerollSVG, skyDieSVG, speedAngle, speedDialSVG, speedMarks, towerSVG, wavesSVG, wingSVG, yokeSVG } from './art.js';
+import { CARD_ICONS, CLOUDS, TILT_STEP, airportSVG, axisDialSVG, cupSVG, curveSVG, dropSVG, fanSVG, gearSVG, leverSVG, pipsSVG, planeTopSVG, polar, rerollSVG, skyDieSVG, speedAngle, speedDialSVG, speedMarks, towerSVG, wavesSVG, wingSVG, yokeSVG } from './art.js';
 
 const PANEL = '#1b2236', AMBER = '#ffc65c', PAPER = '#f5f0e6', INK = '#1a1c27';
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -117,16 +117,6 @@ export default [
       ${die(268, 151, 62, 1)}${arrow(346, 182, 380, 182)}${die(390, 151, 62, 6)}`, PANEL),
   },
   {
-    title: 'Traffic and curves',
-    text: 'A die on your space brings a new plane each round you start there. Fly on from a curve only with the axis on one of its arrows.',
-    art() {
-      const go = [-1, 0], c = 92, sign = (x, y, k) => `<g transform="translate(${x} ${y}) scale(${k})">${put(curveSVG(go), 0, 0)}</g>`;
-      return picture(`${strip(10, 12, 460, 82, [0, 1, 0, 0, 0], { size: 40 })}${die(40, 20, 26, 0, 'sky')}${sign(294, 74, 1.2)}
-        ${die(62, 138, 84, 3, 'sky')}${arrow(156, 168, 238, 100, { bend: .2 })}<g class="lp-g-pop" style="--i:1">${plane(10 + c * 2.5 + 4, 57, 40)}</g>
-        ${plate(268, 106, 202, 156, 18)}${axis(360, 184, 1.2, -1, 2, go)}${tick(446, 130)}`, PANEL);
-    },
-  },
-  {
     title: 'Safe landing',
     text: 'In the last round the brakes must hold: up to speed 2, 4 or 6. Gear and flaps must be out, the axis level and no plane left.',
     art() {
@@ -136,6 +126,25 @@ export default [
       ];
       return picture(`${plate(8, 10, 212, 118)}${label(114, 36, 'Brakes')}${each(['2', '4', '6'], (takes, i) => slot(20 + i * 65, 58, 58, { takes, on: i < 2 }))}${dial(352, 137, 1.48, { brakes: 2, speed: 4, final: true }, { brakes: 1 })}
         ${each(tiles, (body, i) => { const x = 8 + (i % 2) * 109, y = 138 + Math.floor(i / 2) * 64; return `${plate(x, y, 103, 58, 11)}<g transform="translate(${x} ${y})">${body}<g class="lp-g-pop" style="--i:${i}">${tick(84, 29, .8)}</g></g>`; })}`, PANEL);
+    },
+  },
+  {
+    title: 'On other flights',
+    text: 'Traffic dice bring new planes, and you leave a curve only with the axis on an arrow. Point at anything else, or tap it: it says what it does.',
+    art() {
+      const go = [-1, 0], c = 92, number = (x, y, size, value, color = INK) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" font-weight="750" fill="${color}" style="font-family:var(--font-display)">${value}</text>`;
+      const token = (x, y, value, role = '') => `<rect x="${x}" y="${y}" width="28" height="36" rx="${role === 'copilot' ? 11 : 6}" fill="#f1ead9" ${role ? `stroke="var(--${role})" stroke-width="4"` : ''}/><path d="M${x + 9} ${y + 6}h10" stroke="${INK}" stroke-width="2.500" stroke-linecap="round" opacity=".4"/>${number(x + 14, y + 29, 22, value)}`;
+      const extras = [
+        ['Fuel', `${put(dropSVG, -35, -19, .95)}${number(18, 10, 27, 14, '#fff')}`],
+        ['Intern', `${token(-31, -18, 5, 'pilot')}${token(3, -18, 2, 'copilot')}`],
+        ['Wind', `<rect x="-33" y="-17" width="66" height="34" rx="9" fill="#0b0f1a"/>${number(-24, 6.5, 18, 1, '#7f8ab4')}${number(24, 6.5, 18, 3, '#7f8ab4')}<rect x="-15" y="-19" width="30" height="38" rx="9" fill="#0b0f1a" stroke="${AMBER}" stroke-width="3.500"/>${number(0, 7, 19, '+2', '#fff')}`],
+        ['Ice', `${each(['pilot', 'both'], (role, i) => slot(-35 + i * 36, -18, 34, { role, sign: number(50, 70, 56, 3, i ? '#d9d2c2' : 'var(--pilot)') }))}`],
+        ['Clock', `<rect x="-29" y="-18" width="58" height="36" rx="18" fill="#0a0d17" stroke="#56619a" stroke-width="2.500"/>${number(0, 9, 25, 42, '#fff')}`],
+        ['Cards', `<g fill="#f6f0e2"><rect x="-27" y="-21" width="32" height="42" rx="7" transform="rotate(-9 -11 0)" opacity=".55"/><rect x="-10" y="-23" width="36" height="46" rx="8"/></g><g color="${INK}">${put(CARD_ICONS.together, -6, -14, 1.17)}</g>`],
+      ];
+      return picture(`${strip(10, 8, 460, 66, [0, 1, 0, 0, 0], { size: 36 })}${die(42, 14, 24, 0, 'sky')}<g transform="translate(26 57) scale(1.15)">${put(curveSVG(go), 0, 0)}</g>
+        ${axis(56, 121, .74, -1, 2, go)}${tick(120, 121)}${die(206, 92, 64, 4, 'sky')}${arrow(278, 118, 326, 78, { bend: .22 })}<g class="lp-g-pop" style="--i:1">${plane(10 + c * 3.5 + 4, 45, 36)}</g>
+        ${each(extras, ([name, body], i) => { const x = 7 + i * 78.2; return `${plate(x, 172, 75, 92, 13)}<g transform="translate(${r1(x + 37.5)} 208)">${body}</g>${label(x + 37.5, 254, name, { size: 18 })}`; })}`, PANEL);
     },
   },
 ];

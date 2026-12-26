@@ -2,7 +2,7 @@
 // from the runway threshold, and is projected again whenever the camera moves. Everything is SVG.
 import { createRng } from '../../core/rng.js';
 import { clamp } from '../../core/dom.js';
-import { CLOUDS, boatSVG, hangarSVG, lighthouseSVG, pineSVG, planeRearSVG, terminalSVG, towerSVG } from './art.js';
+import { CLOUDS, boatSVG, hangarSVG, lighthouseSVG, pineSVG, planeRearSVG, terminalSVG, towerSVG, twinsSVG } from './art.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const add = (parent, tag, attrs = {}, html = '') => {
@@ -23,12 +23,20 @@ export const BANK = 7.5; // degrees the horizon turns for each mark of the axis
 
 /**
  * What each airport looks like, in a few strokes. Sea is the side with water: -1 left, 1 right, 0 both, null none. `cone`: one high mountain far away,
- * as [place across the view, height]. `trees`: how many firs stand beside the runway.
+ * as [place across the view, height]. `humps`: steep round hills, as [place, height, half their width]. `trees`: how many firs stand beside the runway.
  */
 const SCENERY = {
   YUL: { name: 'MONTRÉAL', sea: null, ridge: [.055, .03], trees: 60, ground: ['#28345a', '#141c31'], extras: [['hangar', -100, 330, 1], ['hangar', -156, 350, 1]] },
   LHR: { name: 'HEATHROW', sea: null, ridge: [.022, .014], trees: 14, crowd: 1.7, ground: ['#27315a', '#141b30'], extras: [['hangar', -100, 330, 1], ['hangar', 112, 420, 1.1], ['hangar', 166, 440, 1.1]] },
   HND: { name: 'HANEDA', sea: 1, ridge: [.03, .02], cone: [-.36, .15], crowd: 1.4, ground: ['#26345a', '#141c33'], extras: [['boat', 190, 420, 2.4], ['boat', 330, 760, 3], ['boat', 120, -160, 1.6], ['boat', 250, -520, 2], ['hangar', -142, 300, 1], ['hangar', -196, 330, 1]] },
+  OSL: { name: 'OSLO', sea: null, ridge: [.05, .036], trees: 130, crowd: .7, snow: true, ground: ['#2b385c', '#151e33'], extras: [['hangar', -100, 330, 1]] },
+  ATL: { name: 'ATLANTA', sea: null, ridge: [.018, .012], trees: 34, crowd: 2, ground: ['#2a3355', '#151b2e'], extras: [['hangar', -100, 330, 1], ['hangar', -156, 350, 1], ['hangar', 112, 420, 1.1], ['hangar', 166, 440, 1.1]] },
+  PRG: { name: 'PRAHA', sea: null, ridge: [.034, .024], trees: 46, crowd: 1.3, ground: ['#2b3558', '#151c30'], extras: [['hangar', -100, 330, 1], ['hangar', 112, 420, 1.1]] },
+  TGU: { name: 'TONCONTÍN', sea: null, ridge: [.125, .085], trees: 26, crowd: 1.6, ground: ['#2d3452', '#161b2c'], extras: [['hangar', -100, 330, .8]] },
+  GIG: { name: 'GALEÃO', sea: 1, ridge: [.045, .02], humps: [[-.34, .15, .1], [-.2, .085, .13], [.3, .12, .09]], crowd: 1.7, ground: ['#28345a', '#141c31'], extras: [['boat', 190, 420, 2.4], ['boat', 120, -160, 1.6], ['boat', 330, 760, 3], ['hangar', -142, 300, 1]] },
+  KEF: { name: 'KEFLAVÍK', sea: 1, ridge: [.05, .02], snow: true, crowd: .45, ground: ['#2a3150', '#13182a'], extras: [['lighthouse', 150, 300, 1.2], ['boat', 250, -520, 2], ['hangar', -142, 300, 1]] },
+  KUL: { name: 'KUALA LUMPUR', sea: null, ridge: [.05, .032], crowd: 1.5, ground: ['#27365a', '#131d30'], extras: [['twins', 250, 900, 2], ['hangar', -100, 330, 1], ['hangar', -156, 350, 1]] },
+  PBH: { name: 'PARO', sea: null, ridge: [.24, .15], trees: 84, crowd: .4, snow: true, ground: ['#263454', '#121b2d'], extras: [] },
 };
 
 const COLOURS = { white: '#fff4dc', amber: '#ffc65c', green: '#6ff0a4', red: '#ff5a4a', blue: '#6db3ff', town: '#f3b765', dim: '#8d9ccb' };
@@ -101,7 +109,7 @@ export function createScene(airport, calm) {
   const things = [];
   const stand = (html, x, z, size = 1, y = 0, cls = '') => things.push({ g: null, html, x, z, y, size, cls });
   for (let i = 0; i < (look.trees ?? 0); i++) { const side = rng.next() < .5 ? -1 : 1; stand(pineSVG, side * between(70, 420), between(-1500, 900), between(1, 2.1)); }
-  const parts = { boat: boatSVG, hangar: hangarSVG, lighthouse: lighthouseSVG };
+  const parts = { boat: boatSVG, hangar: hangarSVG, lighthouse: lighthouseSVG, twins: twinsSVG };
   stand(terminalSVG(look.name), look.sea === -1 ? 118 : -118, RUNWAY + 60, 1.25);
   stand(towerSVG, look.sea === -1 ? 236 : -226, 560, 1.15);
   for (const [kind, x, z, size] of look.extras) stand(parts[kind], x, z, size, 0, kind);
@@ -145,6 +153,7 @@ export function createScene(airport, calm) {
       far += `M${p(-.46, 0)}Q${p(-.16, .16)} ${p(-.035, 1)}L${p(.035, 1)}Q${p(.16, .16)} ${p(.46, 0)}z`;
       caps += `M${p(-.035, 1)}L${p(.035, 1)}L${p(.078, .66)}L${p(.05, .72)}L${p(.03, .6)}L${p(.004, .7)}L${p(-.026, .58)}L${p(-.05, .7)}L${p(-.08, .65)}z`;
     }
+    for (const [at, height, half] of look.humps ?? []) { const x = at * Math.min(W, 1500), p = (u, v) => `${f1(x + u * half * f)} ${f1(-v * height * f)}`; far += `M${p(-1, 0)}C${p(-.72, .2)} ${p(-.62, 1)} ${p(-.12, 1)}C${p(.34, 1)} ${p(.5, .3)} ${p(1, 0)}z`; }
     back.setAttribute('d', far); snow.setAttribute('d', caps); front.setAttribute('d', hills(look.ridge[1], f * .27, 2)[0]);
     draw();
   }

@@ -12,13 +12,13 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const EVIL = '"><img src=x onerror="window.pwned=(window.pwned||0)+1">';
 let failed = 0, rooms = 0;
 
-/** `state`: the match goes on from there. The host finds it in its storage, as after a reload. */
-async function room(game, state = null) {
+/** `state`: the match goes on from there. The host finds it in its storage, as after a reload. `options`: what was chosen in the lobby. */
+async function room(game, state = null, options = null) {
   const ctx = await browser.newContext(), errors = { host: [], guest: [] }, code = `safetyroom${++rooms}`.replace(/[01]/g, '7');
   const open = async (role) => {
     const p = await ctx.newPage();
     p.on('pageerror', (e) => errors[role].push(e.message));
-    await p.goto(`${base}?net=local&debug=1&role=${role}&cid=${role}${role === 'host' ? `&auto=${game}` : ''}#r=${code}`);
+    await p.goto(`${base}?net=local&debug=1&role=${role}&cid=${role}${role === 'host' ? `&auto=${game}${options ? `&opts=${encodeURIComponent(JSON.stringify(options))}` : ''}` : ''}#r=${code}`);
     return p;
   };
   const host = await open('host'), guest = await open('guest');
@@ -241,8 +241,10 @@ const checks = {
     assert.deepEqual(r.errors.host, []);
     await r.close();
   },
-  async 'a host that sends every kind of wrong cockpit (Land the Plane)'() {
-    const r = await room('landing'), said = [];
+  ...Object.fromEntries(['yul-green', 'hnd-red', 'kef-black', 'pbh-red'].map((flight) => [`a host that sends every kind of wrong cockpit (Land the Plane, ${flight})`, async () => { // the first flight, and then all the extra boards
+    const { FLIGHTS, SLOTS, isThere } = await import('../../js/games/landing/logic.js'), { level, cards } = FLIGHTS[flight], r = await room('landing', null, { level, [level]: flight }), said = [];
+    for (const p of [r.host, r.guest]) for (const card of ['together', 'control'].slice(0, cards)) await p.evaluate((card) => window.__mp.api.dispatch({ type: 'card', card }), card);
+    await r.guest.waitForFunction((id) => window.__mp.state.phase === 'roll' && window.__mp.state.flight === id, flight, { timeout: 15000 });
     r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
     await r.host.evaluate((EVIL) => {
       const t = window.__mp.transport, real = t.send.bind(t), many = (v, n = 500) => Array(n).fill(v);
@@ -253,6 +255,9 @@ const checks = {
         (s, n) => ({ ...s, flight: '__proto__', arrivals: many({ value: EVIL, space: EVIL }), round: 3, phase: 'place', asked: 1, dice: [many(die), many({ id: 1, value: 3, n: -1 })], last: { n, type: 'reroll', seat: 0, count: 1e9, used: EVIL } }),
         (s, n) => ({ ...s, tilt: 1e300, speed: EVIL, gear: EVIL, flaps: EVIL, brakes: -5, coffee: EVIL, rerolls: EVIL, round: EVIL, phase: 'place', turn: 1, rolled: EVIL, last: { ...place, slot: EVIL, n } }),
         (s, n) => ({ ...s, dice: { 0: EVIL, 1: EVIL }, last: { ...place, slot: '__proto__', die: EVIL, seat: EVIL, n } }), (s, n) => ({ ...s, last: { n, type: '__proto__', seat: EVIL } }), (s) => leaves(s), () => EVIL, () => [], () => ({}),
+        (s, n) => ({ ...s, phase: 'cards', marks: [many('together'), EVIL], cards: many('__proto__'), spent: EVIL, flipped: EVIL, fuel: EVIL, wind: -1e9, interns: many(EVIL), deadline: EVIL, held: { seat: EVIL, kind: EVIL, value: 3 }, last: { n, type: 'card', card: EVIL, seat: 1 } }),
+        (s, n) => ({ ...s, phase: 'place', cards: many('together'), held: { seat: 1, kind: 'intern', value: 1e9 }, swap: { seat: 0, die: EVIL, value: 6 }, fuel: 1e9, wind: 1e300, interns: many(6), deadline: -1e300, last: { ...place, slot: 'ice-p1', by: EVIL, token: EVIL, sky: 4, gain: 'reroll', burnt: 1e9, n } }),
+        (s, n) => ({ ...s, flight: s.flight === 'gig-red' ? 'yul-green' : 'gig-red', phase: 'place', last: { ...place, slot: 'fuel', n } }),
         (s, n) => ({ ...s, over: { won: EVIL, reason: EVIL }, speed: EVIL, brakes: EVIL, last: { ...place, n } }), (s, n) => ({ ...s, over: { won: true, reason: '__proto__' }, last: { ...place, n } }), (s, n) => ({ ...s, over: EVIL, last: { n, type: EVIL } })];
       let good = null;
       t.send = (m, o) => { if (m?.t === 'view') good = m; return real(m, o); };
@@ -260,16 +265,16 @@ const checks = {
       window.goodAgain = () => real({ ...good, v: 2e6 });
       window.__mp.api.dispatch({ type: 'roll' });
     }, EVIL);
-    await r.guest.waitForFunction(() => window.__mp.state.last.n === 1);
+    await r.guest.waitForFunction(() => window.__mp.state.rolled[0]);
     for (let k = 0; await r.host.evaluate((k) => window.forge(k), k); k++) { await r.guest.waitForTimeout(250); assert.deepEqual(await damage(r.guest), none, `cockpit ${k}`); }
     await r.guest.locator('[data-testid="result"]').waitFor({ timeout: 15000 }); // the whole accident plays, sparks and all
     assert.deepEqual(await damage(r.guest), none);
     await r.host.evaluate(() => window.goodAgain());
-    await r.guest.waitForFunction(() => document.querySelectorAll('.g-landing .lp-slot').length === 20 && document.querySelector('[data-testid="roll"]').checkVisibility() && document.querySelector('.lp-rung.is-now').textContent === '6000');
+    await r.guest.waitForFunction((slots) => document.querySelectorAll('.g-landing .lp-slot').length === slots && document.querySelector('[data-testid="roll"]').checkVisibility() && document.querySelector('.lp-rung.is-now').textContent === '6000', Object.keys(SLOTS).filter((id) => isThere({ flight }, id)).length);
     assert.ok(await r.guest.evaluate(() => document.querySelectorAll('.g-landing *').length) < 3000, 'no list was endless');
     assert.deepEqual([r.errors.guest, said], [[], []]);
     await r.close();
-  },
+  }])),
   async 'a guest that sends junk, and moves that are not theirs (Land the Plane)'() {
     await junk('landing');
     const r = await room('landing'), state = () => r.host.evaluate(() => JSON.stringify(window.__mp.state));
@@ -278,7 +283,8 @@ const checks = {
     const before = await state();
     await r.guest.evaluate((EVIL) => {
       const { api, state: { dice } } = window.__mp, mine = dice[1][0], place = { type: 'place', die: 0, slot: 'coffee-1', value: mine.value };
-      for (const a of [place, { ...place, slot: 'axis-p' }, { ...place, slot: EVIL }, { ...place, slot: '__proto__' }, { ...place, die: EVIL }, { ...place, value: EVIL }, { ...place, seat: 0 }, { type: 'roll' }, { type: 'pass', die: 0 }, { type: 'reroll', dice: EVIL }, { type: 'reroll', dice: [9] }, { type: 'reroll', dice: [0, 0] }, { type: 'reroll', dice: [EVIL] }, { type: 'reroll' }, { type: '__proto__' }, { type: 'reroll', dice: [{ valueOf: 0 }] }]) api.dispatch(a);
+      for (const a of [place, { ...place, slot: 'axis-p' }, { ...place, slot: EVIL }, { ...place, slot: '__proto__' }, { ...place, die: EVIL }, { ...place, value: EVIL }, { ...place, seat: 0 }, { type: 'roll' }, { type: 'pass', die: 0 }, { type: 'reroll', dice: EVIL }, { type: 'reroll', dice: [9] }, { type: 'reroll', dice: [0, 0] }, { type: 'reroll', dice: [EVIL] }, { type: 'reroll' }, { type: '__proto__' }, { type: 'reroll', dice: [{ valueOf: 0 }] },
+        { type: 'card', card: 'control' }, { type: 'card', card: EVIL }, { type: 'leave', die: 0 }, { type: 'leave', die: EVIL }, { type: 'again', die: 0 }, { type: 'flip', die: 0 }, { type: 'flip', die: EVIL }, { type: 'swap', die: 0 }, { type: 'time' }, { type: 'time', now: 1e300 }, { ...place, slot: 'fuel' }, { ...place, slot: 'ice-b1' }, { ...place, die: 4 }]) api.dispatch(a);
     }, EVIL);
     await r.host.waitForTimeout(900);
     assert.equal(await state(), before, 'none of it counts: it is the pilot\'s turn');

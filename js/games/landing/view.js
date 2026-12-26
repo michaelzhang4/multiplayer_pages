@@ -2,18 +2,20 @@
 // on both screens. The view only ever knows what view(state, seat) reveals. One gesture places a die.
 import { clamp, el, render } from '../../core/dom.js';
 import {
-  DICE, FLIGHTS, LAST_ROUND, MAX_COFFEE, MAX_TILT, SLOTS, accepts, airportSpace, altitude, holdUpTo, oneUpTo, roleOf, spaceOf, starterOf, stopUpTo,
+  DICE, FLIGHTS, HELD, LAST_ROUND, MAX_COFFEE, MAX_TILT, ROUND_MS, SLOTS, accepts, airportSpace, altitude, canUse, hasBoard, holdUpTo, oneUpTo, roleOf, spaceOf, starterOf, stopUpTo, stuck,
 } from './logic.js';
-import { REROLLS_AT } from './flights.js';
 import {
   TILT_STEP, airportSVG, axisDialSVG, charmSVG, crackSVG, cupSVG, curveSVG, fanSVG, gearSVG, leverSVG, pipsSVG, planeTopSVG, rerollSVG, skyDieSVG, speedDialSVG, speedMarks, wavesSVG, wingSVG, yokeSVG,
 } from './art.js';
-import { createDie } from './dice.js';
+import { createBoards } from './boards.js';
+import { USES, createHand, createTable } from './cards.js';
+import { createDie, digit } from './dice.js';
 import { ENDINGS, touchdown } from './endings.js';
+import { logLanding } from './log.js';
 import { BANK, createScene } from './scene.js';
 import { createTips } from './tip.js';
 import { vet } from './vet.js';
-import { ABOUT, positions } from './words.js';
+import { ABOUT, CARD_TEXTS, positions, signed } from './words.js';
 
 /** The panel wakes up this long after the turn becomes mine: a click aimed at the moment before must not cost a die. */
 const WAKE_MS = 300;
@@ -21,10 +23,13 @@ const FLIGHT_MS = 300; // a die on its way to its slot
 const DRAG_PX = 6;
 
 const ROLE = { pilot: 'Pilot', copilot: 'Co-pilot' };
-const GROUPS = { axis: 'Axis', engine: 'Engines', gear: 'Gear', brakes: 'Brakes', flaps: 'Flaps', radio: 'Radio', coffee: 'Coffee' };
+const GROUPS = { axis: 'Axis', engine: 'Engines', gear: 'Gear', brakes: 'Brakes', flaps: 'Flaps', radio: 'Radio', coffee: 'Coffee', ice: 'Ice brakes', fuel: 'Fuel', intern: 'Intern' };
 /** What an instrument says when a die works it. Axis and engines leave it at the shell's click. */
-const SOUNDS = { gear: 'toggle', flaps: 'toggle', brakes: 'toggle', radio: 'radio', coffee: 'pour' };
+const SOUNDS = { gear: 'toggle', flaps: 'toggle', brakes: 'toggle', ice: 'ice', radio: 'radio', coffee: 'pour', fuel: 'pour', intern: 'pop' };
+/** What somebody holds besides their dice looks like this. */
+const PIECE = { intern: 'is-token', traffic: 'is-sky' };
 const feet = (thousands) => (thousands ? `${thousands}000` : '0');
+const minus = (n) => (n < 0 ? signed(n) : String(n));
 
 export function mount(root, api) {
   const me = api.seat, other = api.other;
@@ -33,6 +38,7 @@ export function mount(root, api) {
   let picked = 0;      // id of my raised die
   let nudge = 0;       // coffee I am about to spend on it: minus or plus
   let marks = null;    // while I choose what to roll again: the ids of those dice. Nothing is spent before I roll
+  let asking = null;   // the card I am about to use on the raised die. Nothing happens before I say so
   let awake = false;   // the panel takes my dice
   let pressed = false; // it already did when the current press began
   let sent = false;    // an action of mine is on its way
@@ -47,10 +53,10 @@ export function mount(root, api) {
 
   const slots = {}; // id -> { node, well, die }
   function makeSlot(id, back = '', sign = '') {
-    const { kind, takes, role } = SLOTS[id], switchy = kind === 'gear' || kind === 'flaps' || kind === 'brakes';
+    const { kind, takes, role } = SLOTS[id], switchy = ['gear', 'flaps', 'brakes', 'ice'].includes(kind);
     const well = el('span', { class: 'lp-well' }, takes && el('span', { class: 'lp-print' }, takes.map((n) => el('b', {}, String(n)))), sign && el('span', { class: 'lp-sign', html: sign }), switchy && el('span', { class: 'lp-flip', html: leverSVG }));
     const node = el('button', { class: `lp-slot lp-slot--${kind}`, type: 'button', 'data-slot': id, 'data-testid': `slot-${id}`, 'data-role': role ?? 'both', onclick: (ev) => { if (!ev.detail || pressed) tryPlace(id); } },
-      back && el('span', { class: 'lp-behind', html: back }), switchy && el('i', { class: 'lp-led' }), well);
+      back && el('span', { class: 'lp-behind', html: back }), switchy && !id.startsWith('ice-b') && el('i', { class: 'lp-led' }), well);
     slots[id] = { node, well, die: null };
     return node;
   }
@@ -68,8 +74,7 @@ export function mount(root, api) {
   const bank = (role, ...rows) => el('div', { class: `lp-bank lp-bank--${role}` }, el('header', { class: 'lp-plate', 'data-testid': `plate-${role}` }), rows);
   const legs = el('span', { class: 'lp-status', html: gearSVG, 'aria-hidden': 'true' }), wing = el('span', { class: 'lp-status lp-status--wing', html: wingSVG, 'aria-hidden': 'true' });
   const banks = {
-    pilot: bank('pilot', group('gear', 'gear', makeSlot('gear-1'), makeSlot('gear-2'), makeSlot('gear-3')), legs,
-      group('brakes', 'brakes', makeSlot('brakes-1'), makeSlot('brakes-2'), makeSlot('brakes-3')), group('radio', 'radio-p', makeSlot('radio-p', '', wavesSVG))),
+    pilot: bank('pilot', group('gear', 'gear', makeSlot('gear-1'), makeSlot('gear-2'), makeSlot('gear-3')), legs),
     copilot: bank('copilot', group('flaps', 'flaps', makeSlot('flaps-1'), makeSlot('flaps-2'), makeSlot('flaps-3'), makeSlot('flaps-4')),
       group('radio', 'radio-c', makeSlot('radio-c1', '', wavesSVG), makeSlot('radio-c2', '', wavesSVG)), wing),
   };
@@ -85,8 +90,10 @@ export function mount(root, api) {
   const roll = el('button', { class: 'lp-roll', type: 'button', 'data-testid': 'roll', onclick: () => { if (awake && !sent) send({ type: 'roll' }); } }, 'Roll');
   const rerollCount = el('b');
   const reroll = el('button', { class: 'lp-reroll', type: 'button', 'data-testid': 'reroll', onclick: chooseAgain }, el('span', { html: rerollSVG }), rerollCount);
-  const again_ = el('button', { class: 'lp-choose', type: 'button', 'data-testid': 'again', hidden: true, onclick: rollAgain });
-  const tray = el('section', { class: 'lp-tray', 'aria-label': 'Your dice', 'data-testid': 'tray' }, legend, el('div', { class: 'lp-dice' }, places, stand, again_, roll), reroll);
+  const again_ = el('button', { class: 'lp-choose', type: 'button', 'data-testid': 'again', hidden: true, onclick: decide });
+  const leave = el('button', { class: 'lp-choose', type: 'button', 'data-testid': 'leave', hidden: true, onclick: () => { if (awake && !sent) send({ type: 'leave', die: picked }); } });
+  const clock = el('span', { class: 'lp-time', role: 'timer', 'data-testid': 'time', hidden: true });
+  const tray = el('section', { class: 'lp-tray', 'aria-label': 'Your dice', 'data-testid': 'tray' }, legend, clock, el('div', { class: 'lp-dice' }, places, stand, again_, leave, roll), reroll);
 
   const panel = el('div', { class: 'lp-panel' }, strip, banks.pilot,
     el('div', { class: 'lp-centre' },
@@ -94,8 +101,9 @@ export function mount(root, api) {
       el('div', { class: 'lp-console' }, tray, el('section', { class: 'lp-group lp-group--coffee', 'aria-label': GROUPS.coffee }, el('h3', { class: 'lp-label' }, GROUPS.coffee, cups), el('div', { class: 'lp-row' }, makeSlot('coffee-1', '', cupSVG), makeSlot('coffee-2', '', cupSVG), makeSlot('coffee-3', '', cupSVG))),
         el('div', { class: 'lp-dock', 'data-result-dock': '' }))), // at the end the result goes where the dice were, so the whole panel stays in view
     banks.copilot);
+  const table = createTable({ me, partner: () => name(other), mark: (card) => { if (state?.phase === 'cards') api.dispatch({ type: 'card', card }); } });
   const shade = el('div', { class: 'lp-shade', 'aria-hidden': 'true', html: crackSVG }), fx = el('div', { class: 'lp-fx', 'aria-hidden': 'true' });
-  const wrap = el('div', { class: 'g-landing lp' }, world, shade, glass, el('div', { class: 'lp-hud' }, ladder, news), panel, fx);
+  const wrap = el('div', { class: 'g-landing lp' }, world, shade, glass, el('div', { class: 'lp-hud' }, ladder, news), table.node, panel, fx); // the table lies on the panel, but the keyboard comes to it first
   root.append(wrap);
 
   let scene = null; // needs the airport, so it comes with the first state
@@ -104,11 +112,28 @@ export function mount(root, api) {
   const tips = createTips(wrap, 'lp-tip');
   wrap.append(tips.node);
   const about = (node, what, control) => tips.set(node, () => state && ABOUT[what](state), control);
-  about(ladder, 'altitude'); about(axisDial, 'axis'); about(speedDial, 'engine'); about(legs, 'gear'); about(wing, 'flaps'); about(reroll, 'reroll', true);
-  for (const [id, { node }] of Object.entries(slots)) {
-    about(node, SLOTS[id].kind, true);
-    const heading = node.closest('.lp-group').querySelector('.lp-label');
-    about(heading, SLOTS[id].kind);
+  about(ladder, 'altitude'); about(axisDial, 'axis'); about(speedDial, 'engine'); about(legs, 'gear'); about(wing, 'flaps'); about(reroll, 'reroll', true); about(clock, 'clock');
+  const hand = createHand({ me, tips, use: useCard });
+  let boards = null;
+
+  /** What this flight has besides: the usual brakes or those for ice, the extra boards, and a place for the cards. Everything is there from the first moment, so nothing ever moves. */
+  function fitOut() {
+    const row = (...ids) => ids.map((id) => makeSlot(id)), radio = group('radio', 'radio-p', makeSlot('radio-p', '', wavesSVG)), ice = hasBoard(state, 'ice');
+    if (ice) {
+      const both = group('ice', 'ice', row('ice-p1', 'ice-p2', 'ice-p3', 'ice-p4'));
+      both.append(el('div', { class: 'lp-row' }, row('ice-b1', 'ice-b2', 'ice-b3', 'ice-b4')));
+      banks.pilot.append(radio, both);
+    } else banks.pilot.append(group('brakes', 'brakes', row('brakes-1', 'brakes-2', 'brakes-3')), radio);
+    boards = createBoards(state, makeSlot);
+    if (boards.nodes.length) panel.append(el('div', { class: 'lp-extra' }, boards.nodes));
+    for (const [node, what] of boards.about) about(node, what);
+    const sides = ['is-left', 'is-right'].map((cls) => boards.nodes.some((n) => n.classList.contains(cls)));
+    for (const [cls, on] of Object.entries({ 'has-ice': ice, 'has-row': sides[0] || sides[1], 'has-left': sides[0], 'has-right': sides[1], 'has-cards': FLIGHTS[state.flight].cards > 0, 'has-clock': hasBoard(state, 'clock') })) panel.classList.toggle(cls, on);
+    if (FLIGHTS[state.flight].cards) part(panel, '.lp-console').append(hand.node);
+    for (const [id, { node }] of Object.entries(slots)) {
+      about(node, SLOTS[id].kind, true);
+      about(node.closest('.lp-group').querySelector('.lp-label'), SLOTS[id].kind);
+    }
   }
 
   // ------------------------------------------------------------ sizes
@@ -137,7 +162,7 @@ export function mount(root, api) {
     scene.resize(W, H, low);
     paintGlass(W, H, low);
     paintLegend();
-    ladder.classList.toggle('is-flat', flat);
+    ladder.classList.toggle('is-flat', flat); wrap.classList.toggle('is-narrow', open < 72); // then the line of news is a small one above it
     if (flat) ladder.style.top = `${open - FLAT}px`; else ladder.style.removeProperty('top');
     wrap.style.setProperty('--rung', `${clamp((open - ladder.offsetTop - 10) / rungs.length, 12, 29).toFixed(1)}px`); // the whole altimeter fits in the window
     swing(state?.tilt ?? 0);
@@ -160,10 +185,18 @@ export function mount(root, api) {
     const kind = kindOf(e), did = (what) => [el('span', { class: 'lp-news__who' }, name(e.seat)), el('span', {}, ` ${what}`)];
     if (e.type === 'roll') return did('rolled');
     if (e.type === 'reroll') return did(e.count ? `rolled ${e.count} again` : e.used ? 'used a reroll' : 'kept all dice');
-    if (kind === 'axis') return did(`put ${e.value} on the axis`);
-    if (kind === 'engine') return e.speed ? `Speed ${e.speed}` : did(`put ${e.value} on the engines`);
+    if (e.type === 'again') return did('rolled one again');
+    if (e.type === 'flip') return did('turned a die over');
+    if (e.type === 'swap') return did(e.back ? `gave ${e.value} for ${e.back}` : `offered ${e.value}`);
+    if (e.type === 'leave') return did(e.by === 'intern' ? 'left the number' : 'put a die aside');
+    if (e.type === 'time') return 'Time is up';
+    if (kind === 'axis') return did(`put ${e.value} on the axis${e.gain === 'coffee' ? ', a coffee' : ''}`);
+    if (kind === 'engine') return e.speed !== null ? `Speed ${minus(e.speed)}${e.gain === 'reroll' ? ', and a reroll' : e.gain ? ', no reroll left' : ''}` : did(`put ${e.value} on the engines`);
     if (kind === 'radio') return did(`radioed ${e.value}`);
     if (kind === 'coffee') return did('made coffee');
+    if (kind === 'fuel') return did(`burnt ${e.value}`);
+    if (kind === 'intern') return did(`got ${e.token}`);
+    if (kind === 'ice') return e.on ? `Ice brakes ${state.brakes} of 4` : did(`put ${e.value} on the ice`);
     return kind && `${GROUPS[kind]} ${kind === 'gear' ? state.gear.filter(Boolean).length : state[kind]} of ${kind === 'flaps' ? 4 : 3}`;
   }
 
@@ -171,7 +204,7 @@ export function mount(root, api) {
 
   const part = (box, query) => box.querySelector(query);
 
-  function paintPanel() {
+  function paintPanel(fresh) {
     const { pilot, tilt, speed, flaps, brakes, gear } = state;
     wrap.style.setProperty('--pilot', `var(--p${pilot})`);
     wrap.style.setProperty('--copilot', `var(--p${1 - pilot})`);
@@ -182,7 +215,7 @@ export function mount(root, api) {
     // switches and what they do
     for (const [id, s] of Object.entries(slots)) {
       const { kind, step } = SLOTS[id];
-      const on = kind === 'gear' ? gear[step] : kind === 'flaps' ? step < flaps : kind === 'brakes' ? step < brakes : false;
+      const on = kind === 'gear' ? gear[step] : kind === 'flaps' ? step < flaps : kind === 'brakes' || kind === 'ice' ? step < brakes : false;
       s.node.classList.toggle('is-on', on);
       const d = state.placed[id], what = GROUPS[kind] + (SLOTS[id].takes ? ` ${SLOTS[id].takes.join(' or ')}` : '');
       s.node.setAttribute('aria-label', `${what}, ${SLOTS[id].role ? ROLE[SLOTS[id].role].toLowerCase() : 'both'}${on ? ', on' : ''}${d ? `, die ${d.value}` : ''}`);
@@ -206,16 +239,17 @@ export function mount(root, api) {
     for (const [cls, dashes] of Object.entries(zones)) speedDial.querySelectorAll(`.${cls}`).forEach((z) => Object.assign(z.style, dashes));
     for (const [cls, deg] of Object.entries(turns)) part(speedDial, `.${cls}`).style.transform = `rotate(${deg}deg)`;
     speedDial.querySelectorAll('.dot').forEach((d) => d.classList.toggle('is-off', Number(d.dataset.speed) > hold));
-    part(speedDial, '.readout').textContent = speed ?? '';
+    part(speedDial, '.readout').textContent = speed === null ? '' : minus(speed);
     speedDial.setAttribute('aria-label', `${speed === null ? 'No speed yet' : `Speed ${speed}`}. ${final ? (stop ? `The brakes stop up to ${stop}` : 'No brakes') : `Stays up to ${hold}, one space up to ${one}`}`);
 
     cups.querySelectorAll('.lp-cup').forEach((c, i) => c.classList.toggle('is-full', i < state.coffee));
     cups.setAttribute('aria-label', `${state.coffee} coffees`);
+    boards.paint(state, fresh);
     reroll.classList.toggle('is-empty', !state.rerolls);
     rerollCount.textContent = state.rerolls;
     reroll.setAttribute('aria-label', `Reroll, ${state.rerolls} left`);
     ladder.setAttribute('aria-label', `${feet(altitude(state))} ft`);
-    const gains = REROLLS_AT[FLIGHTS[state.flight].level];
+    const gains = FLIGHTS[state.flight].rerolls;
     rungs.forEach((r, round) => {
       r.classList.toggle('is-now', round === state.round); r.classList.toggle('is-past', round < state.round);
       r.dataset.starter = starterOf(state, round) === pilot ? 'pilot' : 'copilot';
@@ -233,7 +267,7 @@ export function mount(root, api) {
       strip.style.setProperty('--n', spaces.length);
       panel.classList.toggle('has-curves', spaces.some((x) => x.curve)); panel.classList.toggle('has-dice', spaces.some((x) => x.dice));
       render(numbers, spaces.map((_, i) => el('span', {}, i < 6 ? String(i + 1) : '')));
-      render(lane, spaces.map(({ dice, curve }, i) => tips.set(el('span', { class: 'lp-space', 'data-space': i, style: { '--dice': dice }, html: (i === end ? airportSVG : '') + (curve ? curveSVG(curve) : '') },
+      render(lane, spaces.map(({ dice, curve }, i) => tips.set(el('span', { class: `lp-space${dice > 2 ? ' is-busy' : ''}`, 'data-space': i, style: { '--dice': dice }, html: (i === end ? airportSVG : '') + (curve ? curveSVG(curve) : '') },
         el('span', { class: 'lp-flock' }, el('b', { class: 'lp-many' })), dice > 0 && el('span', { class: 'lp-falls' }, Array.from({ length: dice }, () => el('i', { class: 'lp-fall', html: skyDieSVG })))), () => state && ABOUT.space(state, i))));
     }
     [...numbers.children].forEach((n, i) => n.classList.toggle('is-beyond', i > end - pos)); // nothing to radio behind the airport
@@ -305,48 +339,68 @@ export function mount(root, api) {
       { duration: ms, delay, easing: 'cubic-bezier(.3,.1,.2,1)', fill: 'backwards' }).onfinish = () => { node.style.zIndex = ''; };
   }
 
-  function paintDice(fresh, e, from) {
+  /** Has my partner offered a die, so I have to answer with one of mine? */
+  const answering = () => !!state.swap && state.swap.seat !== me;
+  /** The piece I have to place before anything else, unless I am just busy with a card. */
+  const bound = () => (state.held?.seat === me && !answering() && !asking ? state.held : null);
+  /** The raised die is always one that I can use right now. */
+  function settle() {
+    if (bound() ? picked === HELD : picked !== HELD && mine.has(picked)) return;
+    picked = bound() ? HELD : state.dice[me][0]?.id ?? 0; nudge = 0;
+  }
+
+  /** `lifted`: where the number of the intern was that somebody has just got. */
+  function paintDice(fresh, e, from, lifted) {
     // on the panel
     for (const [id, s] of Object.entries(slots)) {
-      const d = state.placed[id] ?? null, key = d && `${d.seat}:${d.die}:${d.value}`;
+      const d = state.placed[id] ?? null, key = d && `${d.seat}:${d.die}:${d.value}:${d.by}`;
       if (s.key === key) continue;
       s.key = key;
       s.die?.node.remove(); s.die = null;
       if (!d) continue;
-      s.die = createDie(0, `lp-die--set ${colour(d.seat)}`);
+      s.die = createDie(0, `lp-die--set ${PIECE[d.by] ?? colour(d.seat)}`, d.by === 'intern' ? digit : undefined);
       s.well.append(s.die.node);
       const arrives = fresh && e.type === 'place' && e.slot === id;
       if (arrives && d.seat !== me && !calm.matches) { s.die.show(d.value, 'roll'); } else s.die.show(d.value);
       if (arrives) { travel(s.die.node, from, { lift: d.seat === me ? 0 : 26, ms: d.seat === me ? 190 : FLIGHT_MS + 120 }); again(s.node, 'is-hit', 700); }
     }
     // in my tray
-    const hand = state.dice[me], keep = new Set(hand.map((d) => d.id));
-    for (const [id, die] of mine) if (!keep.has(id)) { die.node.remove(); mine.delete(id); }
-    for (const d of hand) {
+    const { held } = state, pieceOf = (seat) => (held?.seat === seat ? [{ id: HELD, value: held.value, n: 0, kind: held.kind }] : []), all = [...state.dice[me], ...pieceOf(me)];
+    for (const [id, die] of mine) { const d = all.find((x) => x.id === id); if (!d || (d.kind && die.key !== d.kind + d.value)) { die.node.remove(); mine.delete(id); } }
+    for (const d of all) {
       let die = mine.get(d.id);
-      const fell = fresh && e.seat === me && (e.type === 'roll' || (e.type === 'reroll' && mine.get(d.id)?.n !== d.n));
-      if (!die) {
-        die = createDie(0, `lp-die--mine ${colour(me)}`);
+      const comes = !die, fell = fresh && (comes ? e.type === 'roll' || (d.kind && e.sky) : ['reroll', 'again'].includes(e.type) && die.n !== d.n);
+      if (comes) {
+        die = createDie(0, `lp-die--mine ${PIECE[d.kind] ?? colour(me)}`, d.kind === 'intern' ? digit : undefined);
+        die.key = d.kind && d.kind + d.value;
+        die.at = d.kind ? Math.max(0, places.findIndex((_, i) => !state.dice[me].some((x) => x.id === i))) : d.id; // another piece lies where a die has gone from
         die.node.setAttribute('role', 'button'); die.node.tabIndex = 0; die.node.dataset.testid = `die-${d.id}`; die.node.dataset.id = d.id;
         mine.set(d.id, die);
-        places[d.id].append(die.node);
+        places[die.at].append(die.node);
+        if (d.kind && fresh && e.token) { die.show(d.value); travel(die.node, lifted); }
       }
       die.mark ??= el('span', { class: 'lp-mark', html: rerollSVG });
       if (!die.mark.isConnected) die.node.append(die.mark);
       die.face = d.value; die.n = d.n;
       if (fell && !calm.matches) die.show(d.value, 'roll', e.type === 'roll' ? d.id * 60 : 0);
     }
-    if (!keep.has(picked)) { picked = hand[0]?.id ?? 0; nudge = 0; }
-    if (fresh && e.type === 'reroll' && e.seat === me) nudge = 0;
-    // on the partner's plate: how many are left, nothing else
+    settle();
+    if (fresh && e.type !== 'place' && e.seat === me) nudge = 0;
+    // on the partner's plate: how many are left, and nothing else, but for a piece that lies open anyway and a die on offer
     const left = new Set(state.dice[other].map((d) => d.id)), plate = plates[other].dice;
     if (!plate.childElementCount) render(plate, Array.from({ length: DICE }, () => el('span', { class: 'lp-nest' })));
     for (const [id, die] of theirs) if (!left.has(id)) { die.node.remove(); theirs.delete(id); }
-    for (const id of left) {
-      if (!theirs.has(id)) { const die = createDie(0, `lp-die--closed ${colour(other)}`); theirs.set(id, die); plate.children[id].append(die.node); }
+    const made = [...left].filter((id) => !theirs.has(id));
+    for (const id of made) { const die = createDie(0, `lp-die--closed ${colour(other)}`); theirs.set(id, die); plate.children[id].append(die.node); }
+    for (const id of left) { const die = theirs.get(id), open = state.swap?.seat === other && state.swap.die === id ? state.swap.value : 0; if (die.value !== open) die.show(open, fresh && !calm.matches ? 'turn' : null); }
+    for (const d of pieceOf(other)) {
+      const die = createDie(0, `lp-die--open ${PIECE[d.kind]}`, d.kind === 'intern' ? digit : undefined);
+      theirs.set(HELD, die); [...plate.children].find((nest) => !nest.firstChild)?.append(die.node);
+      die.show(d.value, fresh && e.sky && !calm.matches ? 'roll' : null);
+      if (fresh && e.token) travel(die.node, lifted);
     }
     // How many they rolled again is no secret, which ones is.
-    if (fresh && e.seat === other && !calm.matches) [...left].slice(0, e.type === 'roll' ? DICE : e.type === 'reroll' ? e.count : 0).forEach((id, i) => theirs.get(id).show(0, 'roll', i * 60));
+    if (fresh && !calm.matches) (e.type === 'roll' ? made : e.seat === other ? [...left].slice(0, e.type === 'reroll' ? e.count : e.type === 'again' ? 1 : 0) : []).forEach((id, i) => theirs.get(id).show(0, 'roll', i * 60));
     paintPicked();
   }
 
@@ -361,16 +415,21 @@ export function mount(root, api) {
       die.node.setAttribute('aria-label', `Die ${shown}`);
       die.node.dataset.cups = up ? cupsFor : 0;
     }
-    stand.style.setProperty('--at', picked);
-    stand.hidden = !!marks || !mine.has(picked);
+    const mayLeave = !marks && !asking && !state.swap && state.asked === null && state.phase === 'place' && waitsFor(state, me) && (state.held ? state.held.kind === 'intern' || stuck(state, me) : stuck(state, me));
+    stand.style.setProperty('--at', mine.get(picked)?.at ?? 0);
+    stand.hidden = !!marks || !!asking || answering() || mayLeave || !mine.has(picked);
+    leave.hidden = !mayLeave;
+    leave.textContent = state.held?.kind === 'intern' ? 'Leave it' : 'Put it aside';
+    wrap.dataset.held = !!bound();
     cups.querySelectorAll('.lp-cup').forEach((c, i) => c.classList.toggle('is-used', i < state.coffee && i >= state.coffee - cupsFor));
   }
 
   function pick(id) {
     if (!mine.has(id)) return;
-    if (marks) { if (!marks.delete(id)) marks.add(id); paintChoice(); return; }
+    if (marks) { if (id !== HELD && !marks.delete(id)) marks.add(id); paintChoice(); return; }
     if (picked === id) return;
-    picked = id; nudge = 0; paintPicked();
+    if (!!bound() !== (id === HELD)) return no(mine.get(id).node); // first the piece, then my dice again
+    picked = id; nudge = 0; paintChoice();
   }
 
   /** One coffee more or less on the raised die. It is only drunk when the die is placed. */
@@ -392,7 +451,7 @@ export function mount(root, api) {
     wrap.dataset.awake = on;
     arm();
   }
-  function arm() { for (const node of [roll, ...Object.values(slots).map((s) => s.node)]) node.setAttribute('aria-disabled', String(!awake || !!marks)); }
+  function arm() { for (const node of [roll, ...Object.values(slots).map((s) => s.node)]) node.setAttribute('aria-disabled', String(!awake || !!marks || !!asking || (!!state && answering()))); }
   /** The panel stops taking dice: for `ms`, or until the next turn. */
   function rest(ms) {
     wake(false);
@@ -402,7 +461,7 @@ export function mount(root, api) {
 
   function send(action) {
     sent = true;
-    if (action.type === 'place') rest(4000); else later(() => { sent = false; }, 700); // only matters if no answer ever comes
+    if (action.type === 'place' || action.type === 'leave') rest(4000); else later(() => { sent = false; }, 700); // only matters if no answer ever comes
     api.dispatch(action);
   }
 
@@ -412,7 +471,7 @@ export function mount(root, api) {
     if (!node || state.over || sent) return false;
     if (waitsFor(state, me) && state.phase === 'place' && !awake) return false; // too soon after the partner's move: not meant for now
     const value = die ? die.face + nudge : 0;
-    if (!die || marks || state.asked !== null || state.phase !== 'place' || state.turn !== me || Math.abs(nudge) > state.coffee || !accepts(state, me, id, value)) { no(node); return false; }
+    if (!die || marks || asking || state.swap || state.asked !== null || state.phase !== 'place' || !waitsFor(state, me) || Math.abs(nudge) > state.coffee || !accepts(state, me, id, value)) { no(node); return false; }
     send({ type: 'place', die: picked, slot: id, value });
     return true;
   }
@@ -422,26 +481,42 @@ export function mount(root, api) {
   function chooseAgain() {
     if (sent || state.asked === me) return; // whoever is asked answers with the button below the dice
     if (marks) { if (performance.now() - opened > 350) stopChoosing(); return; } // the second half of a double click must not close it again
-    if (state.phase !== 'place' || state.over || state.asked !== null || !state.rerolls || !state.dice.flat().length) return no(reroll);
+    if (state.phase !== 'place' || state.over || state.asked !== null || state.swap || !state.rerolls || !state.dice.flat().length) return no(reroll);
     opened = performance.now();
-    marks = new Set();
+    marks = new Set(); asking = null;
     paintChoice();
   }
-  function stopChoosing() { marks = null; paintChoice(); }
+  function stopChoosing() { marks = null; asking = null; paintChoice(); }
 
-  function rollAgain() {
-    if (sent || !marks || (state.asked === me && !awake)) return;
+  /** A card works the same way: it opens the choice for the raised die, and the button says what would happen to it. */
+  function useCard(card) {
+    if (sent || !(card in USES)) return;
+    if (asking === card) { if (performance.now() - opened > 350) stopChoosing(); return; }
+    if (!canUse(state, me, card)) return no(hand.button(card));
+    opened = performance.now();
+    marks = null; asking = card; nudge = 0;
+    paintChoice();
+  }
+
+  function decide() {
+    const card = answering() ? 'together' : asking;
+    if (sent || (!marks && !card) || ((state.asked === me || answering()) && !awake)) return;
+    if (card) return mine.has(picked) && picked !== HELD ? send({ type: USES[card], die: picked }) : no(again_);
     if (state.asked !== me && !marks.size && !state.dice[other].length) return no(again_); // nobody would roll anything
     send({ type: 'reroll', dice: [...marks] });
   }
 
-  /** The button under the dice says what it would do: roll those I marked, or none of them. */
+  /** The button under the dice says what it would do: roll those I marked, or none of them, or what a card does with the raised one. */
   function paintChoice() {
-    wrap.dataset.choosing = !!marks;
-    again_.hidden = !marks;
-    again_.classList.toggle('is-roll', !!marks?.size);
+    settle();
+    const card = answering() ? 'answer' : asking, value = mine.get(picked)?.face ?? 0;
+    wrap.dataset.choosing = !!(marks || card); wrap.dataset.marking = !!marks;
+    again_.hidden = !marks && !card;
+    again_.classList.toggle('is-roll', !!(card || marks?.size));
     if (marks) again_.textContent = marks.size ? `Roll ${marks.size} again` : state.asked === me ? 'Keep all' : `Only ${api.players?.[other]?.name || 'my partner'}`;
+    else if (card) again_.textContent = { anticipation: `Roll the ${value} again`, adaptation: `Turn ${value} into ${7 - value}`, together: `Offer the ${value}`, answer: `Give ${value} for ${state.swap?.value}` }[card];
     reroll.setAttribute('aria-pressed', String(!!marks));
+    hand.paint(state, asking);
     arm(); paintPicked(); paintLegend();
   }
 
@@ -457,7 +532,7 @@ export function mount(root, api) {
     const node = ev.target.closest?.('.lp-die--mine');
     if (!node || ev.button > 0 || drag) return;
     pick(Number(node.dataset.id));
-    if (marks) return;
+    if (marks || asking || answering() || Number(node.dataset.id) !== picked) return;
     drag = { id: Number(node.dataset.id), node, x: ev.clientX, y: ev.clientY, pointer: ev.pointerId, lift: ev.pointerType === 'touch' ? 34 : 0, moved: false, over: null };
     try { node.setPointerCapture(ev.pointerId); } catch { /* the pointer is gone already */ }
   }
@@ -491,22 +566,38 @@ export function mount(root, api) {
 
   // ------------------------------------------------------------ whose turn
 
-  const waitsFor = (s, seat) => !s.over && (s.phase === 'roll' ? !s.rolled[seat] : s.asked !== null ? s.asked === seat : s.turn === seat);
+  /** While the cards are chosen, everybody who has not marked enough of them, and both if they have marked different ones. */
+  const chooses = (s, seat) => { const most = FLIGHTS[s.flight].cards; return s.marks[seat].length < most || s.marks[1 - seat].length === most; };
+  const waitsFor = (s, seat) => !s.over && (s.phase === 'cards' ? chooses(s, seat) : s.phase === 'roll' ? !s.rolled[seat] : s.asked !== null ? s.asked === seat : s.swap ? s.swap.seat !== seat : (s.held?.seat ?? s.turn) === seat);
 
   function paintLegend() {
     if (!state || state.over) return;
-    const what = state.phase === 'roll' ? 'roll' : state.asked !== null ? 'choice' : 'turn';
-    if (marks) { legend.textContent = 'Roll again?'; return; }
-    if (waitsFor(state, me)) { legend.textContent = 'Your turn'; return; }
-    legend.textContent = `${api.players?.[other]?.name || 'Partner'}'s ${what}`;
-    if (legend.scrollWidth > legend.clientWidth) legend.textContent = `Their ${what}`; // a long name on a narrow glass
+    const who = api.players?.[other]?.name || 'Partner', what = state.phase === 'roll' ? 'roll' : state.asked !== null || state.swap ? 'choice' : 'turn';
+    const say = (text, short = text) => { legend.textContent = text; if (legend.scrollWidth > legend.clientWidth) legend.textContent = short; }; // a long name on a narrow glass
+    if (marks) say('Roll again?');
+    else if (asking) say(CARD_TEXTS[asking][0]);
+    else if (answering()) say(`${who} offers ${state.swap.value}`, `They offer ${state.swap.value}`);
+    else if (waitsFor(state, me)) say('Your turn');
+    else say(`${who}'s ${what}`, `Their ${what}`);
   }
+
+  /** The minute of a round against the clock. It runs on the host's clock and never stands still; whoever sees it end first says so. */
+  let rang = -1e9;
+  function tick() {
+    if (!state || !hasBoard(state, 'clock') || state.over) { clock.hidden = true; return; }
+    const left = state.deadline === null ? ROUND_MS : clamp(state.deadline - api.now(), 0, ROUND_MS), seconds = Math.ceil(left / 1000), text = String(seconds);
+    clock.hidden = false;
+    clock.classList.toggle('is-late', seconds <= 10); clock.classList.toggle('is-still', state.deadline === null);
+    if (clock.textContent !== text) { clock.textContent = text; if (state.deadline !== null && (seconds === 10 || (seconds < 4 && seconds > 0))) api.sound('tick'); }
+    if (left <= 0 && performance.now() - rang > 390) { rang = performance.now(); api.dispatch({ type: 'time' }); }
+  }
+  const ticking = setInterval(tick, 200);
 
   /** The light of the cockpit goes to whoever has to act: legend and dice for me, and the panel on that player's side. */
   function paintTurn() {
     const rolling = state.phase === 'roll', over = !!state.over, wait = waitsFor(state, me);
     wrap.dataset.turn = over ? 'over' : wait ? 'me' : 'partner';
-    wrap.dataset.phase = over ? 'over' : rolling ? 'roll' : 'place';
+    wrap.dataset.phase = over ? 'over' : state.phase;
     roll.hidden = !rolling || !wait;
     paintLegend();
     for (const p of plates) {
@@ -516,14 +607,14 @@ export function mount(root, api) {
       p.role.textContent = ROLE[role];
       const on = waitsFor(state, p.seat);
       banks[role].classList.toggle('is-turn', on);
-      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat: p.seat, mark: on ? 'turn' : null, label: on ? (rolling ? 'to roll' : state.asked !== null ? 'to choose' : p.seat === me ? 'your turn' : 'their turn') : '' } }));
+      root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat: p.seat, mark: on ? 'turn' : null, label: on ? (rolling ? 'to roll' : state.phase === 'cards' || state.asked !== null || state.swap ? 'to choose' : p.seat === me ? 'your turn' : 'their turn') : '' } }));
     }
     paintNews();
   }
 
   function paintNews() {
     const came = state.phase === 'roll' && !state.rolled.some(Boolean) && state.arrivals.length && fallen >= state.arrivals.length && !coming.length;
-    render(news, state.over?.won ? null : (came ? newcomers() : words(state.last)) || null); // after a landing nothing hangs in front of the airport
+    render(news, state.over?.won || state.phase === 'cards' ? null : (came ? newcomers() : words(state.last)) || null); // after a landing nothing hangs in front of the airport
   }
 
   // ------------------------------------------------------------ the world outside
@@ -548,13 +639,20 @@ export function mount(root, api) {
   // ------------------------------------------------------------ sounds and sparks
 
   function effects(before, e) {
-    const kind = kindOf(e), works = e.on || kind === 'radio'; // not if the switch was on already or the cups were full
-    if (e.type === 'roll' || (e.type === 'reroll' && e.count)) api.sound('dice');
+    const kind = kindOf(e), works = e.on || ['radio', 'fuel', 'intern'].includes(kind); // not if the switch was on already or the cups were full
+    if ((e.type === 'roll' && (state.phase === 'place' || !hasBoard(state, 'clock'))) || (e.type === 'reroll' && e.count) || e.type === 'again') api.sound('dice');
+    if (e.type === 'flip' || e.type === 'swap') api.sound('swap');
+    if (e.type === 'time' && !state.over) api.sound('bell');
+    const card = Object.keys(USES).find((c) => USES[c] === e.type) ?? (e.gain && (kind === 'axis' ? 'control' : 'mastery'));
+    if (card) hand.flash(card);
     if (kind) later(() => {
       if (works && SOUNDS[kind]) api.sound(SOUNDS[kind]);
+      if (e.gain === 'coffee' || e.gain === 'reroll') api.sound(e.gain === 'coffee' ? 'pour' : 'clink');
+      if (e.gain === 'reroll') again(reroll, 'is-firing', 1300);
+      if (e.sky) { api.sound('dice'); hand.flash('synchronisation'); }
       const { node } = slots[e.slot];
       if (kind === 'radio') again(node, 'is-calling', 1300);
-      if (e.speed) for (const id of ['engine-p', 'engine-c']) again(slots[id].node, 'is-spinning', 1500);
+      if (e.speed !== null) for (const id of ['engine-p', 'engine-c']) again(slots[id].node, 'is-spinning', 1500);
     }, FLIGHT_MS - 60);
   }
 
@@ -597,6 +695,7 @@ export function mount(root, api) {
     shownResult = true;
     const { title, line } = ENDINGS[state.over.reason];
     if (aloud) api.sound(state.over.won ? 'win' : 'lose');
+    if (state.over.won) logLanding(state.flight);
     api.result({ tone: state.over.won ? 'win' : 'lose', title, subtitle: typeof line === 'function' ? line(state) : line });
   }
 
@@ -604,26 +703,30 @@ export function mount(root, api) {
 
   function update(raw, info = {}) {
     const before = state, next = vet(raw), e = next.last, moved = !before || e.n !== before.last.n;
+    if (before && next.flight !== before.flight) return; // a match is one flight, and this cockpit was built for it
     const fresh = !info.initial && !!before && e.n > before.last.n;
-    let from = null;
-    if (fresh && e.type === 'place') from = box((e.seat === me ? mine : theirs).get(e.die)?.node);
+    let from = null, lifted = null;
+    if (fresh && e.type === 'place') { from = box((e.seat === me ? mine : theirs).get(e.die)?.node); if (e.token) lifted = boards.token(e.token); }
     state = next;
-    if (!scene) { scene = createScene(FLIGHTS[state.flight].code, calm); world.append(scene.node); }
+    if (!scene) { scene = createScene(FLIGHTS[state.flight].code, calm); world.append(scene.node); fitOut(); }
     // The traffic dice of a new round are seen falling, also those of the very first one.
-    const begins = !calm.matches && state.arrivals.length > 0 && !state.over && (fresh ? state.round !== before.round : !before && e.type === 'setup');
+    const departs = fresh && before.phase === 'cards' && state.phase !== 'cards'; // both have marked the same cards
+    const begins = !calm.matches && state.arrivals.length > 0 && !state.over && (fresh ? state.round !== before.round || departs : !before && e.type === 'setup');
+    if (departs) api.sound('card');
     if (begins) { fallen = 0; coming = state.arrivals.flatMap((a) => (a.space === null ? [] : [a.space])); }
-    else if (!fresh || state.round !== before.round) { falls++; fallen = state.arrivals.length; coming = []; }
+    else if (!fresh || state.round !== before.round || departs) { falls++; fallen = state.arrivals.length; coming = []; }
     if (moved) {
       sent = false;
       if (!waitsFor(state, me)) rest();
-      else if (!awake || state.phase !== before.phase || state.asked !== before.asked) rest(WAKE_MS); // a reroll or roll of the partner in my turn does not put me to sleep again
+      else if (!awake || state.phase !== before.phase || state.asked !== before.asked || !state.swap !== !before.swap) rest(WAKE_MS); // a reroll or roll of the partner in my turn does not put me to sleep again
     } else if (sent && !info.pending) { sent = false; rest(0); }
-    if (drag && (state.asked !== null || !state.dice[me].some((d) => d.id === drag.id))) { drag.node.classList.remove('is-dragged'); drag.node.style.translate = ''; slots[drag.over]?.node.classList.remove('is-over'); drag = null; wrap.classList.remove('is-dragging'); }
+    if (drag && (state.asked !== null || state.swap || !(drag.id === HELD ? state.held?.seat === me : state.dice[me].some((d) => d.id === drag.id)))) { drag.node.classList.remove('is-dragged'); drag.node.style.translate = ''; slots[drag.over]?.node.classList.remove('is-over'); drag = null; wrap.classList.remove('is-dragging'); }
     if (state.asked === me) marks ??= new Set(); // the dice I had marked myself just then stay marked
     else if (marks && (state.phase !== 'place' || state.asked !== null || !state.rerolls || (moved && e.type === 'reroll' && e.seat === me))) marks = null;
+    if (asking && (marks || !canUse(state, me, asking) || (moved && e.seat === me))) asking = null;
     if (marks) marks = new Set([...marks].filter((id) => state.dice[me].some((d) => d.id === id)));
     wrap.classList.toggle('is-calm', !fresh);
-    paintDice(fresh, e, from); paintPanel(); paintStrip(fresh); paintTurn(); paintChoice();
+    paintDice(fresh, e, from, lifted); paintPanel(fresh); paintStrip(fresh); table.paint(state); paintTurn(); paintChoice(); tick();
     resize(); // the strip is higher on a flight with curves
     if (fresh) effects(before, e);
     tips.refresh();
@@ -634,12 +737,12 @@ export function mount(root, api) {
   }
 
   const onKey = (ev) => {
-    if (ev.key === 'Escape') { if (tips.isOpen) tips.close(); else if (marks && state.asked !== me) stopChoosing(); return; }
+    if (ev.key === 'Escape') { if (tips.isOpen) tips.close(); else if (asking || (marks && state.asked !== me)) stopChoosing(); return; }
     const node = ev.target.closest?.('.lp-die--mine');
     if (node && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); pick(Number(node.dataset.id)); node.click(); } // for the shell's answer
   };
   wrap.addEventListener('keydown', onKey);
-  wrap.addEventListener('pointerdown', (ev) => { pressed = !(state?.phase === 'place' && state.turn === me && !awake); onDown(ev); }, true);
+  wrap.addEventListener('pointerdown', (ev) => { pressed = !(state?.phase === 'place' && waitsFor(state, me) && !awake); onDown(ev); }, true);
   wrap.addEventListener('pointermove', onMove);
   wrap.addEventListener('pointerup', onUp);
   wrap.addEventListener('pointercancel', onUp);
@@ -653,7 +756,7 @@ export function mount(root, api) {
       observer.disconnect();
       tips.stop();
       scene?.destroy();
-      timers.forEach(clearTimeout);
+      timers.forEach(clearTimeout); clearInterval(ticking);
       wrap.remove();
     },
   };

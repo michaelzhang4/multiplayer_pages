@@ -3,9 +3,11 @@ import { el } from '../../core/dom.js';
 import { pipsSVG } from './art.js';
 
 const face = (n) => (n ? `<svg viewBox="0 0 100 100" aria-hidden="true">${pipsSVG(n)}</svg>` : '');
+/** A number of the intern is written, not counted. */
+export const digit = (n) => (n ? `<b>${n}</b>` : '');
 
 /** Values are 1 to 6, and 0 for a die that shows nothing. @returns {{ node: HTMLElement, value: number, show(value: number, how?: 'turn' | 'roll' | null, delay?: number): void }} */
-export function createDie(value = 0, cls = '') {
+export function createDie(value = 0, cls = '', draw = face) {
   const top = el('span', { class: 'lp-top' });
   const node = el('span', { class: `lp-die ${cls}` }, el('span', { class: 'lp-cast' }), top);
   let flick = 0;
@@ -16,7 +18,7 @@ export function createDie(value = 0, cls = '') {
       die.value = to;
       node.dataset.value = to;
       clearTimeout(flick);
-      top.innerHTML = face(to);
+      top.innerHTML = draw(to);
       if (how === 'turn') top.animate([{ transform: 'scale(.84)' }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.3,1.700,.5,1)' });
       if (how !== 'roll') return;
       const ms = 620 + Math.random() * 260, spin = (240 + Math.random() * 200) * (Math.random() < .5 ? -1 : 1);

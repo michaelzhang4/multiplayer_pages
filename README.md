@@ -15,7 +15,7 @@ For two to four:
 For two:
 
 - **Word Spies**: 25 words and a different key for each of you. One-word clues, sent in the game.
-- **Land the Plane**: two pilots, eight dice, no talking once they are rolled.
+- **Land the Plane**: two pilots, eight dice and 21 flights, and no talking once you have rolled.
 - **Metal Market**: collect six metals and sell them before the price drops.
 - **Monster Match**: match gems to power your two monsters, evolve each of them up to twice and win the battle. Each of the six arenas has a race of its own and asks for another plan.
 - **Packmates**: raise two teams of little creatures side by side, trade pets and relics, and win nine fights together, through the sea, the volcano and the sky. Three hearts for both.
