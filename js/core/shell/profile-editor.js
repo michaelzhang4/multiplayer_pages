@@ -1,8 +1,10 @@
 // Name, colour and flag of the person at this browser. Used on the home screen and at your own seat in the room.
+// Most people choose once. So only the name lies open, and the colours and flags roll out from behind the button with my own flag.
 import { PALETTE } from '../../config.js';
 import { el, render } from '../dom.js';
 import { getProfile, setProfile } from '../profile.js';
 import { flagIcon, flagStyles } from './flags.js';
+import { icon } from './icons.js';
 
 export function profileEditor(onChange) {
   let timer = 0;
@@ -31,9 +33,19 @@ export function profileEditor(onChange) {
   }));
   render(flags, flagButtons);
 
+  const looks = el('div', { class: 'looks' }, el('div', { class: 'looks-roll' }, el('div', { class: 'looks-in' }, colors, flags)));
+  const look = el('button', { type: 'button', class: 'btn look', title: 'Flag and colour', 'aria-label': 'Flag and colour', 'data-testid': 'profile-look', onclick: () => show(look.getAttribute('aria-expanded') !== 'true') });
+  function show(open) {
+    look.setAttribute('aria-expanded', open);
+    looks.classList.toggle('is-open', open);
+    looks.inert = !open;
+  }
+  show(false);
+
   function paint() {
     const p = getProfile();
     const current = p.flag || flagStyles()[0]?.id;
+    if (look.dataset.shows !== `${current} ${p.color}`) { look.dataset.shows = `${current} ${p.color}`; render(look, flagIcon(current, p.color), icon('down')); }
     colorButtons.forEach((b, i) => b.setAttribute('aria-pressed', PALETTE[i].hex === p.color));
     flagButtons.forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.id === current);
@@ -41,5 +53,5 @@ export function profileEditor(onChange) {
     });
   }
   paint();
-  return Object.assign(el('div', { class: 'profile' }, name, colors, flags), { repaint: paint });
+  return Object.assign(el('div', { class: 'profile' }, el('div', {}, el('div', { class: 'profile-row' }, look, name), looks)), { repaint: paint });
 }

@@ -127,6 +127,15 @@ button { touch-action: manipulation; }
 .seat .btn--big { width: 100%; }
 
 .profile { display: grid; gap: 14px; }
+.profile-row { display: flex; gap: 8px; }
+.look { flex: none; gap: 3px; padding: 0 7px 0 11px; }
+.look .flag { width: 28px; height: 28px; }
+.look .icon { width: 18px; height: 18px; color: var(--muted); transition: rotate .28s var(--ease); }
+.look[aria-expanded="true"] .icon { rotate: 180deg; }
+.looks { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .28s var(--ease), visibility .28s; }
+.looks.is-open { grid-template-rows: 1fr; visibility: visible; }
+.looks-roll { min-height: 0; margin: 0 -6px; overflow: hidden; } /* a bit wider than the choices: the ring around one of them needs room */
+.looks-in { display: grid; gap: 14px; padding: 14px 6px 6px; }
 .swatches, .flag-picker { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch { width: 34px; height: 34px; padding: 0; border: 3px solid transparent; border-radius: 50%; background: var(--c) content-box; cursor: pointer; transition: border-color .15s, transform .15s var(--ease); }
 .swatch:hover { transform: scale(1.1); }
@@ -453,7 +462,7 @@ button { touch-action: manipulation; }
   .seat h2 { margin-bottom: 10px; }
   .scene { height: 104px; margin-inline: -16px; width: calc(100% + 32px); }
   .lamp svg { height: 250px; }
-  .profile { gap: 10px; }
+  .profile, .looks-in { gap: 10px; }
   .swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 34px)); justify-content: space-between; }
   .swatch { width: 100%; height: auto; aspect-ratio: 1; }
   .flag-picker { display: grid; grid-template-columns: repeat(6, minmax(0, 46px)); justify-content: space-between; }

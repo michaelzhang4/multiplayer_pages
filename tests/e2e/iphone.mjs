@@ -121,6 +121,29 @@ const TESTS = {
   'under the clock and the camera': everywhere(HIGH),
   'from the Home Screen': everywhere(APP),
   'on its side': everywhere(LOW),
+  async 'flag and colour behind a button'(t) {
+    const flagOn = (node) => node.locator('.flag').first().innerHTML(), id = (page, name) => page.getByTestId(name);
+    const choose = async (page, color, flag) => {
+      for (const name of [`color-${color}`, `flag-${flag}`]) assert.equal(await id(page, name).isVisible(), false, `${name} is put away at first`);
+      await id(page, 'profile-look').tap();
+      await id(page, `color-${color}`).tap(); await id(page, `flag-${flag}`).tap();
+      const mine = await flagOn(id(page, `flag-${flag}`));
+      assert.equal(await flagOn(id(page, 'profile-look')), mine, 'the button shows what I have chosen');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'nothing sticks out on the right');
+      await id(page, 'profile-look').tap();
+      await id(page, `flag-${flag}`).waitFor({ state: 'hidden' });
+      return mine;
+    };
+    const home = await visit(t, HIGH, { alone: true }), first = await choose(home, 'lilac', 'crown');
+    await id(home, 'profile-name').focus(); await home.keyboard.press('Tab');
+    assert.equal(await home.evaluate(() => document.activeElement.dataset.testid), 'create-room', 'the keyboard does not stop at what is put away');
+    await home.reload();
+    assert.equal(await flagOn(id(home, 'profile-look')), first, 'after a refresh I still have it');
+    assert.equal(await id(home, 'color-lilac').isVisible(), false, 'and the choices are put away again');
+    const host = await visit(t, HIGH), guest = host.context().pages().find((p) => p !== host), mine = await choose(host, 'lime', 'cat');
+    await guest.bringToFront();
+    await guest.waitForFunction((svg) => [...document.querySelectorAll('.who .flag')].some((f) => f.innerHTML === svg), mine, { timeout: 8000 });
+  },
   async 'sound'(t) {
     const page = await visit(t, HIGH, { game: '_template', sound: true }), button = page.getByTestId('menu');
     /** How many of so many taps can be heard. */
