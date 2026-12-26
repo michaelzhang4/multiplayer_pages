@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 
 const filters = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const server = await startServer(0), base = `http://localhost:${server.address().port}/`;
@@ -163,10 +164,32 @@ const TESTS = {
     assert.equal(await taps(2), 0, 'with the sound turned off');
     assert.deepEqual(await page.evaluate(() => [...window.phone.open].map((ctx) => ctx.state)), ['suspended'], 'and then it lets go of the speaker');
   },
+  async 'the sound ends with the room'(t) {
+    const page = await visit(t, HIGH, { alone: true, sound: true }), id = (name) => page.getByTestId(name);
+    const now = () => page.evaluate(() => ({ open: window.phone.open.size, type: navigator.audioSession.type, heard: window.phone.heard }));
+    const tap = async (button) => { await button.tap(); await page.waitForTimeout(560); };
+    const home = async () => { for (const name of ['profile-look', 'profile-look']) await tap(id(name)); return now(); };
+    assert.deepEqual(await home(), { open: 0, type: 'auto', heard: 0 }, 'the start page leaves the music of other apps alone');
+    for (let round = 1; round < 3; round++) {
+      await tap(id('create-room'));
+      const first = await now();
+      assert.deepEqual([first.open, first.type], [1, 'playback'], 'the press that makes a room starts the audio');
+      await tap(id('profile-look')); await tap(id('profile-look'));
+      const inside = await now();
+      assert.ok(inside.heard >= first.heard + 2, `two taps in the room are heard: ${first.heard}, then ${inside.heard}`);
+      await id('leave-room').tap();
+      await id('confirm-leave').or(id('create-room')).first().waitFor(); // nobody is asked who is alone in there
+      if (await id('confirm-leave').isVisible()) await id('confirm-leave').tap();
+      await id('create-room').waitFor();
+      await page.waitForTimeout(400);
+      const { heard } = await now();
+      assert.deepEqual(await home(), { open: 0, type: 'auto', heard }, 'whoever leaves gets the speaker back, and taps are quiet');
+    }
+  },
 };
 
 let failed = 0;
-await Promise.all(Object.entries(TESTS).filter(([name]) => !filters.length || filters.some((f) => name.includes(f))).map(async ([name, run]) => {
+await Promise.all(onlyNamed(Object.entries(TESTS), filters).map(async ([name, run]) => {
   const t = { contexts: [], problems: [] };
   try { await run(t); assert.deepEqual(t.problems, []); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${String(e.message).slice(0, 900)}`); }
   await Promise.all(t.contexts.map((c) => c.close()));

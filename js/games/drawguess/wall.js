@@ -1,6 +1,7 @@
 // The wall of frames: empty at first, one drawing after the other flies in, and at the end the same frames become the
 // exhibition. Click one to see it large, drawn again stroke by stroke.
 import { clamp, el, render } from '../../core/dom.js';
+import { names } from '../../core/shell/words.js';
 import { ICONS } from './art.js';
 import { createCanvas } from './canvas.js';
 import { H, W, sheet, count } from './ink.js';
@@ -61,23 +62,32 @@ export function fit(n, { x, y, w, h }, { head, ratio, gapX, gapY, max = Infinity
  * @param {(d: number) => object | null} o.get        the ink of a drawing
  * @param {(d: number) => number} o.version
  * @param {(seat: number) => string} o.name
+ * @param {(seat: number) => string} [o.Name]            the same at the beginning of a line
+ * @param {((seat: number) => string) | null} [o.flag]   markup. Only with three or four: then it matters who found the word
  * @param {(name: string) => void} o.sound
  * @param {MediaQueryList} o.calm                     prefers-reduced-motion
  */
-export function createWall({ get, version, name, sound, calm }) {
+export function createWall({ get, version, name, Name = name, flag = null, sound, calm }) {
   const node = el('div', { class: 'dg-wall', 'data-testid': 'dg-wall' });
   const studio = createStudio(again);
   let frames = [], entries = [], flying = new Set(), waiting = null, timer = 0, dead = false;
+
+  /** The wrong guesses that stay with a drawing. */
+  const saying = (e) => e.best.map((t, i) => el('i', flag ? { style: { '--them': `var(--p${e.who[i]})` } } : {}, t));
+  /** Side by side, a long name makes room for a short one. */
+  const person = (seat, called = name) => { const text = called(seat); return el('span', { class: 'dg-who-is', style: { flexShrink: text.length ** 3 } }, el('span', { html: flag(seat) }), el('b', {}, text)); };
+  const found = (e) => (flag && e.lit ? e.finders : []);
+  const looks = (e) => `${e.text}\n${e.best.join('\n')}\n${flag ? [e.artist, ...found(e)].map((seat) => name(seat) + flag(seat)).join() + e.who : ''}`;
 
   // ---------------------------------------------------------------- frames
 
   function build(total) {
     frames = Array.from({ length: total }, (_, i) => {
       const thumb = createCanvas({ width: THUMB.w, height: THUMB.h }, () => { f.painted = null; queue(); });
-      const plate = el('span', { class: 'dg-plate' }), said = el('span', { class: 'dg-said' });
+      const plate = el('span', { class: 'dg-plate' }), by = flag && el('span', { class: 'dg-found' }), said = el('span', { class: 'dg-said' });
       const button = el('button', { type: 'button', class: 'dg-frame', 'data-testid': `dg-frame-${i}`, 'data-wood': i % 4, 'data-state': 'empty', disabled: true, onclick: () => viewer.open(i) },
-        el('span', { class: 'dg-picture' }, el('i', { class: 'dg-lamp' }), el('i', { class: 'dg-shine' }), thumb.canvas), plate, said);
-      const f = { button, thumb, plate, said, painted: null, state: 'empty' };
+        el('span', { class: 'dg-picture' }, el('i', { class: 'dg-lamp' }), el('i', { class: 'dg-shine' }), thumb.canvas), plate, by, said);
+      const f = { button, thumb, plate, by, said, painted: null, state: 'empty' };
       return f;
     });
     render(node, frames.map((f) => f.button));
@@ -90,13 +100,13 @@ export function createWall({ get, version, name, sound, calm }) {
     frames.forEach((f, i) => {
       const e = entries[i], away = !e || e.d === hold || flying.has(e.d), state = away ? 'empty' : e.lit ? 'lit' : 'dull';
       if (e) {
-        const label = `${e.text}, drawn by ${name(e.artist)}`;
+        const label = `${e.text}, drawn by ${name(e.artist)}${found(e).length ? `, found by ${names(found(e).map(name))}` : ''}`;
         if (f.button.title !== label) { f.button.title = label; f.button.setAttribute('aria-label', label); }
-        const words = e.best.join('\n');
-        if (f.words !== `${e.text}\n${words}`) {
-          f.words = `${e.text}\n${words}`;
+        if (f.words !== looks(e)) {
+          f.words = looks(e);
           render(f.plate, e.text);
-          render(f.said, e.best.map((t) => el('i', {}, t)));
+          if (flag) render(f.by, found(e).length > 0 && [el('span', { class: 'dg-found-lamp', html: ICONS.bulb }), found(e).map((seat) => person(seat, Name))]);
+          render(f.said, saying(e));
         }
         f.button.dataset.by = e.artist;
         if (!away && f.painted !== version(e.d)) queue();
@@ -176,11 +186,11 @@ export function createWall({ get, version, name, sound, calm }) {
 
   const viewer = (() => {
     const large = createCanvas({ width: W, height: H }, repaint);
-    const title = el('b'), said = el('span', { class: 'dg-said' });
+    const title = el('b'), said = el('span', { class: 'dg-said' }), credits = flag && el('span', { class: 'dg-credits', 'data-testid': 'dg-credits' });
     const arrow = (by, label) => el('button', { type: 'button', class: `dg-turn dg-turn--${by < 0 ? 'back' : 'on'}`, 'aria-label': label, 'data-testid': by < 0 ? 'dg-viewer-back' : 'dg-viewer-next', onclick: (e) => { e.stopPropagation(); step(by); } }, el('span', { html: ICONS.send }));
     const back = arrow(-1, 'Previous drawing'), on = arrow(1, 'Next drawing');
     const layer = el('div', { class: 'dg-viewer', role: 'dialog', 'aria-label': 'Drawing', tabindex: '-1', hidden: true, 'data-testid': 'dg-viewer', onclick: () => close() },
-      el('div', { class: 'dg-large' }, el('div', { class: 'dg-large-art' }, large.canvas), el('div', { class: 'dg-large-text' }, title, said)), back, on,
+      el('div', { class: 'dg-large' }, el('div', { class: 'dg-large-art' }, large.canvas), el('div', { class: 'dg-large-text' }, title, credits, said)), back, on,
       el('button', { type: 'button', class: 'dg-close', 'aria-label': 'Close', 'data-testid': 'dg-viewer-close', html: ICONS.close }));
     let at = -1, raf = 0, returnTo = null;
 
@@ -197,7 +207,8 @@ export function createWall({ get, version, name, sound, calm }) {
       layer.dataset.by = e.artist;
       layer.focus({ preventScroll: true });
       render(title, e.text);
-      render(said, e.best.map((t) => el('i', {}, t)));
+      if (flag) render(credits, el('span', {}, 'drawn by ', person(e.artist)), found(e).length > 0 && el('span', {}, 'found by ', found(e).map((seat) => person(seat))));
+      render(said, saying(e));
       back.disabled = near(-1) < 0;
       on.disabled = near(1) < 0;
       play({ ops: sheet(drawing) });
@@ -254,11 +265,12 @@ export function createWall({ get, version, name, sound, calm }) {
     get isViewing() { return viewer.isOpen; },
     /** Nothing in the air and every thumbnail painted. */
     get isSettled() { return !flying.size && !waiting && !timer; },
+    get isFlying() { return flying.size > 0; },
     /** `still`: they are there at once and do not travel. */
     place({ size, room, cells }, still) {
       node.classList.toggle('is-still', still);
       node.style.setProperty('--f', `${size}px`);
-      node.style.setProperty('--room', `${room}px`);
+      node.style.setProperty('--room', `${flag ? Math.min(room, size + 2 * Math.min(...cells.map((c) => c.x))) : room}px`); // wider than the picture, but with the longer lines for three or four not over the edge of the screen
       frames.forEach((f, i) => { const c = cells[i]; if (c) { f.button.style.left = `${c.x}px`; f.button.style.top = `${c.y}px`; } });
       if (still) { void node.offsetWidth; node.classList.remove('is-still'); }
     },

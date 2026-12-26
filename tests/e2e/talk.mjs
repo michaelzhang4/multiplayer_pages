@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { LIMITS, readPicture } from '../../js/core/picture.js';
 import { gif } from '../fixtures/gif.mjs';
 import { broker } from './broker.mjs';
@@ -24,7 +25,7 @@ const record = () => {
     for (const { addedNodes } of all) for (const node of addedNodes) {
       if (!node.classList?.contains('float')) continue;
       const what = node.firstChild, r = what.getBoundingClientRect(), under = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      window.floated.push({ node, kind: node.dataset.testid, seat: Number(node.dataset.seat), emoji: what.textContent, name: node.lastChild.textContent, src: what.src, size: Math.min(what.offsetWidth, what.offsetHeight),
+      window.floated.push({ node, kind: node.dataset.testid, seat: Number(node.dataset.side), emoji: what.textContent, name: node.lastChild.textContent, src: what.src, size: Math.min(what.offsetWidth, what.offsetHeight),
         under: under?.closest('.floats, .stage, .page')?.className, stickers: document.querySelectorAll('.float--sticker').length, animation: getComputedStyle(node).animationName });
     }
   }).observe(document, { childList: true, subtree: true });
@@ -337,14 +338,19 @@ const scenarios = {
     assert.equal(await guest.page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('mp:chat')).length), 1);
   },
 
-  async 'gone with the room, for the one who leaves and for the one who stays'(t) {
+  async 'gone for the one who leaves. Whoever stays can still read it, until they leave as well'(t) {
     const { host, guest } = await pair(t);
     await host.click('chat'); await say(host, 'Bye'); await guest.until(() => window.__mp.talk.log.length === 1); await host.until(() => window.__mp.talk.log[0].sent);
     await host.click('leave-room'); await host.click('confirm-leave');
     await host.see('create-room');
-    await guest.see('go-home');
-    for (const p of [host, guest]) assert.deepEqual(await p.page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('mp:chat'))), []);
-    assert.equal(await guest.id('chat-panel').isVisible(), false);
+    const kept = (p) => p.page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('mp:chat')).length);
+    assert.equal(await kept(host), 0);
+    await guest.click('chat');
+    await guest.until(() => document.querySelector('[data-testid="chat-away"]').textContent === 'Nobody else is here.');
+    assert.deepEqual([await guest.messages(), await kept(guest)], [['Bye'], 1]);
+    await guest.click('chat'); await guest.click('leave-room');
+    await guest.see('create-room');
+    assert.deepEqual([await kept(guest), await guest.id('chat-panel').count()], [0, 0]);
   },
 
   async 'nobody there: the chat says so, and sends it once the partner is back'(t) {
@@ -353,7 +359,7 @@ const scenarios = {
     await host.until(() => window.__mp.talk.log[0].sent);
     assert.equal(await host.id('chat-away').innerText(), '');
     await guest.page.close();
-    await host.until(() => document.querySelector('[data-testid="chat-away"]').textContent === 'Your partner is not connected.');
+    await host.until(() => document.querySelector('[data-testid="chat-away"]').textContent === 'Ben is not connected.');
     await say(host, 'Two'); await say(host, 'Three');
     await sleep(1500);
     assert.deepEqual(await host.id('chat-late').allInnerTexts(), ['Not sent yet', 'Not sent yet']);
@@ -511,7 +517,7 @@ const scenarios = {
 
 // ---------------------------------------------------------------- runner
 
-const todo = Object.entries(scenarios).filter(([name]) => !filters.length || filters.some((f) => name.includes(f))), started = Date.now();
+const todo = onlyNamed(Object.entries(scenarios), filters), started = Date.now();
 let failed = 0;
 async function worker() {
   for (let next = todo.shift(); next; next = todo.shift()) {

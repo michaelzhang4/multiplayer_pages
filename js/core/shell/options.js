@@ -1,6 +1,6 @@
 // The form for a game's options, built from its definition. Values live in the session; this only shows and edits them.
 import { el, render } from '../dom.js';
-import { normalizeOptions } from '../session.js';
+import { normalizeOptions } from '../values.js';
 
 /** @returns {{ node: HTMLElement, set(raw: object): void }} */
 export function optionsForm(defs = [], onChange) {

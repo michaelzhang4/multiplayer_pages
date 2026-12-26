@@ -1,4 +1,4 @@
-import { isOver, reduce, setup, view } from './logic.js';
+import { away, isOver, reduce, setup, view } from './logic.js';
 import { mount } from './view.js';
 
 export default {
@@ -13,6 +13,6 @@ export default {
       ] },
   ],
   guide: () => import('./guide.js'),
-  logic: { setup, reduce, view, isOver },
+  logic: { setup, reduce, view, isOver, away },
   mount,
 };

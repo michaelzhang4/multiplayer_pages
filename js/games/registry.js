@@ -25,18 +25,19 @@ const PLAINSEVEN = '<svg viewBox="0 0 64 64"><path fill="#2f4db0" d="M0 0h64v64H
 const DUNES = '<svg viewBox="0 0 64 64"><path fill="#1c1a49" d="M0 0h64v64H0z"/><circle cx="17" cy="17" r="12" fill="#ffe7a8"/><g fill="#ffe9c9"><circle cx="36" cy="6" r=".9"/><circle cx="60" cy="30" r=".8"/><circle cx="5" cy="4" r=".7"/><circle cx="43" cy="3" r=".6"/></g><path fill="#5b3160" d="M0 41C14 34 30 38 42 41S58 41 64 38v26H0z"/><g stroke="#16122b" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path fill="#e0ab68" d="M5 52C3.5 38 9 33 14 31 17 22 21.5 15.5 26 15.5S35 22 38 31C41 33.5 44.5 33 45.5 30 46.5 27 45.5 22 45.5 17 45.5 11 49.5 7.5 54 7.5 59 7.5 61.5 10.5 61.5 14 61.5 18 58.5 19.5 55.5 19.5 54 19.5 53.5 20.5 53.5 22.5 53.5 32 54 42 47 52Z"/><path fill="#e0ab68" d="M48.5 9.5C46.5 6.5 47 3.5 49.5 2.5 51.5 4 52 6 51.5 8"/><path fill="#ff7a66" d="M16.5 28C18.5 21 22 15.5 26 15.5S33.5 21 35.5 28L38 44H14Z"/><path d="M54.5 12.3v.1" stroke-width="3.4"/><path fill="#ffe07a" stroke-width="1.8" d="M26 23.5 27.9 27.9 32.6 28.3 29.1 31.5 30.1 36.2 26 33.7 21.9 36.2 22.9 31.5 19.4 28.3 24.1 27.9Z"/><g transform="translate(11.5 50)"><path fill="#ffc83d" d="M-9.5 0C-6-1.5-4.5-5-3-9-2-11.7-1-12.7 0-12.7S2-11.7 3-9C4.5-5 6-1.5 9.5 0Z"/><path fill="#a5533c" d="M-9.9-1H9.9C9.9 5 6 9 3 9H-3C-6 9-9.9 5-9.9-1Z"/></g><g transform="translate(52.5 50)"><path fill="#4fce7c" d="M-9.5 0C-6-1.5-4.5-5-3-9-2-11.7-1-12.7 0-12.7S2-11.7 3-9C4.5-5 6-1.5 9.5 0Z"/><path fill="#a5533c" d="M-9.9-1H9.9C9.9 5 6 9 3 9H-3C-6 9-9.9 5-9.9-1Z"/></g><g transform="translate(32 50)"><path fill="#ff5b49" d="M-9.5 0C-6-1.5-4.5-5-3-9-2-11.7-1-12.7 0-12.7S2-11.7 3-9C4.5-5 6-1.5 9.5 0Z"/><path fill="#a5533c" d="M-9.9-1H9.9C9.9 5 6 9 3 9H-3C-6 9-9.9 5-9.9-1Z"/></g></g></svg>';
 
 export const GAMES = [
-  { id: 'minesweeper', name: 'Minesweeper', icon: '💣', cover: MINES, load: () => import('./minesweeper/index.js') },
-  { id: 'hanabi', name: 'Hanabi', icon: '🎆', cover: FIREWORKS, load: () => import('./hanabi/index.js') },
+  { id: 'minesweeper', name: 'Minesweeper', icon: '💣', cover: MINES, players: [2, 4], load: () => import('./minesweeper/index.js') },
+  { id: 'hanabi', name: 'Hanabi', icon: '🎆', cover: FIREWORKS, players: [2, 4], load: () => import('./hanabi/index.js') },
   { id: 'wordspies', name: 'Word Spies', icon: '🕵️', cover: LITWINDOW, load: () => import('./wordspies/index.js') },
   { id: 'landing', name: 'Land the Plane', icon: '🛬', cover: RUNWAY, load: () => import('./landing/index.js') },
   { id: 'metals', name: 'Metal Market', icon: '🪼', cover: SEAFLOOR, load: () => import('./metals/index.js') },
-  { id: 'drawguess', name: 'Draw and Guess', icon: '🎨', cover: EASEL, load: () => import('./drawguess/index.js') },
+  { id: 'drawguess', name: 'Draw and Guess', icon: '🎨', cover: EASEL, players: [2, 4], load: () => import('./drawguess/index.js') },
   { id: 'monsters', name: 'Monster Match', icon: '🐲', cover: RIVALS, load: () => import('./monsters/index.js') },
-  { id: 'lanterns', name: 'Lantern Rush', icon: '🏮', cover: LANTERNS, load: () => import('./lanterns/index.js') },
+  { id: 'lanterns', name: 'Lantern Rush', icon: '🏮', cover: LANTERNS, players: [2, 4], load: () => import('./lanterns/index.js') },
   { id: 'packmates', name: 'Packmates', icon: '🐾', cover: BIGONE, load: () => import('./packmates/index.js') },
   { id: 'seven', name: 'Seven or Bust', icon: '7️⃣', cover: PLAINSEVEN, players: [2, 4], load: () => import('./seven/index.js') },
   { id: 'caravan', name: 'Spice Caravan', icon: '🐪', cover: DUNES, players: [2, 4], load: () => import('./caravan/index.js') },
   { id: '_template', name: 'Tic-tac-toe', icon: '⭕', cover: TICTACTOE, debug: true, load: () => import('./_template/index.js') },
+  { id: '_cards', name: 'High Card', icon: '🃏', players: [2, 4], debug: true, load: () => import('./_cards/index.js') },
 ];
 
 /** Entries marked `debug` are listed only with ?debug=1. */

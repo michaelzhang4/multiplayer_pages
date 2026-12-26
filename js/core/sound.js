@@ -10,6 +10,7 @@ try { muted = localStorage.getItem(STORE) === '1'; } catch { /* storage blocked,
 const last = {};
 let purse = 0; // coins in quick succession climb a scale
 let asked = 0;
+let inRoom = true; // false on the start page of an iPhone: music from another app goes on there, and silent means silent
 
 const APPLE = 'GestureEvent' in globalThis; // Safari, and every browser on an iPhone
 let away = false, fails = 0, pulse = { at: 0, clock: 0 }; // was the page left since the context was made, how many did not start, and when was its clock read
@@ -50,7 +51,7 @@ function stuck() {
 // On an iPhone a finger may only start it when it is lifted.
 function rouse(e) {
   try {
-    if (muted || (APPLE && e.type === 'pointerdown' && e.pointerType !== 'mouse')) return;
+    if (!inRoom || muted || (APPLE && e.type === 'pointerdown' && e.pointerType !== 'mouse')) return;
     if (APPLE && ctx && stuck()) { fails = away ? 0 : fails % 2 + 1; ctx.close()?.catch?.(() => {}); ctx = null; }
     if (wakeAudio() && ctx.state !== 'running') ctx.resume()?.catch?.(() => {});
   } catch { /* audio unavailable */ }
@@ -320,11 +321,19 @@ export const sound = {
     if (muted) try { ctx?.suspend()?.catch?.(() => {}); } catch { /* nothing to stop */ } // an iPhone may go on with its music
     try { localStorage.setItem(STORE, muted ? '1' : '0'); } catch { /* the choice just lasts for this page */ }
   },
+  /** An iPhone stops the music of other apps for our sounds and plays them on silent, so there only a room makes any, and whoever leaves gets the speaker back. */
+  setRoom(value) {
+    if (!APPLE) return; // everywhere else they mix with the music
+    inRoom = !!value;
+    if (inRoom) { if (globalThis.navigator?.userActivation?.isActive) rouse({ type: 'click' }); return; } // the press that opened it may start the audio, a friend coming in may not
+    try { ctx?.close()?.catch?.(() => {}); if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* nothing to give back */ }
+    ctx = null;
+  },
   /** Plays an effect by name. Unknown names, blocked audio and missing WebAudio are all silently ignored. */
   play(name) {
     if (!Object.hasOwn(EFFECTS, name)) return;
     asked++;
-    if (muted) return;
+    if (muted || !inRoom) return;
     const now = performance.now(), gap = now - (last[name] ?? -Infinity);
     if (gap < (THROTTLE[name] ?? 30)) return;
     last[name] = now;

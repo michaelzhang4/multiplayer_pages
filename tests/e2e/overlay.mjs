@@ -1,4 +1,4 @@
-// Overlay end to end: two boards of different sizes in one page, joined by a fake api with delay.
+// Overlay end to end: two to four boards of different sizes in one page, joined by a fake api with delay.
 // Run: node tests/e2e/overlay.mjs [port]
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -11,7 +11,7 @@ const errors = [];
 let failed = 0;
 
 async function open(query = '', options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1140, height: 620 }, ...options });
+  const context = await browser.newContext({ viewport: query.includes('players') ? { width: 1140, height: 960 } : { width: 1140, height: 620 }, ...options });
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(String(e.stack ?? e)));
   await page.goto(`http://localhost:${port}/tests/e2e/pages/overlay.html?lag=60&hotkey=q${query}`);
@@ -207,6 +207,70 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('#sb .mpo-tag').textContent.startsWith('<img')), true);
     assert.equal(await page.evaluate(() => document.querySelector('#sb .mpo-layer').style.getPropertyValue('--mpo-c0')), '#ff7a66');
   });
+  const four = '&players=4', ALL = ['ba', 'bb', 'bc', 'bd'];
+  await test('four: everybody sees every line in the colour of whoever drew it, and three cursors with names', async ({ page, drag, move, ink }) => {
+    for (const t of ['ta', 'tb', 'tc', 'td']) await page.click(`#${t} [data-testid=overlay-pen]`);
+    await page.click('#ta [data-testid=overlay-keep]'); // one page here, so it counts for all of them
+    for (const [i, id] of ALL.entries()) await drag(id, [[.1, .15 + i * .2], [.5, .15 + i * .2]]);
+    await page.waitForTimeout(400);
+    const colours = (id) => page.evaluate((id) => [...document.getElementById(id).closest('.surface').querySelectorAll('.mpo-ink path:not(.mpo-gone)')].map((p) => getComputedStyle(p).fill), id);
+    const want = await page.evaluate(() => bench.players.map((p) => { const d = document.createElement('i'); d.style.color = p.color; return d.style.color; }));
+    for (const id of ALL) { assert.deepEqual(await colours(id), want, id); near((await ink(id)).flat(), (await ink('ba')).flat(), .02, `the same places on ${id}`); }
+    for (const [i, id] of ALL.entries()) { await move(id, .3 + i * .1, .5); await page.waitForTimeout(120); }
+    const cursors = (id) => page.evaluate((id) => [...document.getElementById(id).closest('.surface').querySelectorAll('.mpo-cursor[data-on]')].map((c) => c.textContent.trim()), id);
+    assert.deepEqual(await cursors('bd'), [], 'all of them have left their boards for this one');
+    await page.evaluate(() => { for (const [s, x] of [[0, 20000], [1, 40000], [2, 60000]]) bench.inject(3, 'ov.cursor', { n: 9e14, x, y: 50000, k: 0 }, s); });
+    await page.waitForTimeout(250);
+    assert.deepEqual(await cursors('bd'), ['Ada', 'Bo', 'Cem']);
+    assert.equal(await page.getAttribute('#td [data-testid=overlay-clear]', 'title'), 'Clear all lines for everybody');
+  }, four);
+  await test('four: "clear" and the eraser of one overtake the line of another, and in the end all see the same', async ({ page, drag, ink }) => {
+    await page.click('#ta [data-testid=overlay-pen]'); await page.click('#tb [data-testid=overlay-pen]'); await page.click('#ta [data-testid=overlay-keep]');
+    await page.evaluate(() => { bench.hold('1>2'); bench.hold('1>3'); }); // what Bo draws takes long to Cem and Dia
+    await drag('bb', [[.1, .2], [.5, .2]]);
+    await page.waitForTimeout(200);
+    assert.deepEqual(await Promise.all(ALL.map(async (id) => (await ink(id)).length)), [1, 1, 0, 0]);
+    await page.click('#ta [data-testid=overlay-clear]');
+    await drag('ba', [[.1, .4], [.5, .4]]); // and this one was drawn after it
+    await drag('bb', [[.1, .6], [.5, .6]]);
+    await page.waitForTimeout(200);
+    await page.click('#ta [data-testid=overlay-erase]');
+    await drag('ba', [[.3, .5], [.3, .7]]);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await Promise.all(ALL.map(async (id) => (await ink(id)).length)), [1, 1, 1, 1]);
+    await page.evaluate(() => { bench.release('1>3'); bench.release('1>2'); });
+    await page.waitForTimeout(900);
+    const all = await Promise.all(ALL.map(ink));
+    for (const [i, id] of ALL.entries()) { assert.equal(all[i].length, 1, `${id} has ${all[i].length} lines`); near(all[i][0], all[0][0], .02, id); }
+  }, four);
+  await test('four: whoever reloads gets the lines from one of the others, and from the next one if that one does not answer', async ({ page, drag, ink }) => {
+    await page.click('#ta [data-testid=overlay-pen]'); await page.click('#ta [data-testid=overlay-keep]');
+    await drag('ba', [[.1, .1], [.4, .1]]);
+    await page.waitForTimeout(200);
+    const again = (seat) => page.evaluate((s) => { bench.log.length = 0; bench.overlays[s].destroy(); bench.overlays[s] = bench.make(s); }, seat);
+    const answers = () => page.evaluate(() => bench.log.filter((m) => m.type === 'ov' && JSON.parse(m.wire).t === 'sync').map((m) => [m.from, m.to]));
+    await again(3);
+    await page.waitForTimeout(400);
+    assert.equal((await ink('bd')).length, 1);
+    assert.deepEqual(await answers(), [[0, 3]], 'one answer, to the one who asked');
+    await page.evaluate(() => bench.hold('0>3'));
+    await again(3);
+    await page.waitForTimeout(500);
+    assert.equal((await ink('bd')).length, 0);
+    await page.waitForTimeout(2000);
+    assert.equal((await ink('bd')).length, 1);
+    assert.deepEqual(await answers(), [[0, 3], [1, 3]]);
+  }, four);
+  await test('four: two ghosts, and somebody who has gone', async ({ page, move }) => {
+    await page.evaluate(() => { for (const o of bench.overlays) { o.setGhost(1, true); o.setGhost(2, true); o.setGhost(7, true); } });
+    await page.evaluate(() => { for (const s of [1, 2, 3]) bench.inject(0, 'ov.cursor', { n: 9e14, x: s * 20000, y: 50000, k: 0 }, s); });
+    await page.waitForTimeout(200);
+    const kinds = () => page.evaluate(() => [...document.querySelectorAll('#sa .mpo-cursor')].map((c) => (c.hasAttribute('data-on') ? c.dataset.kind : 'hidden')));
+    assert.deepEqual(await kinds(), ['ghost', 'ghost', 'arrow']);
+    await page.evaluate(() => { bench.players[2].connected = false; bench.changed(); });
+    await page.waitForTimeout(100);
+    assert.deepEqual(await kinds(), ['ghost', 'hidden', 'arrow']);
+  }, four);
   await test('idle costs nothing and destroy cleans up', async ({ page, drag }) => {
     await page.evaluate(() => { const raf = window.requestAnimationFrame; window.frames_ = 0; window.requestAnimationFrame = (f) => { window.frames_++; return raf.call(window, f); }; });
     await page.click('#ta [data-testid=overlay-pen]');

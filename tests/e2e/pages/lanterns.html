@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Rush test bench</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../../css/tokens.css">
+<link rel="stylesheet" href="../../../css/app.css">
+<style>
+  html, body { height: auto; overflow: auto; margin: 0; background: #0c0e14; }
+  #bench { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+  .stage { position: relative; overflow: hidden; }
+</style>
+<div id="bench"></div>
+<script type="module">
+  // The game for 2 to 4 people on one page, without a network: ?seats=3&show=0,1&w=360&h=592&seed=x&names=Ada,Ben
+  // bench.state is the table, bench.set(state) puts another one there, bench.act(seat, action) moves for somebody who is not shown.
+  import game from '../../../js/games/lanterns/index.js';
+  import { resultPanel } from '../../../js/core/ui.js';
+  const q = new URLSearchParams(location.search), num = (key, or) => Number(q.get(key) ?? or), count = num('seats', 3);
+  const { setup, reduce, view, isOver, away } = game.logic;
+  const COLORS = ['#ff7a66', '#41cdbb', '#8fb4ff', '#f2c14e'], NAMES = (q.get('names') ?? 'Ada,Ben,Cleo,Dan').split(',');
+  const players = Array.from({ length: count }, (_, seat) => ({ seat, name: NAMES[seat], color: COLORS[seat], flag: ['pennant', 'cat', 'moon', 'crown'][seat], connected: true }));
+  players.forEach(({ seat, color }) => document.documentElement.style.setProperty(`--p${seat}`, color));
+  const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: game.styles });
+  document.head.append(link);
+  await new Promise((ok) => { link.onload = ok; link.onerror = ok; });
+
+  let state = setup({ seed: q.get('seed') ?? 'bench', options: {}, startingSeat: 0, seats: count }), shift = 0;
+  const now = () => Date.now() + shift;
+  const pages = new Map(), sounds = [], marks = [], results = [], refused = [], listeners = new Set(), jobs = [];
+  let busy = false;
+  const run = (job) => { jobs.push(job); if (busy) return; busy = true; while (jobs.length) jobs.shift()(); busy = false; }; // a move that is made inside update() comes after it, like in the real room
+  const send = (seat, initial = false) => { const p = pages.get(seat); p?.game?.update(JSON.parse(JSON.stringify(p.lie ? p.lie(view(state, seat)) : view(state, seat))), { initial, pending: 0 }); };
+  const act = (seat, action, at = now()) => run(() => { const next = reduce(state, action, { seat, now: at }); if (next === state) { refused.push({ seat, action }); return; } state = next; for (const s of pages.keys()) send(s); });
+  const api = (seat) => ({
+    seat, other: count === 2 ? 1 - seat : null, players, options: {}, round: 1, now, dispatch: (action) => act(seat, action),
+    send() {}, on: () => () => {}, onPlayers: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    toast() {}, sound(name) { sounds.push({ seat, name, at: Date.now() }); },
+    result(info) { results.push({ seat, ...info }); const p = pages.get(seat); p.result ??= resultPanel(p.box, { onAgain() {}, onNext() {}, onChange() {} }); p.result.set(info); },
+    rematch() {}, lobby() {},
+  });
+  function open(seat, w = num('w', 360), h = num('h', 592)) {
+    const box = document.createElement('div'), root = document.createElement('div');
+    box.className = 'stage'; box.id = `box${seat}`; box.style.cssText = `width:${w}px;height:${h}px`;
+    box.style.setProperty('--me', `var(--p${seat})`);
+    root.style.cssText = 'position:absolute;inset:0';
+    box.append(root);
+    document.getElementById('bench').append(box);
+    root.addEventListener('mp:seat', (e) => marks.push({ page: seat, ...e.detail }));
+    const p = { box, root, game: null, result: null, lie: null };
+    pages.set(seat, p);
+    p.game = game.mount(root, api(seat));
+    run(() => send(seat, true));
+    return p;
+  }
+  const close = (seat) => { const p = pages.get(seat); p?.game.destroy(); p?.result?.remove(); p?.box.remove(); pages.delete(seat); };
+  for (const seat of (q.get('show') ?? '0').split(',').map(Number)) open(seat);
+  Object.assign(window, { bench: {
+    get state() { return state; }, set(next, initial = true) { run(() => { state = next; for (const s of pages.keys()) send(s, initial); }); },
+    act, pages, sounds, marks, results, refused, players, open, close, now, isOver: () => isOver(state), later(ms) { shift += ms; }, logic: await import('../../../js/games/lanterns/logic.js'),
+    connected(seat, yes) { players[seat].connected = yes; listeners.forEach((fn) => fn(players)); }, away(seat, gone) { run(() => { state = away(state, seat, gone, { now: now() }); for (const s of pages.keys()) send(s); }); },
+  } });
+</script>
+</html>

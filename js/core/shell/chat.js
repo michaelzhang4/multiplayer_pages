@@ -4,6 +4,7 @@ import { el } from '../dom.js';
 import { TEXT_MAX } from '../talk.js';
 import { icon } from './icons.js';
 import { keepKeys } from './keyboard.js';
+import { are, names } from './words.js';
 
 const BY_HAND_MS = 700; // so soon after a press outside of the chat or Tab, a change of focus is what the person wanted
 
@@ -20,7 +21,7 @@ export function createChat({ session, talk }) {
       el('button', { type: 'submit', class: 'icon-btn', title: 'Send', 'aria-label': 'Send', 'data-testid': 'chat-send', onmousedown: (e) => e.preventDefault() }, icon('send')))); // the phone keyboard stays open
 
   // ---- what is in it
-  const rows = new Map(); // message id -> its element
+  const rows = new Map(); // who and message id -> its element
   let atEnd = true;       // false while somebody reads further up
   const toEnd = () => { list.scrollTop = list.scrollHeight; atEnd = true; };
   list.addEventListener('scroll', () => { atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 48; });
@@ -28,26 +29,30 @@ export function createChat({ session, talk }) {
 
   function paint() {
     if (isSeen()) talk.read();
-    const { log, unread } = talk, here = new Set(log.map((m) => m.id)), follow = atEnd || (!rows.has(log.at(-1)?.id) && log.at(-1)?.seat === session.seat);
+    const { log, unread } = talk, keys = log.map((m) => `${m.mine ? 'me' : m.place} ${m.id}`), here = new Set(keys), follow = atEnd || (log.at(-1)?.mine && !rows.has(keys.at(-1)));
     badge.hidden = !unread;
     badge.textContent = unread > 9 ? '9+' : unread;
     button.setAttribute('aria-label', unread ? `Chat, ${unread} new` : 'Chat');
-    for (const [id, row] of rows) if (!here.has(id)) { row.remove(); rows.delete(id); }
+    for (const [key, row] of rows) if (!here.has(key)) { row.remove(); rows.delete(key); }
     log.forEach((m, i) => {
-      const mine = m.seat === session.seat;
-      if (!rows.has(m.id)) {
-        rows.set(m.id, el('div', { class: 'msg', dataset: { seat: m.seat, mine }, 'data-testid': 'chat-message' }, !mine && log[i - 1]?.seat !== m.seat && el('b', { class: 'msg-name' }, m.name), el('p', { dir: 'auto' }, m.text)));
-        list.append(rows.get(m.id));
+      const before = log[i - 1], first = !before || before.mine || before.place !== m.place;
+      if (!rows.has(keys[i])) {
+        rows.set(keys[i], el('div', { class: 'msg', dataset: { place: m.place, mine: m.mine }, 'data-testid': 'chat-message' }, !m.mine && first && el('b', { class: 'msg-name' }, m.name), el('p', { dir: 'auto' }, m.text)));
+        list.append(rows.get(keys[i]));
+        paintColor(rows.get(keys[i]));
       }
-      const row = rows.get(m.id), late = row.querySelector('.msg-late');
-      if (mine && !m.sent && !late) row.append(el('span', { class: 'msg-late', 'data-testid': 'chat-late' }, 'Not sent yet'));
+      const row = rows.get(keys[i]), late = row.querySelector('.msg-late');
+      if (m.mine && !m.sent && !late) row.append(el('span', { class: 'msg-late', 'data-testid': 'chat-late' }, 'Not sent yet'));
       if (m.sent) late?.remove();
     });
     if (follow) toEnd();
   }
-  function paintPartner() {
+  function paintColor(row) { const p = row.dataset.mine === 'true' ? session.people[session.place] : session.people[row.dataset.place]; if (p) row.style.setProperty('--c', p.color); }
+  function paintPeople() {
+    const others = session.people.filter((p) => p && !p.me && !p.left), gone = others.filter((p) => !p.connected);
     node.toggleAttribute('data-away', !session.partnerOnline);
-    away.textContent = session.partnerOnline ? '' : 'Your partner is not connected.';
+    away.textContent = !others.length ? 'Nobody else is here.' : gone.length ? `${names(gone.map((p) => p.name))} ${are(gone.length)} not connected.` : '';
+    for (const row of rows.values()) paintColor(row);
   }
 
   function toggle(open) {
@@ -84,9 +89,9 @@ export function createChat({ session, talk }) {
 
   const size = new ResizeObserver(() => { if (!isSeen()) return; if (talk.unread) paint(); if (atEnd) toEnd(); });
   size.observe(list);
-  const offs = [talk.on('chat', paint), session.on('players', paintPartner), session.on('status', paintPartner)];
+  const offs = [talk.on('chat', paint), session.on('players', paintPeople), session.on('status', paintPeople)];
   paint();
-  paintPartner();
+  paintPeople();
   return {
     button, node,
     destroy() { size.disconnect(); for (const off of offs) off(); document.removeEventListener('focusin', onFocus); for (const type of ['pointerdown', 'pointerup']) document.removeEventListener(type, onPress, true); },

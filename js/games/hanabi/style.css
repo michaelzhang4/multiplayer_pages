@@ -334,6 +334,144 @@
   .g-hanabi .hb-who__rest { display: none; }
 }
 
+/* ---------------------------------------------------------------- three or four
+   Every other hand has a row of its own, whoever is next on top: the lantern with the name, what they did last, their cards, and below each card what they
+   were told. Then the table, my hand, and a bar in which every move is made: choose a card, then one of two buttons that never move.
+   --share is the height all the others have together, --wide and --high what that leaves for one card of theirs; --mcw and --mch are mine. */
+.g-hanabi[data-seats] .hb-layout {
+  --k: 4; --rows: 3; --share: 40cqh; --plate: 78px; --lantern: 26px; --between: 6px; --near: 6px; --told: 18px; --bar: 46px; --foot: 6px;
+  --wide: calc((100cqw - 2 * var(--pad) - var(--plate) - 8px - (var(--k) - 1) * var(--near)) / var(--k));
+  --high: calc((var(--share) - (var(--rows) - 1) * var(--between)) / var(--rows) - var(--told));
+  --mch: 13.7cqh; --mcw: min(calc((100cqw - 2 * var(--pad) - (var(--k) - 1) * var(--gap)) / var(--k)), calc(var(--mch) / 1.15));
+}
+.g-hanabi[data-seats="3"] .hb-layout { --k: 5; --rows: 2; --share: 34cqh; --told: 22px; }
+.g-hanabi .hb-others { --gap: var(--near); --cw: min(var(--wide), calc(var(--high) * 1.12)); --ch: min(var(--high), calc(var(--wide) * 1.55)); display: grid; gap: var(--between); }
+.g-hanabi[data-seats] .hb-zone--mine { --cw: var(--mcw); --ch: var(--mch); }
+.g-hanabi[data-seats] .hb-zone--mine :is(.hb-head, .hb-hand) { width: calc(var(--k) * var(--cw) + (var(--k) - 1) * var(--gap)); }
+.g-hanabi[data-seats] .hb-zone--mine .hb-hand { height: var(--ch); }
+
+.g-hanabi .hb-seat { display: grid; grid-template-columns: var(--plate) calc(var(--k) * var(--cw) + (var(--k) - 1) * var(--gap)); justify-content: center; column-gap: 8px; }
+.g-hanabi .hb-seat .hb-hand { width: auto; height: calc(var(--ch) + var(--told)); margin: 0; justify-content: start; }
+.g-hanabi .hb-plate { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: center; gap: 4px; }
+.g-hanabi[data-seats] .hb-lamp--seat { --lamp: var(--who); position: relative; left: 0; width: 100%; height: var(--lantern); pointer-events: auto; } /* the whole of a long name on hover */
+.g-hanabi .hb-lamp--seat .paper { fill: color-mix(in srgb, var(--who) 17%, #1d2438); stroke: color-mix(in srgb, var(--who) 38%, #3d4768); }
+.g-hanabi[data-seats] .hb-lamp--seat .is-low { display: block; } .g-hanabi[data-seats] .hb-lamp--seat .is-tall { display: none; }
+.g-hanabi[data-seats] .hb-lamp--seat .hb-turn { inset: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-spacing: 0; text-align: center; padding: 0 9px;
+  font: 700 clamp(10.5px, calc((var(--plate) - 18px) * 1.75 / var(--line)), calc(var(--lantern) * .52))/var(--lantern) var(--font-body); letter-spacing: 0; color: var(--text); }
+.g-hanabi .hb-seat.is-on .hb-lamp .lit { opacity: .9; } .g-hanabi .hb-seat.is-on .hb-lamp::before { opacity: .34; } .g-hanabi[data-seats] .hb-seat.is-on .hb-turn { color: #0d1420; }
+.g-hanabi .hb-seat.is-on .hb-light { opacity: .3; }
+.g-hanabi .hb-seat .hb-light { inset: calc(-2 * var(--between)) calc(-1 * var(--pad)); background: radial-gradient(62% 50% at calc(var(--plate) / 2 + var(--pad)) 42%, var(--who), transparent); }
+.g-hanabi .hb-seat.is-gone .hb-lamp { opacity: .55; } /* only the lantern: their cards still count, and everybody has to read them as before */
+.g-hanabi .hb-did { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 5px; max-width: 100%; font-size: 11.5px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+.g-hanabi .hb-did__word { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.g-hanabi .hb-seat:is(.is-on, .is-gone) .hb-did { color: var(--text); font-weight: 600; }
+.g-hanabi .hb-chip { display: inline-flex; align-items: center; gap: 2px; height: 17px; padding: 0 5px; border-radius: 4px; background: var(--suit, #46527a); color: var(--ink, var(--text)); font: 800 13px/17px var(--font-display); }
+.g-hanabi .hb-chip .hb-sym { width: 11px; height: 11px; }
+
+/* a card is a button here */
+.g-hanabi[data-seats] .hb-card { position: relative; display: block; margin: 0; padding: 0; border: 0; border-radius: calc(var(--cw) * .11); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: translate .15s var(--ease); }
+.g-hanabi[data-seats][data-turn="over"] .hb-card { cursor: default; }
+.g-hanabi[data-seats] :is(.hb-card, .hb-tell) > * { pointer-events: none; } /* what is inside is drawn anew now and then: the button itself gets the click */
+.g-hanabi .hb-card[aria-pressed="true"] .hb-face { box-shadow: 0 0 0 3px #fff, 0 6px 14px rgb(0 0 0 / .55); animation: none; }
+
+.g-hanabi .hb-bar { display: grid; grid-template-columns: minmax(0, .6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; width: min(100%, 560px); height: var(--bar); margin: 6px auto 0; }
+.g-hanabi .hb-bar__about { align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
+.g-hanabi .hb-bar[data-about="nothing"] .hb-bar__about { grid-column: 1 / -1; text-align: center; white-space: normal; font-weight: 500; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.g-hanabi .hb-bar .hb-act { display: flex; align-items: center; justify-content: center; gap: 7px; height: auto; font-size: 15px; }
+.g-hanabi .hb-bar .hb-act[hidden] { display: none; }
+.g-hanabi .hb-bar .hb-act[aria-disabled="true"] { opacity: .38; }
+.g-hanabi .hb-tell { border-color: transparent; background: var(--suit, var(--surface-2)); color: var(--ink, var(--text)); box-shadow: 0 1px 0 rgb(255 255 255 / .22) inset; }
+.g-hanabi .hb-tell .hb-sym { width: 20px; height: 20px; } .g-hanabi .hb-tell b { font: 800 24px/1 var(--font-display); }
+.g-hanabi .hb-mini { display: flex; gap: 2px; margin-left: 5px; }
+@container hanabi (max-width: 559px) or (max-height: 480px) { .g-hanabi .hb-tell__word { display: none; } }
+@container hanabi (max-width: 559px) { .g-hanabi[data-seats] .hb-zone--mine .hb-head { width: 100%; } }
+.g-hanabi .hb-mini i { box-sizing: border-box; width: 8px; height: 12px; border: 1.5px solid currentColor; border-radius: 2px; opacity: .45; } .g-hanabi .hb-mini .is-marked { background: currentColor; opacity: 1; }
+.g-hanabi[data-turn="partner"] .hb-bar[data-about="nothing"] .hb-bar__about { opacity: .6; }
+.g-hanabi .hb-spark.is-hint { background: #fff1c9; box-shadow: 0 0 12px 4px var(--accent); }
+@media (hover: hover) {
+  .g-hanabi[data-seats]:not([data-turn="over"]) .hb-card:hover .hb-face { filter: brightness(1.1); }
+  .g-hanabi .hb-tell:hover:not([aria-disabled="true"]) { background: var(--suit, var(--surface-2)); filter: brightness(1.14); }
+}
+/* before a hint is given: which cards it would mark */
+.g-hanabi[data-seats]:has([data-testid="tell-colour"]:is(:hover, :focus-visible)) .hb-card[data-match~="colour"] .hb-face,
+.g-hanabi[data-seats]:has([data-testid="tell-rank"]:is(:hover, :focus-visible)) .hb-card[data-match~="rank"] .hb-face { box-shadow: 0 0 0 3px #fff, 0 0 16px 3px rgb(255 255 255 / .4); }
+
+/* the end */
+.g-hanabi[data-turn="over"] .hb-bar { display: none; }
+.g-hanabi[data-turn="over"] .hb-seat .hb-hand { height: var(--ch); } .g-hanabi[data-turn="over"] .hb-seat .hb-told { display: none; }
+
+/* Small cards have no room for the firework, so the number and its sign fill them: beside each other on a wide card, above each other on a narrow one. */
+@container hanabi (max-aspect-ratio: 119/100) or (max-height: 310px) {
+  .g-hanabi[data-seats="4"] :is(.hb-others, .hb-fx) { --firework: none; --number: 0 auto 0 13%; --by-w: .58; --by-h: .66; --sign: 0 13% 0 auto; --sign-w: 34%; }
+}
+@container hanabi (max-width: 559px) or ((max-height: 480px) and (min-aspect-ratio: 3/2)) {
+  .g-hanabi[data-seats="3"] :is(.hb-others, .hb-fx) { --firework: none; --number: 5% 0 auto; --by-w: .72; --sign: auto 0 8%; --sign-w: 46%; }
+}
+@container hanabi ((max-width: 559px) and (min-height: 700px)) or ((max-height: 480px) and (min-height: 311px) and (min-aspect-ratio: 3/2)) {
+  .g-hanabi[data-seats="4"] :is(.hb-others, .hb-fx) { --firework: none; --number: 4% 0 auto; --by-w: .72; --by-h: .57; --sign: auto 0 7%; --sign-w: 44%; }
+}
+.g-hanabi[data-seats] :is(.hb-seat, .hb-fly) .hb-face > .hb-burst { display: var(--firework, block); }
+.g-hanabi[data-seats] :is(.hb-seat, .hb-fly) .hb-face > .hb-rank { inset: var(--number, 4% auto auto 11%); display: grid; align-content: center; text-align: center; font-size: min(calc(var(--cw) * var(--by-w, .5)), calc(var(--ch) * var(--by-h, 9))); }
+.g-hanabi[data-seats] :is(.hb-seat, .hb-fly) .hb-face > .hb-sym { inset: var(--sign, 8% 10% auto auto); margin: auto; width: var(--sign-w, 27%); }
+@container hanabi (max-width: 559px) and (min-height: 700px) {
+  .g-hanabi[data-seats] .hb-layout { --told: 23px; --between: 7px; --lantern: 28px; --bar: 50px; }
+}
+/* tablets, and one half of a screen */
+@container hanabi (min-width: 560px) {
+  .g-hanabi[data-seats] .hb-layout { --plate: clamp(120px, 21cqw, 180px); --lantern: 34px; --told: 26px; --between: 10px; --near: 10px; --bar: 50px; --foot: 8px; }
+  .g-hanabi .hb-did { font-size: 13.5px; line-height: 17px; } .g-hanabi .hb-chip { height: 20px; font-size: 15px; } .g-hanabi .hb-chip .hb-sym { width: 13px; height: 13px; }
+  .g-hanabi .hb-bar__about { font-size: 16px; } .g-hanabi .hb-bar[data-about="nothing"] .hb-bar__about { font-size: 15px; } .g-hanabi .hb-bar .hb-act { font-size: 16px; }
+}
+@container hanabi (min-width: 700px) and (min-aspect-ratio: 88/100) and (min-height: 481px) {
+  .g-hanabi[data-seats] .hb-layout { --beside: calc((100cqw - var(--k) * var(--mcw) - (var(--k) - 1) * var(--gap)) / 2); --lh: min(calc(var(--head) + var(--mch) + 4px), calc((var(--beside) - 8px) * 4 / 3)); }
+  .g-hanabi[data-seats] .hb-lamp--seat::before { inset: -70% -26%; }
+}
+/* room for them side by side */
+@container hanabi (min-width: 860px) and (min-aspect-ratio: 120/100) and (min-height: 481px) {
+  .g-hanabi[data-seats] .hb-layout {
+    --between: 28px; --told: clamp(24px, 3cqh, 34px); --high: calc(19cqh - 14px); --mch: calc(20cqh - 16px); --mcw: calc(var(--mch) / 1.35);
+    --wide: calc(((100cqw - 2 * var(--pad) - (var(--rows) - 1) * var(--between)) / var(--rows) - (var(--k) - 1) * var(--near)) / var(--k));
+  }
+  .g-hanabi .hb-others { --cw: min(var(--wide), calc(var(--high) / 1.3)); --ch: min(var(--high), calc(var(--wide) * 1.4)); grid-auto-flow: column; justify-content: space-evenly; }
+  .g-hanabi .hb-seat { grid-template-columns: calc(var(--k) * var(--cw) + (var(--k) - 1) * var(--gap)); row-gap: 5px; }
+  .g-hanabi .hb-plate { grid-template-columns: min(46%, 190px) minmax(0, 1fr); align-items: center; justify-items: start; gap: 12px; }
+  .g-hanabi .hb-did { flex-wrap: nowrap; }
+  .g-hanabi .hb-seat .hb-light { inset: -5px -14px 0; background: radial-gradient(70% 90% at 26% 6%, var(--who), transparent); }
+  .g-hanabi .hb-card[aria-pressed="true"] { translate: 0 -4px; }
+}
+/* a phone held sideways: the others on the left, the table and my hand on the right, the bar beside my cards */
+@container hanabi (max-height: 480px) and (min-aspect-ratio: 3/2) {
+  .g-hanabi[data-seats] .hb-layout {
+    --plate: 70px; --near: 5px; --between: 5px; --told: 17px; --theirs: 47cqw; --share: calc(100cqh - 10px); --bar: auto;
+    --wide: calc((var(--theirs) - var(--plate) - 8px - (var(--k) - 1) * var(--near)) / var(--k));
+    --mch: 22cqh; --mcw: min(calc(var(--mch) / 1.1), calc((100cqw - 2 * var(--pad) - 14px - var(--theirs) - 100px - (var(--k) - 1) * var(--gap)) / var(--k)));
+    --col: calc((100cqw - 2 * var(--pad) - 14px - var(--theirs)) / 5); --aside: 0px;
+    grid-template: minmax(0, 1fr) auto auto / var(--theirs) minmax(0, 1fr);
+  }
+  .g-hanabi[data-seats="3"] .hb-layout { --plate: 64px; --theirs: 48cqw; }
+  .g-hanabi[data-seats] .hb-zone { grid-column: auto; margin: 0; }
+  .g-hanabi .hb-others { grid-area: 1 / 1 / 4 / 2; align-content: center; }
+  .g-hanabi[data-seats] .hb-table { grid-area: 1 / 2; } .g-hanabi[data-seats] .hb-news { grid-area: 2 / 2; }
+  .g-hanabi[data-seats] .hb-zone--mine { grid-area: 3 / 2; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; }
+  .g-hanabi[data-seats] .hb-zone--mine :is(.hb-head, .hb-hand) { grid-column: 1; margin: 0; }
+  .g-hanabi .hb-bar { grid-area: 1 / 2 / 3 / 3; grid-template: 1fr 1fr / 1fr; width: auto; margin: 0; gap: 6px; }
+  .g-hanabi .hb-bar:not([data-about="nothing"]) .hb-bar__about { display: none; }
+  .g-hanabi .hb-bar[data-about="nothing"] .hb-bar__about { grid-area: 1 / 1 / 3 / 2; font-size: 12px; }
+  .g-hanabi[data-seats] .hb-zone--mine .hb-who { display: none; } .g-hanabi[data-seats] .hb-lamp--mine { left: 0; }
+  /* the end: the result needs the height of the news and of my lantern */
+  .g-hanabi[data-seats][data-turn="over"] .hb-layout { grid-template-rows: minmax(0, 1fr) auto auto; }
+  .g-hanabi[data-seats][data-turn="over"] :is(.hb-news, .hb-zone--mine .hb-head, .hb-lamp--mine) { display: none; }
+  .g-hanabi[data-seats][data-turn="over"] .hb-zone--mine { grid-area: 2 / 2; justify-content: center; } .g-hanabi[data-seats][data-turn="over"] .hb-dock { grid-area: 3 / 2; position: static; width: auto; min-height: 62px; }
+  .g-hanabi[data-seats] .hb-dock .result { min-height: 62px; padding: 0 8px 0 11px; column-gap: 8px; } .g-hanabi[data-seats] .hb-dock .result h2 { font-size: 15px; } .g-hanabi[data-seats] .hb-dock .result-sub { font-size: 12px; }
+  .g-hanabi[data-seats] .hb-dock .btn { padding-inline: 8px; font-size: 14px; }
+}
+@container hanabi (max-height: 620px) and (min-height: 481px) { .g-hanabi[data-seats][data-turn="over"] .hb-news { display: none; } }
+@container hanabi (max-height: 620px) and (min-width: 860px) and (min-height: 481px) { .g-hanabi[data-seats][data-turn="over"] .hb-layout { --high: calc(17cqh - 14px); --mch: calc(17cqh - 10px); } }
+@container hanabi (max-height: 310px) and (min-aspect-ratio: 3/2) {
+  .g-hanabi[data-seats] .hb-layout { --gap: 5px; } .g-hanabi[data-seats] :is(.hb-fw, .hb-fw:nth-child(even)) .hb-fw__burst { width: 100%; height: 100%; align-self: center; }
+  .g-hanabi[data-seats][data-turn="over"] .hb-tally { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .g-hanabi *, .g-hanabi *::before, .g-hanabi *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

@@ -145,7 +145,8 @@ export function createReactions(talk) {
 // ---------------------------------------------------------------- what floats up
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const lastSticker = [0, 0];
+const lastSticker = [0, 0, 0, 0];
+const SIDE = [0, 0, 24, 24]; // the third and the fourth person are a little further in, left and right
 function picture({ url, moving }) {
   const img = el('img', { src: url, alt: 'Sticker', draggable: 'false' });
   if (!moving || !calm.matches) return img;
@@ -154,15 +155,15 @@ function picture({ url, moving }) {
   return first;
 }
 
-/** Shows an emoji or a sticker at the side of whoever sent it. It takes no clicks and goes by itself. @returns {boolean} whether there was room */
-export function float(layer, player, { emoji, ...sticker }) {
+/** Shows an emoji or a sticker at the side of whoever sent it. It takes no clicks and goes by itself. `side`: 0-3. @returns {boolean} whether there was room */
+export function float(layer, player, side, { emoji, ...sticker }) {
   if (!player || layer.childElementCount > 12) return false;
   if (!emoji) { // one sticker at a time and side, and none that only flash by
-    if (performance.now() - lastSticker[player.seat] < 200) return false;
-    lastSticker[player.seat] = performance.now();
-    layer.querySelector(`.float--sticker[data-seat="${player.seat}"]`)?.remove();
+    if (performance.now() - lastSticker[side] < 200) return false;
+    lastSticker[side] = performance.now();
+    layer.querySelector(`.float--sticker[data-side="${side}"]`)?.remove();
   }
-  const node = el('div', { class: `float${emoji ? '' : ' float--sticker'}`, 'data-testid': emoji ? 'reaction' : 'sticker-shown', style: { '--c': player.color, '--x': `${emoji ? 8 + Math.random() * 16 : 3}%`, '--drift': `${Math.random() * 40 - 20}px` }, dataset: { seat: player.seat } },
+  const node = el('div', { class: `float${emoji ? '' : ' float--sticker'}`, 'data-testid': emoji ? 'reaction' : 'sticker-shown', style: { '--c': player.color, '--x': `${SIDE[side] + (emoji ? 8 + Math.random() * 16 : 3)}%`, '--drift': `${Math.random() * 40 - 20}px` }, dataset: { side } },
     emoji ? el('span', { class: 'float-emoji' }, emoji) : picture(sticker), el('span', { class: 'float-name' }, player.name));
   layer.append(node);
   setTimeout(() => node.remove(), emoji ? EMOJI_MS : STICKER_MS);

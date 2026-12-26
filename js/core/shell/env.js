@@ -13,6 +13,8 @@ export const env = {
   auto: q.get('auto') || null,
   opts: parse(q.get('opts')),
   seed: q.get('seed'),
+  seat: /^[0-3]$/.test(q.get('seat') ?? '') ? Number(q.get('seat')) : null, // the place I would like
+  seats: Math.min(4, Math.max(2, Number(q.get('seats')) || 2)),               // `auto` waits for so many people
 };
 
 export const CODE_LENGTH = 12;

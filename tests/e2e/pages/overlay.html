@@ -15,20 +15,20 @@
 <style>
   html, body { height: auto; overflow: auto; }
   body { margin: 16px; background: #12151d; color: #f5f0e6; font: 14px/1.4 'Segoe UI', sans-serif; }
-  .bench { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-  .bench svg { display: block; width: 100%; height: 100%; } /* games do this; our artwork must not care */
+  .boards { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .boards svg { display: block; width: 100%; height: 100%; } /* games do this; our artwork must not care */
   .hud { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 8px; }
   .surface { position: relative; background: #1a1f2b; border-radius: 12px; }
   #sa { width: 640px; height: 420px; display: grid; place-items: center; }
-  #sb { width: 400px; height: 300px; overflow: auto; }
+  #sb, #sc, #sd { width: 400px; height: 300px; overflow: auto; }
   .board { display: grid; grid-template-columns: repeat(12, 1fr); gap: 1px; background: #0c0e14; }
   #sa .board { width: 540px; height: 360px; }
-  #sb .board { width: 312px; height: 208px; margin: 24px; }
+  #sb .board, #sc .board, #sd .board { width: 312px; height: 208px; margin: 24px; }
   #sb.big .board { width: 900px; height: 600px; }
   .board b { background: #8d93a5; }
   .board b:nth-child(5n), .board b:nth-child(7n) { background: #2b3142; }
 </style>
-<div class="bench">
+<div class="boards">
   <section><div class="hud"><span>Ada</span><div id="ta"></div></div><div id="sa" class="surface"><div id="ba" class="board"></div></div></section>
   <section><div class="hud"><span>Bo</span><div id="tb"></div></div><div id="sb" class="surface"><div id="bb" class="board"></div></div></section>
 </div>
@@ -37,18 +37,26 @@
   import { createOverlay } from '../../../js/core/overlay.js';
   import { sound } from '../../../js/core/sound.js';
   const q = new URLSearchParams(location.search);
-  const lag = Number(q.get('lag') ?? 60);
+  const lag = Number(q.get('lag') ?? 60), count = Number(q.get('players') ?? 2);
+  const held = {}; // "from>to" -> what is on its way until release(), in its order
   const players = [
     { seat: 0, name: 'Ada', color: '#ff7a66', flag: 'star', connected: true },
     { seat: 1, name: q.get('name') ?? 'Bo', color: '#41cdbb', flag: 'moon', connected: true },
-  ];
-  const bus = [new Map(), new Map()], log = [], sounds = [], playersFns = new Set();
+    { seat: 2, name: 'Cem', color: '#6db3ff', flag: 'bolt', connected: true },
+    { seat: 3, name: 'Dia', color: '#b4d95a', flag: 'fish', connected: true },
+  ].slice(0, count);
+  const bus = players.map(() => new Map()), log = [], sounds = [], playersFns = new Set();
+  for (const p of players.slice(2)) document.querySelector('.boards').insertAdjacentHTML('beforeend', `<section><div class="hud"><span>${p.name}</span><div id="t${'abcd'[p.seat]}"></div></div><div id="s${'abcd'[p.seat]}" class="surface"><div id="b${'abcd'[p.seat]}" class="board"></div></div></section>`);
   const api = (seat) => ({
-    seat, other: 1 - seat, players,
-    send(type, payload, { volatile = false } = {}) {
+    seat, other: count === 2 ? 1 - seat : null, players,
+    send(type, payload, { volatile = false, to = null } = {}) {
       const wire = JSON.stringify(payload);
-      log.push({ from: seat, type, volatile, wire, at: performance.now() });
-      setTimeout(() => { for (const fn of bus[1 - seat].get(type) ?? []) fn(JSON.parse(wire)); }, lag);
+      log.push({ from: seat, to, type, volatile, wire, at: performance.now() });
+      for (const p of players) {
+        if (p.seat === seat || (to !== null && to !== p.seat)) continue;
+        const arrive = () => { for (const fn of bus[p.seat].get(type) ?? []) fn(JSON.parse(wire), seat); }, way = held[`${seat}>${p.seat}`];
+        if (way) way.push(arrive); else setTimeout(arrive, lag);
+      }
     },
     on(type, fn) {
       const set = bus[seat].get(type) ?? new Set();
@@ -59,7 +67,7 @@
     sound(name) { sounds.push({ seat, name }); sound.play(name); },
   });
   const clicks = [];
-  for (const id of ['ba', 'bb']) {
+  for (const id of ['ba', 'bb', 'bc', 'bd'].slice(0, count)) {
     const board = document.getElementById(id);
     for (let i = 0; i < 96; i++) board.append(document.createElement('b'));
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'click', 'contextmenu', 'wheel']) {
@@ -67,10 +75,10 @@
     }
   }
   const $ = (id) => document.getElementById(id);
-  const make = (seat) => seat ? createOverlay({ api: api(1), board: $('bb'), surface: $('sb'), toolbar: $('tb'), hotkey: 'd' })
-    : createOverlay({ api: api(0), board: $('ba'), surface: $('sa'), toolbar: $('ta'), hotkey: q.get('hotkey') ?? 'd' });
-  const overlays = [make(0), make(1)];
+  const make = (seat) => { const c = 'abcd'[seat]; return createOverlay({ api: api(seat), board: $(`b${c}`), surface: $(`s${c}`), toolbar: $(`t${c}`), hotkey: seat ? 'd' : q.get('hotkey') ?? 'd' }); };
+  const overlays = players.map((p) => make(p.seat));
   Object.assign(window, { bench: { overlays, log, clicks, sounds, players, bus, make, api, createOverlay, changed: () => playersFns.forEach((f) => f(players)),
-    inject: (seat, type, payload) => { for (const fn of bus[seat].get(type) ?? []) fn(payload); } } });
+    hold: (way) => { held[way] = []; }, release: (way) => { const list = held[way]; delete held[way]; list.forEach((f) => f()); },
+    inject: (seat, type, payload, from = seat ? 0 : 1) => { for (const fn of bus[seat].get(type) ?? []) fn(payload, from); } } });
 </script>
 </html>

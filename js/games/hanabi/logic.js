@@ -1,11 +1,12 @@
-// Two-player Hanabi, pure rules. One change from the standard game: there is no final round. When the deck runs out
-// the hands simply shrink, and the show ends once the score equals the best score that is still possible.
+// Hanabi for two to four, pure rules. Three or four play the standard game: once the last card is drawn, everybody has one more turn.
+// Two play without that final round. When the deck runs out their hands simply shrink, and the show ends once the score equals
+// the best score that is still possible.
 import { createRng } from '../../core/rng.js';
 
 export const SUITS = ['red', 'yellow', 'green', 'blue', 'white'];
 export const RANKS = [1, 2, 3, 4, 5];
 export const COPIES = { 1: 3, 2: 2, 3: 2, 4: 2, 5: 1 };
-export const HAND_SIZE = 5;
+export const handSize = (seats) => (seats > 3 ? 4 : 5);
 export const MAX_CLUES = 8;
 export const FUSES = 3;
 export const PERFECT = 25;
@@ -15,29 +16,32 @@ const face = ({ id, suit, rank }) => ({ id, suit, rank });
 
 // ---------------------------------------------------------------- setup
 
-export function setup({ seed, options, startingSeat } = {}) {
+export function setup({ seed, options, startingSeat, seats } = {}) {
+  const n = seats === 3 || seats === 4 ? seats : 2, dealt = n * handSize(n);
   const cards = [];
   for (const suit of SUITS) for (const rank of RANKS) for (let i = 0; i < COPIES[rank]; i++) cards.push({ suit, rank });
   // Ids are handed out after the shuffle (they are the draw order), so an id says nothing about the card.
   const deck = createRng(`hanabi:${seed}`).shuffle(cards).map((c, id) => ({ id, ...c }));
 
-  const first = startingSeat === 1 ? 1 : 0;
-  const hands = [[], []];
-  for (let i = 0; i < HAND_SIZE * 2; i++) hands[(first + i) % 2].unshift({ ...deck[i], know: untold() }); // newest first, like every later draw
+  const first = Number.isInteger(startingSeat) && startingSeat > 0 && startingSeat < n ? startingSeat : 0;
+  const hands = Array.from({ length: n }, () => []);
+  for (let i = 0; i < dealt; i++) hands[(first + i) % n].unshift({ ...deck[i], know: untold() }); // newest first, like every later draw
 
   const last = { n: 0, type: 'deal', seat: first };
   return {
     fuseLimit: options?.fuses === 'none' ? null : FUSES, // null: misplays are only counted
     turn: first,
     hands,
-    deck: deck.slice(HAND_SIZE * 2), // next draw first
+    deck: deck.slice(dealt), // next draw first
     fireworks: Object.fromEntries(SUITS.map((s) => [s, 0])),
     discard: [],
     clues: MAX_CLUES,
     strikes: 0,
-    over: null, // { reason: 'perfect' | 'maximum' | 'fuses', score, max }
+    over: null, // { reason: 'perfect' | 'maximum' | 'fuses' | 'last', score, max }
     last,
     log: [last],
+    // Only with three or four: who has left the room, and once the deck is empty the seats that still have their last turn.
+    ...(n > 2 && { away: Array(n).fill(false), final: null }),
   };
 }
 
@@ -60,7 +64,7 @@ export const maxScore = (state) => SUITS.reduce((sum, s) => sum + suitMax(state,
 /** Kinds of action open to `seat` if it is their turn. Passing exists only for a player who can do nothing else. */
 export function legal(state, seat) {
   const mine = state.hands[seat].length > 0;
-  const clue = state.clues > 0 && state.hands[1 - seat].length > 0;
+  const clue = state.clues > 0 && state.hands.some((hand, s) => s !== seat && hand.length > 0);
   return { clue, play: mine, discard: mine && state.clues < MAX_CLUES, pass: !mine && !clue };
 }
 
@@ -69,12 +73,12 @@ export const touched = (hand, kind, value) =>
   hand.filter((c) => (kind === 'colour' ? c.suit === value : c.rank === value)).map((c) => c.id);
 
 // ---------------------------------------------------------------- actions
-// { type: 'clue', kind: 'colour', value: 'red' }   { type: 'clue', kind: 'rank', value: 3 }
+// { type: 'clue', kind: 'colour', value: 'red' }   { type: 'clue', kind: 'rank', value: 3 }   with three or four also `to`, a seat
 // { type: 'play', card: id }   { type: 'discard', card: id }   { type: 'pass' }
 
 export function reduce(state, action, ctx) {
   const seat = ctx?.seat;
-  if (!state || state.over || !action || typeof action !== 'object' || seat !== state.turn) return state;
+  if (!state || state.over || !action || typeof action !== 'object' || seat !== state.turn || state.away?.[seat]) return state;
   const can = legal(state, seat);
   switch (action.type) {
     case 'clue': return can.clue ? clue(state, seat, action) : state;
@@ -85,14 +89,15 @@ export function reduce(state, action, ctx) {
   }
 }
 
-function clue(state, seat, { kind, value }) {
+function clue(state, seat, { kind, value, to }) {
   if (!(kind === 'colour' && SUITS.includes(value)) && !(kind === 'rank' && RANKS.includes(value))) return state;
-  const other = 1 - seat;
+  const many = state.hands.length > 2, other = many ? to : 1 - seat;
+  if (!Number.isInteger(other) || other === seat || !state.hands[other]) return state;
   const cards = touched(state.hands[other], kind, value);
   if (!cards.length) return state;
   const told = kind === 'colour' ? { suit: value } : { rank: value };
   const hand = state.hands[other].map((c) => (cards.includes(c.id) ? { ...c, know: { ...c.know, ...told } } : c));
-  return commit(state, seat, { hands: withHand(state, other, hand), clues: state.clues - 1 }, { type: 'clue', kind, value, cards });
+  return commit(state, seat, { hands: withHand(state, other, hand), clues: state.clues - 1 }, { type: 'clue', kind, value, cards, ...(many && { to }) });
 }
 
 function play(state, seat, id) {
@@ -130,9 +135,31 @@ function takeAndDraw(state, seat, slot) {
 
 function commit(state, seat, changes, event) {
   const last = { n: state.last.n + 1, seat, ...event };
-  const next = { ...state, ...changes, turn: 1 - seat, last, log: [...state.log, last] };
-  next.over = ending(next);
+  const next = { ...state, ...changes, last, log: [...state.log, last] };
+  if (state.final) next.final = state.final.filter((s) => s !== seat);
+  else if (state.away && !next.deck.length) next.final = state.hands.map((_, s) => s); // the last card is drawn: one more turn for everybody
+  return onward(next, seat);
+}
+
+/** On to the next one after `from` who is there and still has a turn, or to the end. */
+function onward(state, from) {
+  const n = state.hands.length, order = state.hands.map((_, i) => (from + 1 + i) % n);
+  const turn = order.find((s) => !state.away?.[s] && (!state.final || state.final.includes(s)));
+  const next = { ...state, turn: turn ?? state.turn, over: ending(state) };
+  // If the only last turns left belong to somebody who is gone, the show is over. If nobody at all is there, it waits.
+  if (turn === undefined && !next.over && !state.away.every(Boolean)) next.over = { reason: 'last', score: score(state), max: maxScore(state) };
   return next;
+}
+
+/**
+ * With three or four: somebody has left the room, or is back. Their turns are passed over and cost nothing.
+ * In the final round their last turn waits for them until everybody else has had theirs.
+ */
+export function away(state, seat, gone) {
+  if (!state?.away || state.over || !Number.isInteger(seat) || !state.hands[seat] || typeof gone !== 'boolean' || state.away[seat] === gone) return state;
+  const last = { n: state.last.n + 1, seat, type: gone ? 'away' : 'back' }, n = state.hands.length;
+  const next = { ...state, away: state.away.map((a, s) => (s === seat ? gone : a)), last, log: [...state.log, last] };
+  return next.away[state.turn] ? onward(next, (state.turn + n - 1) % n) : next;
 }
 
 function ending(state) {
@@ -163,5 +190,6 @@ export function view(state, seat) {
     over: state.over,
     last: state.last,
     log: state.log,
+    ...(state.away && { away: state.away, final: state.final }),
   };
 }

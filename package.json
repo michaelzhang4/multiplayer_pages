@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Two-player party and puzzle games that run entirely on GitHub Pages.",
+  "description": "Party and puzzle games for two to four friends that run entirely on GitHub Pages.",
   "scripts": {
     "dev": "node dev/serve.mjs 5173",
     "test": "node --test \"tests/unit/**/*.test.mjs\"",

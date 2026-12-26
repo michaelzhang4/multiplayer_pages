@@ -118,7 +118,9 @@ test('wake() connects at once, whatever the backoff was', async (t) => {
   broker.accepts = false;
   broker.sockets[0].readyState = 3;
   broker.sockets[0].onclose();
-  for (let s = 0; s < 60; s++) { const last = broker.sockets.at(-1); if (last.isOpen) { last.readyState = 3; last.onclose?.(); } await broker.run(1000); } // refused, again and again
+  const refuse = () => { const last = broker.sockets.at(-1); if (last.isOpen) { last.readyState = 3; last.onclose?.(); } };
+  for (let s = 0; s < 60; s++) { refuse(); await broker.run(1000); } // again and again
+  refuse(); // the last attempt may have started in the last second, and one that is so young is left alone
   const before = broker.sockets.length;
   await broker.run(300);
   broker.accepts = true;

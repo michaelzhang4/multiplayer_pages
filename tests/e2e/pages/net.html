@@ -3,29 +3,47 @@
 <title>Transport test page</title>
 <pre id="log"></pre>
 <script type="module">
-  // Driven by tests/e2e/net.mjs. Query: room, role, cid, mode.
-  import { createTransport } from '../../../js/core/net/index.js';
+  // Driven by tests/e2e/net.mjs. Query: room, mode, id (of this page; the smaller one leads a pair).
+  import { createTransport } from '../../../js/core/net/connection.js';
   const q = new URLSearchParams(location.search);
-  const T = window.T = { t0: performance.now(), peers: [], phases: [], got: [], volatile: 0, connectedAt: null, p2pAt: null };
+  const T = window.T = { t0: performance.now(), peers: [], gone: [], links: [], phases: [], got: [], from: {}, volatile: 0, connectedAt: null, p2pAt: null, times: {} };
   const log = (s) => { document.getElementById('log').textContent += `${Math.round(performance.now() - T.t0)} ${s}\n`; };
-  const t = T.t = createTransport({ room: q.get('room'), role: q.get('role'), clientId: q.get('cid'), mode: q.get('mode') ?? 'auto' });
+  const at = () => Math.round(performance.now() - T.t0);
+  const t = T.t = createTransport({ room: q.get('room'), me: q.get('id') ?? undefined, mode: q.get('mode') ?? 'auto' });
   t.on('status', (s) => {
-    const at = Math.round(performance.now() - T.t0);
     const last = T.phases.at(-1);
-    if (!last || last.phase !== s.phase || last.path !== s.path) { T.phases.push({ at, ...s }); log(JSON.stringify(s)); }
-    if (s.phase === 'connected') T.connectedAt ??= at;
-    if (s.path === 'p2p') T.p2pAt ??= at;
+    if (!last || last.phase !== s.phase || last.path !== s.path) { T.phases.push({ at: at(), ...s }); log(JSON.stringify(s)); }
+    if (s.phase === 'connected') T.connectedAt ??= at();
+    if (s.path === 'p2p') T.p2pAt ??= at();
   });
-  t.on('peer', (p) => { T.peers.push({ at: Math.round(performance.now() - T.t0), ...p }); log('peer ' + p.clientId); });
-  t.on('message', (m) => { if (m.v) T.volatile++; else T.got.push(m.n); });
+  t.on('peer', ({ id }) => { T.peers.push({ at: at(), id }); log(`peer ${id}`); });
+  t.on('gone', ({ id, why }) => { T.gone.push({ at: at(), id, why }); log(`gone ${id} ${why}`); });
+  t.on('link', ({ id, live }) => { T.links.push({ at: at(), id, live }); log(`link ${id} ${live}`); });
+  t.on('message', (m, from) => {
+    if (m.v) { T.volatile++; return; }
+    T.got.push(m.n);
+    if (m.big) (T.big ??= []).push([m.big.length, T.sum(m.big)]);
+    (T.from[from] ??= []).push(m.n);
+    if (m.sent) (T.times[from] ??= []).push(Date.now() - m.sent);
+  });
   T.sent = 0;
-  /** Send `count` numbered messages, a few at a time, with volatile noise in between. */
+  T.sum = (text) => { let h = 7; for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0; return h; };
+  /** So many characters that cannot be packed, in one message. */
+  T.noise = (size) => { const bytes = new Uint8Array(size); for (let i = 0; i < size; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536)); return Array.from(bytes, (b) => String.fromCharCode(33 + (b % 90))).join(''); };
+  /** Send `count` numbered messages to everybody, a few at a time, with volatile noise in between. */
   T.pump = async (count, gap = 10) => {
     for (let i = 0; i < count; i++) {
-      t.send({ n: ++T.sent, pad: 'x'.repeat(i % 50) });
+      t.send({ n: ++T.sent, sent: Date.now(), pad: 'x'.repeat(i % 50) });
       if (i % 2) t.send({ v: 1, x: i }, { volatile: true });
       if (i % 5 === 4) await new Promise((ok) => setTimeout(ok, gap));
     }
   };
+  /** As large as the state of a game, and like one: the same few words over and over, and numbers. */
+  T.state = (n) => ({ n, sent: Date.now(), state: {
+    teams: [0, 1].map((seat) => ({ seat, gold: (n * 7) % 11, line: Array.from({ length: 5 }, (_, i) => ({ u: n * 31 + i, id: ['otter', 'heron', 'badger', 'gecko'][(n + i) % 4], atk: (n * i) % 13, hp: (n + i * 5) % 17, level: 1 + (i % 3), xp: i % 2, item: null, shield: false })) })),
+    log: Array.from({ length: 70 }, (_, i) => ({ by: ['strike', 'faint', 'grow', 'summon'][(i * n) % 4], from: (i * 7 + n) % 40, to: (i * 11) % 40, amount: (i * n) % 9, left: (i + n * 3) % 21, steps: i })),
+  } });
+  /** Whom this page can reach now, and how: "B:p2p C:relay" */
+  T.paths = () => t.links.filter((l) => l.live).map((l) => `${l.id}:${l.path}`).sort().join(' ');
   T.ready = true;
 </script>

@@ -149,6 +149,13 @@
   .is-small > .sb-word { grid-area: 1 / 1 / 2 / -1; }
   .is-small.is-saying > .sb-round { opacity: 1; }
 }
+/* four on the smallest phone, and there is a message above the game: everything moves together a little */
+@container sb (max-aspect-ratio: 1/1) and (max-height: 560px) {
+  .sb[data-n="4"] .sb-layout { --gap: 4px; --theirs: 5cqh; --mine: min(calc((var(--row) - 6 * var(--slit)) / 7), 7.6cqh); }
+  .sb[data-n="4"] .sb-seat { padding-block: 3px; } .sb[data-n="4"] .sb-seat.is-me { --band: 32px; }
+  .sb[data-n="4"] .sb-acts { height: 50px; } .sb[data-n="4"] .sb-news { min-height: 1.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@container sb (max-aspect-ratio: 1/1) and (min-width: 560px) { .sb[data-n="4"] .sb-news { min-height: 1.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 /* not that high: the two or three others stand side by side */
 @container sb (min-aspect-ratio: 1/1) {
   .sb[data-n="3"] .sb-layout { --each: calc((100cqw - 2 * var(--side) - var(--gap)) / 2 - 2 * var(--pad)); }
@@ -186,6 +193,10 @@
   .sb[data-n="3"] .is-small .sb-who { max-width: calc(var(--each) - 6.6 * var(--text-s) - var(--chips, 0) * (1.35 * var(--chip) + 4px)); }
   .sb[data-n="3"] .is-small > .sb-extras { grid-area: 1 / 1 / 2 / -1; justify-self: end; align-self: start; margin-right: calc(6.2 * var(--text-s)); } .sb[data-n="3"] .is-small > .sb-word { grid-area: 1 / 1 / 2 / -1; }
   .sb-text { gap: .1em; } .sb-news { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+/* and there is a message above the game */
+@container sb (min-aspect-ratio: 6/5) and (max-height: 320px) {
+  .sb:not([data-n="2"]) .sb-layout { --gap: 3px; --mine: 12.6cqh; } .sb:not([data-n="2"]) .sb-acts { height: 44px; }
 }
 
 /* ---------------------------------------------------------------- what flies */

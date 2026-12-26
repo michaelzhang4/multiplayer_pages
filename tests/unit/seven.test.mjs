@@ -163,6 +163,15 @@ test('a Second Chance alone is a card to stay with', () => {
   assert.deepEqual(s.won, [0, 7]);
 });
 
+test('a used Flip Three alone is a card to stay with', () => {
+  let s = deal([FLIP_THREE, /* for themselves */ FREEZE, FREEZE, FREEZE, /* one for everybody else */ 7], { seats: 4 });
+  for (const to of [0, 1, 2, 3]) s = go(s, 0, 'give', { to });
+  assert.deepEqual([s.hands.map((h) => [h.cards, h.got, h.out]), s.turn], [[[[], [FLIP_THREE], null], [[], [FREEZE], 'freeze'], [[], [FREEZE], 'freeze'], [[], [FREEZE], 'freeze']], 0]);
+  assert.ok(canStay(s, 0), 'the rulebook: as long as you have a card in front of you');
+  s = go(s, 0, 'stay');
+  assert.deepEqual([s.phase, s.won], ['pause', [0, 0, 0, 0]]);
+});
+
 test('seven different numbers end the round for everybody, with 15 points more', () => {
   let s = deal([1, 12, 5, /* */ 2, 12, 11, /* */ 3, 4, 5, 6, P10, 7], { score: [0, 0, 100] });
   s = go(s, 0, 'card'); s = go(s, 1, 'card'); s = go(s, 2, 'card');

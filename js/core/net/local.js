@@ -1,84 +1,82 @@
-// BroadcastChannel transport: two pages in the same browser. For development and tests (?net=local).
-// Same interface as js/core/net/index.js (see ARCHITECTURE.md, "Transport").
+// BroadcastChannel transport: any number of pages in the same browser. For development and tests (?net=local).
+// Same interface as connection.js (see ARCHITECTURE.md, "Transport").
 import { randomId } from '../rng.js';
+import { createEmitter } from './emitter.js';
 
 const BEAT_MS = 1000;
 const DEAD_MS = 3500;
+const CHECK_MS = 1500; // the same, for a page somebody has asked about
 
-export function createLocalTransport({ room, role, clientId, lag = 0 }) {
-  const me = randomId(10);
-  const channel = new BroadcastChannel(`mp-local:${room}`);
-  const subs = { message: new Set(), peer: new Set(), status: new Set(), lead: new Set(), yield: new Set() }; // the last two never happen here: the tabs of one browser settle it by themselves
-  const status = { phase: 'connecting', path: 'local', rtt: null, detail: 'Looking for the other tab' };
-  let partner = null; // { iid, cid }
-  let pingSent = 0;   // time of the ping that is still unanswered, 0 if none
-  let closed = false;
+export function createLocalTransport({ room, lag = 0, me = randomId(10) }) {
+  const channel = new BroadcastChannel(`mp-local:${room}`), events = createEmitter();
+  const links = new Map(); // page id -> { id, live, asked, patience, rtt }. asked: when I asked for a sign of life that has not come yet
+  let status = { phase: 'connecting', path: 'local', rtt: null, detail: 'Looking for other tabs' }, closed = false, started = false;
 
-  const emit = (type, value) => { for (const fn of [...subs[type]]) fn(value); };
   const post = (msg) => { if (!closed) channel.postMessage({ ...msg, from: me }); };
-  const hello = () => post({ k: 'hello', role, cid: clientId });
-
-  function setStatus(patch) {
-    if (Object.entries(patch).every(([k, v]) => status[k] === v)) return;
-    Object.assign(status, patch);
-    emit('status', { ...status });
+  function refresh() {
+    const all = [...links.values()], live = all.find((l) => l.live);
+    const next = live ? { phase: 'connected', path: 'local', rtt: live.rtt, detail: 'Connected on this device' }
+      : { phase: all.length ? 'reconnecting' : started ? 'waiting' : 'connecting', path: 'local', rtt: null, detail: all.length ? 'The other tab stopped answering' : 'Waiting for another tab' };
+    if (Object.keys(next).every((k) => next[k] === status[k])) return;
+    status = next;
+    events.emit('status', { ...status });
   }
 
-  function accept(iid, cid) {
-    const isNew = partner?.iid !== iid;
-    partner = { iid, cid };
-    pingSent = 0;
-    setStatus({ phase: 'connected', detail: 'Connected on this device' });
-    if (isNew) { emit('peer', { clientId: cid }); beat(); }
+  function link(id) {
+    if (links.has(id)) return;
+    links.set(id, { id, live: true, asked: 0, patience: DEAD_MS, rtt: null });
+    refresh();
+    events.emit('peer', { id });
+    beat(links.get(id));
+  }
+  function setLive(l, live) {
+    if (l.live === live) return;
+    l.live = live;
+    refresh();
+    events.emit('link', { id: l.id, live, silent: l.asked ? Math.round(performance.now() - l.asked) : 0 });
   }
 
   function handle(m) {
     if (closed || !m || m.from === me || (m.to && m.to !== me)) return;
-    if (m.k === 'hello' && m.role !== role) {
-      if (role === 'guest') return hello(); // the host just appeared: introduce myself
-      if (partner && partner.iid !== m.from && partner.cid !== m.cid && status.phase === 'connected') return post({ k: 'full', to: m.from });
-      post({ k: 'welcome', to: m.from, cid: clientId });
-      return accept(m.from, m.cid);
-    }
-    if (m.k === 'welcome' && role === 'guest') return accept(m.from, m.cid);
-    if (m.k === 'full' && role === 'guest') return setStatus({ phase: 'full', detail: 'Two players are already in this room' });
-    if (!partner || m.from !== partner.iid) return;
-    if (m.k === 'bye') return setStatus({ phase: 'reconnecting', rtt: null, detail: 'The other tab closed' });
-    if (m.k === 'ping') return post({ k: 'pong', to: m.from });
-    if (m.k === 'pong' && pingSent) {
-      const rtt = Math.round(performance.now() - pingSent);
-      pingSent = 0;
-      return setStatus({ phase: 'connected', rtt, detail: 'Connected on this device' });
-    }
-    if (m.k === 'msg') emit('message', m.d);
+    if (m.k === 'hello') { post({ k: 'welcome', to: m.from }); return link(m.from); }
+    if (m.k === 'welcome') return link(m.from);
+    const l = links.get(m.from);
+    if (!l) { if (m.k !== 'bye') post({ k: 'hello', to: m.from }); return; } // it knows me, and I do not know it: start again
+    if (m.k === 'bye') { links.delete(l.id); refresh(); events.emit('gone', { id: l.id, why: 'bye' }); return; }
+    if (l.asked) { l.rtt = Math.round(performance.now() - l.asked); l.asked = 0; l.patience = DEAD_MS; }
+    setLive(l, true);
+    if (m.k === 'ping') post({ k: 'pong', to: l.id });
+    if (m.k === 'pong') refresh();
+    if (m.k === 'msg') events.emit('message', m.d, l.id);
   }
 
-  function beat() {
-    if (closed) return;
-    if (!partner || status.phase === 'full') {
-      if (role === 'guest') hello();
-      if (status.phase === 'connecting') setStatus({ phase: 'waiting', detail: role === 'host' ? 'Waiting for your partner' : 'Waiting for the host' });
-      return;
-    }
-    if (status.phase === 'reconnecting') hello();
-    if (pingSent) {
-      if (performance.now() - pingSent > DEAD_MS) setStatus({ phase: 'reconnecting', rtt: null, detail: 'The other tab stopped answering' });
-      if (status.phase !== 'reconnecting') return;
-    }
-    pingSent = performance.now();
-    post({ k: 'ping', to: partner.iid });
+  function beat(l) {
+    if (closed || !links.has(l.id)) return;
+    if (l.asked && performance.now() - l.asked > l.patience) setLive(l, false);
+    if (!l.asked || !l.live) { l.asked ||= performance.now(); post({ k: 'ping', to: l.id }); }
+  }
+  function round() {
+    if (!started || !links.size) post({ k: 'hello' }); // the first time always: whoever has found me already may not be the only one
+    started = true;
+    for (const l of [...links.values()]) beat(l);
+    refresh();
   }
 
   channel.onmessage = (e) => { if (lag > 0) setTimeout(handle, lag, e.data); else handle(e.data); };
-  const timer = setInterval(beat, BEAT_MS);
+  const timer = setInterval(round, BEAT_MS);
   const onHide = () => post({ k: 'bye' });
   globalThis.addEventListener?.('pagehide', onHide);
-  setTimeout(() => { hello(); beat(); }, 0); // after the caller has subscribed
+  setTimeout(round, 0); // after the caller has subscribed
 
   return {
+    me,
     get status() { return { ...status }; },
-    send(msg) { if (partner) post({ k: 'msg', to: partner.iid, d: msg }); },
-    on(type, fn) { subs[type].add(fn); return () => subs[type].delete(fn); },
+    get links() { return [...links.values()].map(({ id, live, rtt }) => ({ id, live, rtt, path: 'local' })); },
+    on: events.on,
+    /** @param {{ to?: string }=} where  to one page, or to all of them */
+    send(msg, { to } = {}) { for (const id of to ? [to] : links.keys()) if (links.has(id)) post({ k: 'msg', to: id, d: msg }); },
+    /** Is it still there? The answer is an event `link` if it is not. */
+    check(id) { const l = links.get(id); if (!l?.live) return; l.patience = CHECK_MS; beat(l); setTimeout(() => { if (links.get(id) === l) beat(l); }, CHECK_MS + 100); },
     close() {
       if (closed) return;
       post({ k: 'bye' });
@@ -86,6 +84,7 @@ export function createLocalTransport({ room, role, clientId, lag = 0 }) {
       clearInterval(timer);
       globalThis.removeEventListener?.('pagehide', onHide);
       channel.close();
+      events.clear();
     },
   };
 }

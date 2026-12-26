@@ -1,5 +1,6 @@
 // Hanabi table: partner's hand with the hint pad on top, the five fireworks in the middle, my hand face down below.
 // The view only ever knows what view(state, seat) reveals. Every control stays where it is and one click is one move.
+// With three or four every other hand has a row of its own, and a move is two clicks: a card, then one of two buttons that never move.
 import { clamp, el, render } from '../../core/dom.js';
 import { COPIES, FUSES, MAX_CLUES, RANKS, SUITS, legal, suitMax, touched } from './logic.js';
 import { burstSVG, fuseSVG, lampSVG, lanternSVG, symbolSVG } from './art.js';
@@ -12,19 +13,21 @@ const capital = (s) => s[0].toUpperCase() + s.slice(1);
 const cardName = (c) => `${c.suit} ${c.rank}`;
 
 export function mount(root, api) {
-  const me = api.seat, other = api.other;
+  const me = api.seat, seats = clamp(api.players?.length ?? 2, 2, 4), many = seats > 2;
+  const others = Array.from({ length: seats - 1 }, (_, i) => (me + 1 + i) % seats), [other] = others; // in the order in which they play after me
   let state = null;
+  let chosen = null;  // with three or four: { seat, id } of the card my next move is about
   let awake = false;  // my controls take clicks
   let pressed = false; // they already did when the current press began
   let sent = false;   // an action of mine is on its way
   let alarm = 0;
   let shownResult = false, dead = false;
   const timers = new Set();
-  const cards = new Map(); // id -> { node, front, told, play, discard, key }
+  const cards = new Map(); // id -> { node, front, told, play, discard, key }, with three or four { node, front, told, key }
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!dead) fn(); }, ms); timers.add(t); return t; };
-  const name = (seat) => (seat === me ? 'You' : api.players?.[seat]?.name || 'Partner');
+  const name = (seat) => (seat === me ? 'You' : api.players?.[seat]?.name || (many ? `Player ${seat + 1}` : 'Partner'));
   const partner = () => name(other);
 
   // ------------------------------------------------------------ skeleton
@@ -36,9 +39,9 @@ export function mount(root, api) {
   };
 
   /** A paper lantern hangs at each hand. The one of whoever is to move burns and says so. */
-  const lamp = (whose) => {
+  const lamp = (whose, kind = whose) => {
     const words = el('span', { class: 'hb-turn' });
-    return { words, node: el('div', { class: `hb-lamp hb-lamp--${whose}`, 'data-testid': `lantern-${whose}` }, el('span', { class: 'hb-lamp__art', html: lampSVG(`hb-lamp-${whose}`) }), words) };
+    return { words, node: el('div', { class: `hb-lamp hb-lamp--${kind}`, 'data-testid': `lantern-${whose}` }, el('span', { class: 'hb-lamp__art', html: lampSVG(`hb-lamp-${whose}`) }), words) };
   };
   const lampMine = lamp('mine'), lampPartner = lamp('partner'), light = () => el('i', { class: 'hb-light' });
   const whoPartner = el('span', { class: 'hb-who__name' });
@@ -61,16 +64,27 @@ export function mount(root, api) {
   }, 'History');
   const fx = el('div', { class: 'hb-fx', 'aria-hidden': 'true' });
 
-  const wrap = el('div', { class: 'g-hanabi hb' },
+  /** Three or four: the place of one of the others. Their name is on the lantern, below it stands what they did last. */
+  const places = new Map(many ? others.map((seat) => {
+    const { words: who, node: lantern } = lamp(seat, 'seat'), did = el('span', { class: 'hb-did', 'data-testid': `did-${seat}` }), hand = el('div', { class: 'hb-hand', role: 'group' });
+    return [seat, { who, did, hand, lantern, node: el('section', { class: 'hb-zone hb-seat', 'data-testid': `seat-${seat}`, style: { '--who': `var(--p${seat})` } }, el('div', { class: 'hb-plate' }, lantern, did), hand, light()) }];
+  }) : []);
+  /** Three or four: what to do with the chosen card. A card of somebody else: tell them its colour or its number. One of mine: play or discard it. */
+  const tell = ['colour', 'rank'].map((kind) => control(`tell-${kind}`, 'hb-act hb-tell', '', (ev) => chosen && send(ev, { type: 'clue', kind, value: hintOf(kind), to: chosen.seat })));
+  const own = [['play', 'Play', 'hb-act hb-act--play'], ['discard', 'Discard', 'hb-act']].map(([type, label, cls]) => control(type, cls, label, (ev) => chosen && send(ev, { type, card: chosen.id }), label));
+  const about = el('span', { class: 'hb-bar__about' });
+  const bar = el('div', { class: 'hb-bar', role: 'group', 'aria-label': 'Your move', 'data-testid': 'bar' }, about, tell, own);
+
+  const wrap = el('div', { class: 'g-hanabi hb', 'data-seats': many && seats },
     el('div', { class: 'hb-layout' },
-      el('section', { class: 'hb-zone hb-zone--partner' },
+      many ? el('div', { class: 'hb-others' }, [...places.values()].map((p) => p.node)) : el('section', { class: 'hb-zone hb-zone--partner' },
         el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--partner' }), whoPartner, el('span', { class: 'hb-who__rest' }, "'s hand"))),
         light(), handPartner, pad, lampPartner.node),
       el('section', { class: 'hb-table', 'aria-label': 'Table' }, stats, sky),
       news,
       el('section', { class: 'hb-zone hb-zone--mine' },
         el('header', { class: 'hb-head' }, el('span', { class: 'hb-who' }, el('i', { class: 'hb-dot hb-dot--me' }), el('span', { class: 'hb-who__name' }, 'Your hand')), historyButton),
-        handMine, pass, light(), lampMine.node),
+        handMine, many ? bar : pass, light(), lampMine.node),
       el('div', { class: 'hb-dock', 'data-result-dock': '' })), // at the end the result goes where the buttons were, so both hands stay in view
     history, fx);
   root.append(wrap);
@@ -95,10 +109,12 @@ export function mount(root, api) {
   function words(e) {
     const who = name(e.seat);
     switch (e.type) {
-      case 'clue': return `${who} hinted ${e.value}`;
+      case 'clue': return many ? `${who} told ${e.to === me ? 'you' : name(e.to)} ${e.value}` : `${who} hinted ${e.value}`;
       case 'play': return `${who} ${e.ok ? 'played' : 'misplayed'} ${cardName(e.card)}`;
       case 'discard': return `${who} discarded ${cardName(e.card)}`;
       case 'pass': return `${who} passed`;
+      case 'away': return `${who} left`;
+      case 'back': return `${who} ${e.seat === me ? 'are' : 'is'} back`;
       default: return '';
     }
   }
@@ -127,6 +143,12 @@ export function mount(root, api) {
 
   function newCard(seat, id) {
     const entry = { front: el('span', { class: 'hb-front' }), key: '' };
+    if (many) {
+      if (seat !== me) entry.told = el('span', { class: 'hb-told' });
+      entry.node = el('button', { class: 'hb-card', type: 'button', 'data-testid': `card-${id}`, 'data-card-id': id, 'data-seat': seat, 'aria-pressed': 'false', onclick: (ev) => choose(ev, seat, id) }, entry.front, entry.told);
+      cards.set(id, entry);
+      return entry;
+    }
     if (seat === me) {
       entry.play = control(`play-${id}`, 'hb-act hb-act--play', '', (ev) => send(ev, { type: 'play', card: id }), 'Play');
       entry.discard = control(`discard-${id}`, 'hb-act', '', (ev) => send(ev, { type: 'discard', card: id }), 'Discard');
@@ -144,7 +166,7 @@ export function mount(root, api) {
     for (const node of [...box.children]) {
       if (!keep.has(Number(node.dataset.cardId))) { cards.delete(Number(node.dataset.cardId)); node.remove(); }
     }
-    const told = new Set(state.last.type === 'clue' && !state.over ? state.last.cards : []);
+    const told = new Set(state.over ? [] : many ? toldSince(seat) : state.last.type === 'clue' ? state.last.cards : []);
     let after = null; // from the oldest card on the right to the newest on the left
     for (let slot = hand.length - 1; slot >= 0; slot--) {
       const c = hand[slot];
@@ -163,14 +185,25 @@ export function mount(root, api) {
       const where = `card ${slot + 1}`;
       if (seat === me) {
         node.setAttribute('aria-label', `Your ${where}: ${open ? cardName(c) : toldWords(c.know)}`);
-        entry.play.setAttribute('aria-label', `Play ${where}`);
-        entry.discard.setAttribute('aria-label', `Discard ${where}`);
-      } else node.setAttribute('aria-label', `${partner()}'s ${where}: ${cardName(c)}. Told: ${toldWords(c.know)}`);
+        entry.play?.setAttribute('aria-label', `Play ${where}`);
+        entry.discard?.setAttribute('aria-label', `Discard ${where}`);
+      } else node.setAttribute('aria-label', `${name(seat)}'s ${where}: ${cardName(c)}. Told: ${toldWords(c.know)}`);
     }
     for (const [node, left] of was) {
       const by = node.isConnected ? left - node.getBoundingClientRect().left : 0;
       if (Math.abs(by) > 1) node.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
     }
+  }
+
+  /** Everything this person has been told since they last had a turn. With three or four that can be more than one hint, and it glows until they have moved. */
+  function toldSince(seat) {
+    const glowing = [];
+    for (let i = state.log.length - 1; i >= 0; i--) {
+      const e = state.log[i];
+      if (e.type === 'clue' && e.to === seat) glowing.push(...e.cards);
+      if (e.seat === seat && e.type !== 'away' && e.type !== 'back') break;
+    }
+    return glowing;
   }
 
   // ------------------------------------------------------------ table
@@ -190,7 +223,7 @@ export function mount(root, api) {
         left === null ? label('misplays', state.strikes, 'misplay') : label('fuses', left, 'fuse')),
       el('div', { class: 'hb-stat' },
         el('span', { class: `hb-deck${state.deck ? '' : ' is-empty'}` }),
-        label('deck', state.deck, 'card')));
+        state.final && !state.over ? el('span', { class: 'hb-stat__label' }, el('b', { 'data-testid': 'deck' }, '0'), el('span', { class: 'hb-word' }, ' · last round')) : label('deck', state.deck, 'card')));
   }
 
   /** @param {string|null} due  colour whose newest ring stays dark until its card has landed, see land() */
@@ -214,7 +247,28 @@ export function mount(root, api) {
 
   function paintHistory() {
     render(historyList, state.log.filter((e) => e.type !== 'deal').reverse().map((e) => el('li', { class: e.ok === false ? 'is-bad' : '' },
-      el('i', { class: `hb-dot hb-dot--${e.seat === me ? 'me' : 'partner'}` }), el('span', {}, words(e)))));
+      el('i', { class: `hb-dot hb-dot--${e.seat === me ? 'me' : 'partner'}`, style: many && others.includes(e.seat) ? { background: `var(--p${e.seat})` } : null }), el('span', {}, words(e)))));
+  }
+
+  /** What somebody did last, as short as it gets: a word, and the card or the hint it was about. */
+  function lastMove(seat) {
+    const e = state.log.findLast((x) => x.seat === seat && ['clue', 'play', 'discard'].includes(x.type));
+    if (!e) return [];
+    const { suit, rank } = vetted(e.type === 'clue' ? { [e.kind === 'colour' ? 'suit' : 'rank']: e.value } : e.card);
+    return [el('span', { class: 'hb-did__word' }, e.type === 'clue' ? `told ${e.to === me ? 'you' : name(e.to)}` : e.type === 'discard' ? 'discarded' : e.ok ? 'played' : 'misplayed'),
+      el('b', { class: `hb-chip${suit ? ` suit-${suit}` : ''}`, html: (suit ? symbolSVG(suit) : '') + (rank ?? '') })];
+  }
+
+  function paintPlaces() {
+    for (const [seat, { who, did, hand, node, lantern }] of places) {
+      const on = !state.over && state.turn === seat, gone = !!state.away?.[seat];
+      node.classList.toggle('is-on', on); node.classList.toggle('is-gone', gone);
+      who.textContent = name(seat);
+      who.style.setProperty('--line', name(seat).length); // a longer name in smaller letters
+      lantern.title = name(seat);
+      hand.setAttribute('aria-label', `${name(seat)}'s hand`);
+      render(did, gone ? el('span', { class: 'hb-did__word' }, 'away') : on ? el('span', { class: 'hb-did__word' }, state.final ? 'last turn' : 'their turn') : lastMove(seat));
+    }
   }
 
   function paintTurns() {
@@ -222,15 +276,16 @@ export function mount(root, api) {
     wrap.dataset.turn = state.over ? 'over' : mine ? 'me' : 'partner';
     whoPartner.textContent = partner();
     handPartner.setAttribute('aria-label', `${partner()}'s hand`);
-    for (const seat of [0, 1]) {
+    for (let seat = 0; seat < seats; seat++) {
       const on = !state.over && state.turn === seat;
       root.dispatchEvent(new CustomEvent('mp:seat', { bubbles: true, detail: { seat, mark: on ? 'turn' : null, label: on ? (seat === me ? 'your turn' : 'their turn') : '' } }));
     }
-    lampMine.words.textContent = mine ? 'Your turn' : '';
+    lampMine.words.textContent = mine ? (state.final ? 'Last turn' : 'Your turn') : '';
     const theirs = `${partner().length > 8 ? 'Their' : `${partner()}'s`} turn`;
     lampPartner.words.textContent = state.over || mine ? '' : theirs;
     lampPartner.words.style.cssText = `--line:${theirs.length};--word:${theirs.length - 5}`; // so that it fits on the paper
-    news.textContent = words(state.last);
+    paintPlaces();
+    news.textContent = words(state.last) + (state.final?.length === seats && !state.over ? ' · last round' : '');
     news.dataset.kind = state.last.type === 'play' && !state.last.ok ? 'bad' : state.last.type === 'play' ? 'good' : state.last.type;
   }
 
@@ -243,10 +298,47 @@ export function mount(root, api) {
     if (ms !== undefined) alarm = later(() => { awake = true; sent = false; paintControls(); }, ms);
   }
 
+  /** Three or four: the first click of a move. It costs nothing, so it is open at any time; a second click on the same card takes it back. */
+  function choose(ev, seat, id) {
+    if (state.over) return;
+    chosen = chosen?.id === id ? null : { seat, id };
+    paintChoice();
+    if (chosen && !ev.detail) bar.querySelector('button:not([hidden])').focus({ preventScroll: true }); // from the keyboard the next key is the move
+  }
+  const chosenCard = () => state.hands[chosen.seat].find((c) => c.id === chosen.id);
+  const hintOf = (kind) => vetted(chosenCard())[kind === 'colour' ? 'suit' : 'rank'];
+
+  function paintChoice() {
+    if (chosen && (state.over || !chosenCard())) chosen = null; // it has left that hand
+    const theirs = !!chosen && chosen.seat !== me, held = bar.contains(document.activeElement);
+    for (const [id, { node }] of cards) { node.setAttribute('aria-pressed', String(id === chosen?.id)); delete node.dataset.match; }
+    bar.dataset.about = !chosen ? 'nothing' : theirs ? 'theirs' : 'mine';
+    about.textContent = !chosen ? 'Choose a card: theirs to hint, yours to play or discard' : theirs ? `Tell ${name(chosen.seat)}` : 'Your card';
+    for (const button of own) button.hidden = !chosen || theirs;
+    tell.forEach((button, i) => {
+      const kind = ['colour', 'rank'][i], value = theirs ? hintOf(kind) : null;
+      button.hidden = !value;
+      if (!value) return;
+      const hand = state.hands[chosen.seat], marked = touched(hand, kind, value);
+      for (const id of marked) cards.get(id).node.dataset.match = `${cards.get(id).node.dataset.match ?? ''} ${kind}`.trim();
+      button.className = `hb-act hb-tell${kind === 'colour' ? ` suit-${value}` : ''}`;
+      // Beside it their hand in small, with the cards that this hint would mark.
+      button.innerHTML = `${kind === 'colour' ? `${symbolSVG(value)}<span class="hb-tell__word">${capital(value)}</span>` : `<b>${value}</b>`}<span class="hb-mini">${hand.map((c) => `<i${marked.includes(c.id) ? ' class="is-marked"' : ''}></i>`).join('')}</span>`;
+      button.setAttribute('aria-label', `Tell ${name(chosen.seat)}: ${value}, ${marked.length} card${marked.length === 1 ? '' : 's'}`);
+    });
+    if (held && !chosen) (handMine.firstElementChild ?? historyButton).focus({ preventScroll: true });
+  }
+
   /** Nothing appears, moves or goes away between turns: controls only dim. */
   function paintControls() {
     const can = legal(state, me), on = awake && !state.over;
     const dim = (node, off) => node.setAttribute('aria-disabled', String(off));
+    if (many) {
+      for (const button of tell) dim(button, !(on && can.clue));
+      dim(own[0], !(on && can.play)); dim(own[1], !(on && can.discard));
+      for (const { node } of cards.values()) dim(node, !!state.over);
+      return;
+    }
     dim(pad, !(on && can.clue));
     for (const node of pad.children) dim(node, !(on && can.clue));
     for (const c of state.hands[me]) { const { play, discard } = cards.get(c.id); dim(play, !(on && can.play)); dim(discard, !(on && can.discard)); }
@@ -324,7 +416,7 @@ export function mount(root, api) {
   function fly(from, card, target, done) {
     if (!from || calm.matches) return done();
     const b = rectOf(fx), to = rectOf(target);
-    const node = el('div', { class: 'hb-fly', html: faceHTML(card), style: { left: `${from.left - b.left}px`, top: `${from.top - b.top}px`, width: `${from.width}px`, height: `${from.height}px`, '--cw': `${from.width}px` } });
+    const node = el('div', { class: 'hb-fly', html: faceHTML(card), style: { left: `${from.left - b.left}px`, top: `${from.top - b.top}px`, width: `${from.width}px`, height: `${from.height}px`, '--cw': `${from.width}px`, ...(many && { '--ch': `${from.height}px` }) } });
     fx.append(node);
     const dx = to.left + to.width / 2 - from.left - from.width / 2, dy = to.top + to.height / 2 - from.top - from.height / 2;
     node.animate([
@@ -334,9 +426,19 @@ export function mount(root, api) {
     ], { duration: 460, easing: 'cubic-bezier(.4,.1,.3,1)', fill: 'both' }).onfinish = () => { node.remove(); if (!dead) done(); };
   }
 
+  /** Three or four: a light goes from whoever gives a hint to each card it is about, so that one sees who told whom. */
+  function point({ seat, cards: ids }) {
+    if (calm.matches) return;
+    const [x, y] = centre(rectOf(places.get(seat)?.lantern ?? lampMine.node));
+    for (const card of ids.map((id) => cards.get(id)).filter(Boolean)) {
+      const [u, v] = centre(rectOf(card.front)), there = `translate(calc(-50% + ${u - x}px), calc(-50% + ${v - y}px))`;
+      spark(x, y, 'is-hint', [{ transform: 'translate(-50%,-50%) scale(.5)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: `${there} scale(1)`, opacity: 1, offset: 0.85 }, { transform: `${there} scale(2.4)`, opacity: 0 }], { duration: 560, easing: 'cubic-bezier(.4,.1,.4,1)' }, 11);
+    }
+  }
+
   function effects(e, from) {
     const { suit, rank } = vetted(e.card), col = columns[suit];
-    if (e.type === 'clue') api.sound('clue');
+    if (e.type === 'clue') { api.sound('clue'); if (many) point(e); }
     if (!col || !rank) return;
     if (e.type === 'discard') { api.sound('card'); fly(from, e.card, col.tally, () => {}); }
     if (e.type === 'play' && !e.ok) fly(from, e.card, col.burst, () => { api.sound('error'); fizzle(suit); });
@@ -355,10 +457,16 @@ export function mount(root, api) {
     if (aloud) api.sound(reason === 'fuses' ? 'lose' : 'win');
     if (reason === 'perfect') api.result({ tone: 'win', title: 'Perfect show', subtitle: '25 of 25' });
     else if (reason === 'maximum') api.result({ tone: 'neutral', title: `${score} of ${max}`, subtitle: 'The most this deal still allowed' });
+    else if (reason === 'last') api.result({ tone: 'neutral', title: `${score} of ${max}`, subtitle: 'The last round is over' });
     else api.result({ tone: 'lose', title: 'Out of fuses', subtitle: `${score} of ${max}` });
   }
 
   // ------------------------------------------------------------ lifecycle
+
+  function paintHands(fresh) {
+    if (many) for (const [seat, { hand }] of places) paintHand(hand, seat, fresh); else paintHand(handPartner, other, fresh);
+    paintHand(handMine, me, fresh);
+  }
 
   function update(next, info = {}) {
     const before = state;
@@ -370,16 +478,20 @@ export function mount(root, api) {
     if (moved) { sent = false; rest(state.turn === me && !state.over ? WAKE_MS : undefined); }
     else if (sent) rest(info.pending ? undefined : 0);
     paintTurns(); paintStats(); paintSky(from && !calm.matches && e.type === 'play' && e.ok ? e.card.suit : null);
-    paintHand(handPartner, other, fresh); paintHand(handMine, me, fresh);
+    paintHands(fresh);
+    if (many) { if (moved && e.seat === me) chosen = null; paintChoice(); }
     paintHistory(); paintControls();
     if (fresh) effects(e, from);
     if (state.over) later(() => result(fresh), !fresh ? 0 : state.over.reason === 'perfect' ? 4300 : e.type === 'play' && e.ok && e.complete ? 3000 : 1700); // after the last firework
   }
 
-  const onKey = (ev) => { if (ev.key === 'Escape' && !ev.defaultPrevented && !history.hidden) toggleHistory(false); };
+  const onKey = (ev) => {
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    if (!history.hidden) toggleHistory(false); else if (chosen) { chosen = null; paintChoice(); }
+  };
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('pointerdown', () => { pressed = awake; }, true);
-  const offPlayers = api.onPlayers(() => { if (state) { paintTurns(); paintHand(handPartner, other, false); paintHistory(); } });
+  const offPlayers = api.onPlayers(() => { if (state) { paintTurns(); if (many) paintHands(false); else paintHand(handPartner, other, false); if (many) paintChoice(); paintHistory(); } });
 
   return {
     update,

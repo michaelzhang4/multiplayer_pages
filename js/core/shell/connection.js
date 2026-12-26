@@ -7,6 +7,7 @@ export function connectionChip(session) {
   const node = el('span', { class: 'chip conn', role: 'status', 'data-testid': 'connection' });
   const paint = () => {
     const { phase, detail } = session.status;
+    if (phase === node.dataset.phase && (detail ?? '') === node.title) return;
     node.hidden = phase === 'connected';
     node.dataset.phase = phase;
     node.dataset.tone = phase === 'failed' || phase === 'full' ? 'bad' : 'wait';

@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { setOffline, startLine } from './line.mjs';
+import { onlyNamed } from './named.mjs';
 import { botAction, slowAction } from './hanabi-bot.mjs';
 import { botMove } from '../unit/metals-bot.mjs';
 import { createCrew } from '../unit/landing-bot.mjs';
@@ -26,14 +28,15 @@ const browser = await chromium.launch({ channel: 'chrome', headless: !process.ar
 
 // ---------------------------------------------------------------- people
 
-/** One browser of one person. Collects everything that goes wrong in it. */
-function visitor(t, name) {
-  let context = null;
+/** One browser of one person. Collects everything that goes wrong in it. `cable`: they can be offline() for a while. */
+function visitor(t, name, { cable = false } = {}) {
+  let context = null, line = null;
   return {
     name,
     async tab(url = base) {
       if (!context) {
-        context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+        if (cable) line = await startLine();
+        context = await browser.newContext({ viewport: { width: 1280, height: 820 }, ...(line && { proxy: line.settings }) });
         t.contexts.add(context);
         // The real clipboard belongs to whoever runs this test, and all scenarios would share it.
         await context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied = text; } } }));
@@ -48,7 +51,7 @@ function visitor(t, name) {
       await page.goto(url);
       return player(page, name);
     },
-    offline: (on) => context.setOffline(on),
+    async offline(on) { assert.ok(line, `${name} has no cable that could be cut: visitor(t, name, { cable: true })`); await setOffline(context, line, on); },
     get context() { return context; },
   };
 }
@@ -61,7 +64,7 @@ function connectionLog() {
     const info = window.__mp?.transport?.debug?.info?.();
     if (!info) return;
     const open = info.brokers?.filter((b) => b.endsWith(':open')).length;
-    const line = `${info.status.phase}/${info.status.path} direct links ${info.directLinks}, brokers ${open}, unconfirmed ${info.partner?.pending ? 'yes' : 'no'}`;
+    const line = `${info.status.phase}/${info.status.path} direct links ${info.directLinks}, brokers ${open}, unconfirmed ${info.links?.some((l) => l.pending) ? 'yes' : 'no'}`;
     if (line !== last) { last = line; log.push(`${Math.round(performance.now())} ${line}`); }
   }, 50);
 }
@@ -103,8 +106,8 @@ async function makeRoom(who, url = debugUrl) {
   return [p, link];
 }
 
-async function twoPlayers(t, { exactLink = false, extra = '' } = {}) {
-  const ann = visitor(t, 'host'), ben = visitor(t, 'guest');
+async function twoPlayers(t, { exactLink = false, extra = '', cable = false } = {}) {
+  const ann = visitor(t, 'host', { cable }), ben = visitor(t, 'guest', { cable });
   const [host, link] = await makeRoom(ann, debugUrl + extra);
   const guest = await ben.tab(exactLink ? link : withDebug(link, extra));
   await Promise.all([bothHere(host), bothHere(guest)]);
@@ -285,6 +288,67 @@ const scenarios = {
     assert.notEqual(JSON.stringify(s.hands), firstHands, 'a new deal');
     s = await playHanabi(g, { until: 6 });
     assert.equal(s.last.n, 6);
+  },
+
+  async 'four friends from the lobby to the result: Hanabi, and one of them closes the page for a while'(t) {
+    const friends = ['host', 'guest', 'third', 'fourth'].map((name) => visitor(t, name)), [host, link] = await makeRoom(friends[0]), all = [host];
+    for (const friend of friends.slice(1)) all.push(await friend.tab(withDebug(link)));
+    for (const p of all) await p.until(() => window.__mp?.session?.people.filter((x) => x?.connected).length === 4, null, 60000);
+    const calm = (p) => p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    for (const p of all) await calm(p);
+    await all[2].click('game-hanabi'); // anybody may choose, and anybody may start
+    for (const p of all) await p.until(() => document.querySelector('[data-testid="game-hanabi"]')?.getAttribute('aria-pressed') === 'true');
+    await bothHere(all[1]);
+    await all[1].click('start-game');
+    const seated = async () => { const at = []; for (const p of all.filter(Boolean)) { await p.until(() => window.__mp?.api && document.querySelector('.g-hanabi .hb-card'), null, 40000); at[await p.page.evaluate(() => window.__mp.api.seat)] = p; } return at; };
+    let seats = await seated();
+    assert.equal(seats.filter(Boolean).length, 4, 'everybody has a seat of their own');
+    /** All four hands open. Whoever sees a hand sees the same one, and nobody has their own cards in their page. */
+    const open = async (atLeast = 0, timeout = 20000) => {
+      for (const end = Date.now() + timeout; ; await sleep(25)) {
+        const seen = (await Promise.all(all.filter(Boolean).map((p) => p.state().catch(() => null)))).map((s) => (s?.hands ? s : null));
+        if (seen.every((s) => s && s.last.n >= atLeast && s.last.n === seen[0].last.n)) {
+          const hands = [0, 1, 2, 3].map((seat) => { const from = seen.filter((s) => s.seat !== seat); assert.equal(new Set(from.map((s) => JSON.stringify(s.hands[seat]))).size, 1, `the hand of ${seat}`); return from[0].hands[seat]; });
+          if (!seen[0].over) for (const s of seen) assert.ok(s.hands[s.seat].every((c) => !('suit' in c) && !('rank' in c)), 'my own cards are not in my page');
+          return { ...seen[0], hands, deck: Array(seen[0].deck).fill({}) };
+        }
+        if (Date.now() > end) assert.fail(`they never agreed on event ${atLeast}: ${seen.map((s) => s?.last?.n)}`);
+      }
+    };
+    let s = await open(), moves = 0, gone = null;
+    assert.deepEqual([s.hands.map((h) => h.length), s.deck.length, s.clues], [[4, 4, 4, 4], 34, 8]);
+    while (!s.over) {
+      const me = seats[s.turn], to = (s.turn + 1) % 4, hint = s.clues > 3 && moves % 2 === 0, action = hint ? { type: 'clue', kind: 'colour', value: s.hands[to][0].suit, to } : botAction(s);
+      await me.until(() => document.querySelector('.g-hanabi')?.dataset.turn === 'me');
+      await sleep(330); // a click right after the move before it does not count
+      await me.click(`card-${action.type === 'clue' ? s.hands[action.to].find((c) => (action.kind === 'colour' ? c.suit : c.rank) === action.value).id : action.card}`);
+      await me.click(action.type === 'clue' ? `tell-${action.kind}` : action.type);
+      s = await open(s.last.n + 1);
+      assert.deepEqual([s.last.type, s.last.to, s.last.card?.id], [action.type, action.to, action.card]);
+      moves++;
+      if (moves === 7) { // the page of whoever is next is closed: the others wait, and then they go on
+        const before = s, { page } = seats[s.turn];
+        gone = all.indexOf(seats[s.turn]); all[gone] = null;
+        await page.close();
+        const [friend] = all.filter(Boolean);
+        await friend.see('partner-away');
+        await friend.see('go-on', 60000);
+        await friend.click('go-on');
+        s = await open(s.last.n + 1);
+        assert.deepEqual([s.away[before.turn], s.turn === before.turn, s.hands, s.clues, s.strikes, s.deck.length], [true, false, before.hands, before.clues, before.strikes, before.deck.length], 'nothing is lost');
+      }
+      if (moves === 14) { // and they are back with the same link
+        const before = s;
+        all[gone] = await friends[gone].tab(withDebug(link));
+        await calm(all[gone]);
+        seats = await seated();
+        s = await open(s.last.n + 1, 60000);
+        assert.deepEqual([s.away, s.hands, s.turn], [[false, false, false, false], before.hands, before.turn]);
+      }
+    }
+    t.note(`${s.over.reason} with ${s.score} of ${s.max} after ${moves} moves, over ${[...new Set(await Promise.all(all.map((p) => p.net().then((n) => n?.path))))].join(' and ')}`);
+    assert.ok(moves > 14);
+    for (const p of all) await p.see('result');
   },
 
   async 'main path: a whole Word Spies game with typed clues, and a second one'(t) {
@@ -472,6 +536,83 @@ const scenarios = {
     assert.deepEqual([v[0].wall.length, v[0].artist], [0, 1 - first], 'an empty wall, and the other player begins');
   },
 
+  async 'four friends fill a wall in Draw and Guess: one closes the page, one comes back in another browser, the artist goes, and everybody has every drawing'(t) {
+    const g = await fourPainters(t), { all, agree, paper, wall, draw, say, close, back, seated } = g;
+    let s = await agree(), gone = null;
+    for (let k = 0; k < 6; k++) {
+      const me = g.seats[s.artist], before = s.artist, others = () => g.here().filter((p) => p !== me);
+      s = await g.pick(me, k % 2);
+      const { word } = await me.state();
+      await draw(me, [15 + k * 4, 70], [40, 20 + k * 6], [70, 72]);
+      await paper(6, `drawing ${k + 1}`);
+      if (k === 1) gone = await close(g.seats[(s.artist + 2) % 4]);                       // they miss the rest of this one (whoever draws next must be there) …
+      await draw(me, [25, 88], [80, 84]);
+      await paper(11, `the rest of drawing ${k + 1}`);
+      if (k === 2) { await back(gone, visitor(t, 'somebody in another browser')); s = await agree(s.last.n); await paper(11, 'the drawing on the easel, in another browser'); await wall('in another browser'); } // … and come back in the middle of the next one
+      if (k === 3) {                                                                      // the artist goes, and that drawing is over
+        gone = await close(me);
+        const [friend] = g.here();
+        await friend.see('go-on', 60000);
+        await friend.click('go-on');
+        s = await agree(s.last.n + 1);
+        assert.deepEqual([s.phase, s.last.how, s.wall[3].lit, s.wall[3].text, s.away[before]], ['choose', 'away', false, word, true]);
+        await back(gone);
+        s = await agree(s.last.n + 1, 60000);
+        assert.equal(s.away[before], false);
+        await wall('the artist is back');
+        continue;
+      }
+      if (k === 4) { await all[0].page.reload(); await seated(); s = await agree(s.last.n); await wall('the page that made the room is new'); }
+      await say(others()[0], 'a talking sandwich');
+      s = await agree(s.last.n + 1);
+      await say(others()[1], `is it ${word}?`);
+      s = await agree(s.last.n + 1);
+      const finder = await others()[1].page.evaluate(() => window.__mp.api.seat);
+      assert.deepEqual([s.last.type, s.wall.length, s.wall[k].finders], ['found', k + 1, [finder]]);
+    }
+    for (const p of all) { await p.see('dg-save'); assert.match(await p.text('result'), /The exhibition\s*5 of 6 found/); }
+    await wall('the exhibition');
+    await Promise.all([1, 2].map((i) => all[i].page.reload()));
+    await seated();
+    for (const p of all) await p.see('dg-save');
+    await wall('the exhibition, after a reload');
+    t.note(`over ${[...new Set(await Promise.all(all.map((p) => p.net().then((n) => n?.path))))].join(' and ')}`);
+  },
+
+  async 'four friends, and one after the other is offline for a whole drawing of Draw and Guess, the last time for the last one'(t) {
+    const g = await fourPainters(t, { cable: true }), { all, friends, agree, paper, wall, draw, say } = g;
+    /** The line of one page. The page stays open. */
+    const line = async (p, on) => {
+      if (!on) { g.offline = p; await friends[all.indexOf(p)].offline(true); }
+      await p.page.evaluate((on) => { const { debug } = window.__mp.transport; debug.blockDirect(!on); if (!on) debug.dropSockets(); }, on);
+      if (on) { await friends[all.indexOf(p)].offline(false); g.offline = null; }
+    };
+    let s = await agree();
+    for (let k = 0; k < 6; k++) {
+      const me = g.seats[s.artist], gone = k === 4 ? null : g.seats[(s.artist + (k === 5 ? 2 : 1)) % 4]; // each of the four once, so also the page that runs the room
+      if (gone) { await line(gone, false); if (k % 2 === 0) await me.see('partner-away', 30000); }
+      s = await g.pick(me, k % 2);
+      const { word } = await me.state(), others = g.here().filter((p) => p !== me);
+      await draw(me, [15 + k * 4, 70], [40, 20 + k * 6], [70, 72]);
+      await draw(me, [25, 88], [80, 84]);
+      await paper(11, `drawing ${k + 1}`);
+      await say(others[0], 'a talking sandwich');
+      s = await agree(s.last.n + 1);
+      await say(others[1], `is it ${word}?`);
+      s = await agree(s.last.n + 1);
+      assert.deepEqual([s.last.type, s.wall.length], ['found', k + 1]);
+      if (!gone) continue;
+      assert.equal((await gone.state()).wall.length, k, 'they know nothing of it');
+      const at = Date.now();
+      await line(gone, true);
+      s = await agree(s.last.n, 90000);
+      await wall(`offline for drawing ${k + 1}`);
+      t.note(`${friends[all.indexOf(gone)].name} has everything ${Date.now() - at} ms after the network returned`);
+    }
+    for (const p of all) { await p.see('dg-save'); assert.match(await p.text('result'), /The exhibition\s*6 of 6 found/); }
+    await wall('the exhibition');
+  },
+
   async 'main path: a whole Monster Match with real clicks and a reload on each side, and a second one'(t) {
     const g = await twoPlayers(t), fast = (p) => p.page.evaluate(() => { window.__mp.speed = 12; }); // the playback, see js/games/monsters/pace.js
     for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
@@ -596,6 +737,46 @@ const scenarios = {
     assert.deepEqual([s.goal, s.score, s.first], [100, [0, 0], 1 - first], 'from the beginning, and the other player starts');
   },
 
+  async 'four friends from the lobby to the result: a whole Seven or Bust, with a reload in the middle'(t) {
+    const friends = ['host', 'guest', 'third', 'fourth'].map((name) => visitor(t, name)), [host, link] = await makeRoom(friends[0]), all = [host];
+    for (const friend of friends.slice(1)) all.push(await friend.tab(withDebug(link)));
+    for (const p of all) await p.until(() => window.__mp?.session?.people.filter((x) => x?.connected).length === 4, null, 60000);
+    for (const p of all) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await all[2].click('game-seven'); // anybody may choose, and anybody may start
+    await all[1].click('opt-goal-100');
+    for (const p of all) await p.until(() => ['game-seven', 'opt-goal-100'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await bothHere(all[3]);
+    await all[3].click('start-game');
+    const seated = async () => { const at = []; for (const p of all) { await p.until(() => window.__mp?.api && document.querySelector('.game-root[data-game="seven"]')?.childElementCount > 0, null, 40000); at[await p.page.evaluate(() => window.__mp.api.seat)] = p; } return at; };
+    let seats = await seated();
+    assert.equal(seats.filter(Boolean).length, 4, 'everybody has a seat of their own');
+    const table = async (atLeast = 0, timeout = 20000) => {
+      for (const end = Date.now() + timeout; ; await sleep(25)) {
+        const states = await Promise.all(all.map((p) => p.state().catch(() => null))), seen = states.map((s) => s?.hands && JSON.stringify([s.last, s.hands, s.score, s.turn, s.ask, s.phase]));
+        if (seen[0] && new Set(seen).size === 1 && states[0].last.n >= atLeast) return states[0];
+        if (Date.now() > end) assert.fail(`the four never agreed on event ${atLeast}: ${states.map((s) => s?.last?.n)}`);
+      }
+    };
+    let s = await table(), clicks = 0;
+    assert.deepEqual([s.seats, s.goal, s.score], [4, 100, [0, 0, 0, 0]]);
+    while (s.phase !== 'over') {
+      const seat = s.phase === 'pause' ? clicks % 4 : s.ask?.seat ?? s.turn, me = seats[seat];
+      const wish = s.phase === 'pause' ? 'next' : s.ask ? `give-${s.ask.to.find((x) => x !== seat) ?? seat}` : canStay(s, seat) && points(s.hands[seat]) >= 25 ? 'stay' : 'more';
+      await me.until((id) => { const button = document.querySelector(`.g-seven [data-testid="${id}"]`); return button?.checkVisibility() && button.getAttribute('aria-disabled') === 'false'; }, wish); // see the match of two above
+      await me.click(wish);
+      s = await table(s.last.n + 1);
+      clicks++;
+      if (clicks === 9) {
+        await all[2].page.reload();
+        seats = await seated();
+        const now = await table(s.last.n, 40000);
+        assert.deepEqual([now.hands, now.score, now.left, now.turn, now.away], [s.hands, s.score, s.left, s.turn, [false, false, false, false]], 'the same table after a reload');
+      }
+    }
+    t.note(`${s.score.join(', ')} after ${s.round} rounds and ${clicks} clicks, over ${[...new Set(await Promise.all(all.map((p) => p.net().then((n) => n?.path))))].join(' and ')}`);
+    for (const [seat, p] of seats.entries()) { await p.see('result'); assert.equal(/^You win/.test(await p.text('result')), s.winner === seat); }
+  },
+
   async 'main path: a short Spice Caravan with real clicks and a reload on each side, and a second one'(t) {
     const g = await twoPlayers(t), rng = createRng('flow'), minds = ['steady', 'sprinter'];
     for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
@@ -634,6 +815,64 @@ const scenarios = {
     await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0 && !window.__mp.state.over)));
     s = await table();
     assert.deepEqual([s.goal, s.turn], [3, 1 - first], 'from the beginning, and the other player starts');
+  },
+
+  async 'three friends from the lobby to the result: a short Spice Caravan, and one of them closes the page for a while'(t) {
+    const friends = ['host', 'guest', 'third'].map((name) => visitor(t, name)), [host, link] = await makeRoom(friends[0]), all = [host], rng = createRng('friends');
+    for (const friend of friends.slice(1)) all.push(await friend.tab(withDebug(link)));
+    const here = (n) => Promise.all(all.filter(Boolean).map((p) => p.until((n) => window.__mp?.session?.people.filter((x) => x?.connected).length === n, n, 60000)));
+    await here(3);
+    const calm = (p) => p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    for (const p of all) await calm(p);
+    await all[2].click('game-caravan'); // anybody may choose, and anybody may start
+    await all[1].click('opt-game-short');
+    for (const p of all) await p.until(() => ['game-caravan', 'opt-game-short'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await bothHere(all[2]);
+    await all[2].click('start-game');
+    const seated = async () => { const at = []; for (const p of all.filter(Boolean)) { await p.until(() => window.__mp?.api && document.querySelector('.game-root[data-game="caravan"]')?.childElementCount > 0, null, 40000); at[await p.page.evaluate(() => window.__mp.api.seat)] = p; } return at; };
+    let seats = await seated();
+    assert.equal(seats.filter(Boolean).length, 3, 'everybody has a seat of their own');
+    const shared = (s) => JSON.stringify([s.players, s.row, s.orders, s.coins, s.turn, s.away]);
+    const table = async (atLeast = 0, timeout = 20000) => {
+      for (const end = Date.now() + timeout; ; await sleep(25)) {
+        const states = await Promise.all(all.filter(Boolean).map((p) => p.state().catch(() => null)));
+        if (states.every((s) => s?.row && s.last.n >= atLeast && s.last.n === states[0].last.n && shared(s) === shared(states[0]))) return states[0];
+        if (Date.now() > end) assert.fail(`they never agreed on event ${atLeast}: ${states.map((s) => s?.last?.n)}`);
+      }
+    };
+    let s = await table(), moves = 0, gone = null;
+    assert.deepEqual([s.goal, s.players.length, s.coins], [3, 3, [6, 6]]);
+    while (!s.over) {
+      const seat = s.turn, me = seats[seat];
+      await me.until(() => document.querySelector('.g-caravan')?.dataset.turn === 'me');
+      await sleep(330); // a click right after the move before it does not count
+      for (const id of presses(s, seat, think(s, seat, ['steady', 'sprinter', 'coins'][seat], rng))) { await me.click(id); await sleep(30); }
+      s = await table(s.last.n + 1);
+      moves++;
+      if (moves === 7) { // the page of whoever is next is closed: the others wait, and then they go on
+        gone = all.indexOf(seats[s.turn]);
+        const before = s, { page } = all[gone];
+        all[gone] = null;
+        await page.close();
+        const [friend] = all.filter(Boolean);
+        await friend.see('partner-away');
+        await friend.see('go-on', 60000);
+        await friend.click('go-on');
+        s = await table(s.last.n + 1);
+        assert.deepEqual([s.away[before.turn], s.turn === before.turn, s.players], [true, false, before.players]);
+      }
+      if (moves === 14) { // and they are back with the same link
+        const before = s;
+        all[gone] = await friends[gone].tab(withDebug(link));
+        await calm(all[gone]);
+        seats = await seated();
+        s = await table(s.last.n + 1, 60000);
+        assert.deepEqual([s.away, s.players, s.turn], [[false, false, false], before.players, before.turn]);
+      }
+    }
+    t.note(`${s.over.scores.map((x) => x.sum).join(', ')} after ${moves} moves, over ${[...new Set(await Promise.all(all.map((p) => p.net().then((n) => n?.path))))].join(' and ')}`);
+    assert.ok(moves > 14);
+    for (const [seat, p] of seats.entries()) { await p.see('result'); assert.equal(/^You win/.test(await p.text('result')), s.over.winner === seat); }
   },
 
   async 'main path: Packmates up to the second land with real clicks and a reload on each side'(t) {
@@ -756,7 +995,7 @@ const scenarios = {
   },
 
   async 'offline for 20 seconds, then the direct link dies'(t) {
-    const g = await twoPlayers(t);
+    const g = await twoPlayers(t, { cable: true });
     let s = await startMines(g);
     await g.guest.until(() => window.__mp.transport.status.path === 'p2p', null, 20000).catch(() => t.note('never got a direct connection'));
     for (const [who, person, other] of [['guest', g.ben, g.host], ['host', g.ann, g.guest]]) {
@@ -764,11 +1003,14 @@ const scenarios = {
       s = await sameBoard(g);
       const [a, b] = hiddenMines(s);
       await person.offline(true);
+      const off = Date.now();
       for (const p of g.both) await p.page.evaluate(() => { window.__mp.transport.debug.blockDirect(true); window.__mp.transport.debug.dropSockets(); });
       await sleep(500);
       await me.flag(a);      // both keep clicking while apart
       await other.flag(b);
-      await other.see('partner-away', 20000);
+      // About 9 s. But a relay that is slow just now hands on what they had sent before, and then they seem to be here for a while longer.
+      await other.see('partner-away', 50000);
+      if (Date.now() - off > 15000) t.note(who + ' was offline: that was noticed only after ' + (Date.now() - off) + ' ms');
       await sleep(12000);
       await person.offline(false);
       for (const p of g.both) await p.page.evaluate(() => window.__mp.transport.debug.blockDirect(false));
@@ -800,13 +1042,13 @@ const scenarios = {
     assert.equal(s.last.n, 8);
   },
 
-  async 'a third person, and the guest keeps the seat across a reload'(t) {
+  async 'a third person watches from the bench, the guest keeps the seat across a reload, and then the next game is theirs'(t) {
     const g = await twoPlayers(t);
     await startMines(g);
     const cat = visitor(t, 'third');
     const third = await cat.tab(withDebug(g.link));
-    await third.see('message');
-    await third.page.waitForSelector('text=This room is full');
+    await third.see('bench');
+    assert.match(await third.text('bench'), /They are playing Minesweeper/);
     const before = await sameBoard(g);
     for (let k = 0; k < 2; k++) {
       await sleep(1500 * k);
@@ -820,14 +1062,19 @@ const scenarios = {
     await sameBoard(g);
     await g.guest.click('leave-room'); await g.guest.click('confirm-leave');
     await g.guest.see('create-room');
-    await third.page.waitForSelector('[data-cell="40"][data-state=open]', { timeout: 40000 }).catch(() => assert.fail('the third person never got the free seat'));
+    await Promise.all([bothHere(g.host), bothHere(third)]); // the match of two is over, and the two who are left can play one
+    const next = { host: g.host, guest: third, both: [g.host, third] };
+    await startMines(next);
+    await sameBoard(next);
   },
 
-  async 'the same link in a second tab of the same browser'(t) {
+  async 'the same link in a second tab of the same browser: the same person, or two people at one computer'(t) {
     const ann = visitor(t, 'one browser');
-    const [host, link] = await makeRoom(ann);
-    const guest = await ann.tab(withDebug(link));
-    const g = { host, guest, both: [host, guest] };
+    const [first, link] = await makeRoom(ann), seat = (p) => p.page.evaluate(() => window.__mp.session.seat);
+    const second = await ann.tab(withDebug(link));
+    await first.page.waitForSelector('text=Your seat is open somewhere else');
+    await first.click('somebody-else');
+    const g = { host: second, guest: first, both: [second, first] }, { host, guest } = g;
     await Promise.all([bothHere(host), bothHere(guest)]);
     await startMines(g);
     await guest.page.reload();
@@ -835,12 +1082,12 @@ const scenarios = {
     await host.page.reload();
     await host.page.waitForSelector('[data-cell="40"][data-state=open]', { timeout: 25000 });
     await sameBoard(g);
-    assert.deepEqual(await Promise.all(g.both.map((p) => p.page.evaluate(() => window.__mp.session.role))), ['host', 'guest']);
+    assert.deepEqual(await Promise.all(g.both.map(seat)), [0, 1]);
     await host.page.close();
     await sleep(500);
     g.host = await ann.tab(withDebug(link));
     await g.host.page.waitForSelector('[data-cell="40"][data-state=open]', { timeout: 25000 });
-    assert.equal(await g.host.page.evaluate(() => window.__mp.session.role), 'host');
+    assert.equal(await seat(g.host), 0);
     const s = await sameBoard(g);
     await guest.flag(hiddenMines(s)[0]);
     await g.host.until((n) => window.__mp.state.last.n > n, s.last.n);
@@ -852,8 +1099,9 @@ const scenarios = {
     await startMines(g);
     await host.click('leave-room'); await host.click('confirm-leave');
     await host.see('create-room');
-    await guest.page.waitForSelector('text=closed the room', { timeout: 20000 });
-    await host.page.goBack().catch(() => {}); // must not lead back into the room that was closed
+    await guest.page.waitForSelector('text=left the room', { timeout: 20000 });
+    await guest.lobby(); // the match is over, the room is still there
+    await host.page.goBack().catch(() => {}); // must not lead back into the room that was left
     await sleep(500);
     if (!host.page.url().startsWith(base)) await host.page.goto(debugUrl);
     await host.see('create-room');
@@ -872,7 +1120,7 @@ const scenarios = {
     await host.page.goForward();
     await host.page.waitForSelector('[data-cell="40"][data-state=open]', { timeout: 25000 });
     assert.equal((await sameBoard(g)).last.n, before.last.n);
-    assert.equal(await host.page.evaluate(() => window.__mp.session.role), 'host');
+    assert.equal(await host.page.evaluate(() => window.__mp.session.seat), 0);
     await guest.gone('partner-away');
   },
 
@@ -882,19 +1130,18 @@ const scenarios = {
     await startMines(g);
     await host.click('leave-room'); await host.click('confirm-leave');
     await host.see('create-room');
-    await guest.page.waitForSelector('text=closed the room', { timeout: 20000 });
+    await guest.page.waitForSelector('text=left the room', { timeout: 20000 });
     for (const p of [guest, host]) { // through a blank page, because a changed hash alone would not load the page again
       await p.page.goto('about:blank');
       await p.page.goto(withDebug(link));
     }
-    await Promise.all([bothHere(host), bothHere(guest)]); // a fresh lobby, not the game that was closed
-    assert.equal(await host.page.evaluate(() => window.__mp.session.role), 'host');
-    assert.equal(await guest.page.evaluate(() => window.__mp.session.role), 'guest');
+    await Promise.all([bothHere(host), bothHere(guest)]); // a fresh lobby, not the game that was left
+    assert.deepEqual(await Promise.all(g.both.map((p) => p.page.evaluate(() => window.__mp.session.place))), [0, 1]);
     await startMines(g);
     await sameBoard(g);
   },
 
-  async 'a wrong code, and a room whose host never comes back'(t) {
+  async 'a wrong code, and a link that nobody else opens'(t) {
     const ben = visitor(t, 'guest');
     const p = await ben.tab();
     await p.id('join-input').fill('no such thing!');
@@ -905,8 +1152,10 @@ const scenarios = {
     t.note('a broken link shows: ' + (await broken.page.evaluate(() => document.body.innerText)).slice(0, 120).replace(/\n/g, ' | '));
     await p.id('join-input').fill(base + '#r=zzzzzzzzzzzz');
     await p.click('join-room');
-    await p.page.waitForSelector('[data-testid="waiting"]:has-text("Connecting")');
-    await p.page.waitForSelector('text=This is taking a while', { timeout: 20000 });
+    await p.lobby(); // the room is theirs as much as anybody's: they can choose a game and pass the link on
+    await p.page.waitForSelector('[data-testid="waiting"]:has-text("Nobody else is here yet")', { timeout: 20000 });
+    assert.equal(await p.id('invite-link').inputValue(), base + '#r=zzzzzzzzzzzz');
+    assert.ok(await p.id('start-game').isDisabled());
   },
 
   async 'different versions after a deploy'(t) {
@@ -945,7 +1194,7 @@ const scenarios = {
   },
 
   async 'the board stays on screen while the host is alone and offline'(t) {
-    const g = await twoPlayers(t);
+    const g = await twoPlayers(t, { cable: true });
     const before = await startMines(g);
     const board = await g.host.board();
     await g.guest.page.close();
@@ -1028,10 +1277,68 @@ const scenarios = {
 
 export { scenarios };
 
+/** Four friends meet and start Draw and Guess, and the ways to do something in it and to look at what all of them see. */
+async function fourPainters(t, how = {}) {
+  const friends = ['host', 'guest', 'third', 'fourth'].map((name) => visitor(t, name, how)), [host, link] = await makeRoom(friends[0]), all = [host], open = (who) => who.tab(withDebug(link));
+  for (const friend of friends.slice(1)) all.push(await open(friend));
+  for (const p of all) await p.until(() => window.__mp?.session?.people.filter((x) => x?.connected).length === 4, null, 60000);
+  const calm = (p) => p.page.emulateMedia({ reducedMotion: 'reduce' }), here = () => all.filter((p) => p && p !== g.offline); // nothing flies, so nothing has to be waited for
+  for (const p of all) await calm(p);
+  await all[3].click('game-drawguess');
+  await all[3].click('opt-drawings-6');
+  await all[3].click('opt-twists-off');
+  for (const p of all) await p.until(() => ['game-drawguess', 'opt-drawings-6', 'opt-twists-off'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+  await bothHere(all[2]);
+  await all[2].click('start-game');
+  /** How dark each of 12 x 9 fields of a canvas is. */
+  const fields = (p, selector) => p.page.evaluate((selector) => {
+    const c = document.querySelector(selector), copy = new OffscreenCanvas(120, 90).getContext('2d', { willReadFrequently: true }), sum = Array(108).fill(0);
+    copy.drawImage(c, 0, 0, 120, 90);
+    copy.getImageData(0, 0, 120, 90).data.forEach((v, i) => { if (i % 4 === 3) { const at = i >> 2; sum[Math.floor(at / 120 / 10) * 12 + Math.floor((at % 120) / 10)] += v / 25500; } });
+    return sum;
+  }, selector);
+  /** The same picture everywhere, with ink in at least that many fields. */
+  const same = async (selector, least, note) => {
+    let seen;
+    for (const end = Date.now() + 30000; Date.now() < end; await sleep(60)) {
+      seen = await Promise.all(here().map((p) => fields(p, selector)));
+      if (seen[0].filter((v) => v > 0.02).length >= least && seen.every((a) => a.every((v, i) => Math.abs(v - seen[0][i]) < 0.12))) return;
+    }
+    assert.fail(`${note}: fields with ink ${seen.map((a) => a.filter((v) => v > 0.02).length)}, wanted ${least}`);
+  };
+  const g = {
+    friends, all, here,
+    seats: [],          // the page of each seat
+    offline: null,      // the page that hears nothing just now
+    async seated() { g.seats = []; for (const p of here()) { await p.until(() => window.__mp?.api && document.querySelector('.g-drawguess[data-phase]'), null, 40000); g.seats[await p.page.evaluate(() => window.__mp.api.seat)] = p; } return g.seats.filter(Boolean).length; },
+    async agree(atLeast = 0, timeout = 60000) {
+      for (const end = Date.now() + timeout; ; await sleep(25)) {
+        const seen = await Promise.all(here().map((p) => p.state().catch(() => null)));
+        if (seen.every((s) => s?.wall && s.last.n >= atLeast && s.last.n === seen[0].last.n)) return seen[0];
+        if (Date.now() > end) assert.fail(`they never agreed on action ${atLeast}: ${seen.map((s) => s?.last?.n)}`);
+      }
+    },
+    paper: (least, note) => same('[data-testid="dg-ink"]', least, note),
+    async wall(note) { const n = (await g.agree()).wall.length; for (let k = 0; k < n; k++) await same(`[data-testid="dg-frame-${k}"] canvas`, 9, `${note}, picture ${k + 1}`); },
+    async pick(me, card) { const { last } = await me.state(); await sleep(400); await me.click(`dg-card-${card}`); return g.agree(last.n + 1); }, // a click on a card that has just appeared does not count
+    /** One line through these points, in hundredths of the paper. */
+    async draw(me, ...points) {
+      const b = await me.id('dg-paper').boundingBox(), { mouse } = me.page;
+      for (const [i, [x, y]] of points.entries()) { await mouse.move(b.x + b.width * x / 100, b.y + b.height * y / 100, { steps: i ? 8 : 1 }); if (!i) await mouse.down(); }
+      await mouse.up();
+    },
+    async say(me, text) { await me.id('dg-input').fill(text); await me.id('dg-input').press('Enter'); },
+    async close(p) { const i = all.indexOf(p); all[i] = null; await p.page.close(); return i; },
+    async back(i, who = friends[i]) { friends[i] = who; all[i] = await open(who); await calm(all[i]); assert.equal(await g.seated(), here().length); },
+  };
+  assert.equal(await g.seated(), 4, 'everybody has a seat of their own');
+  return g;
+}
+
 // ---------------------------------------------------------------- runner
 
 const extra = process.env.FLOW_EXTRA ? (await import(process.env.FLOW_EXTRA)).default({ visitor, player, makeRoom, twoPlayers, bothHere, startGame, startMines, sameBoard, clearBoard, hiddenMines, hiddenSafe, minesOf, table, act, playHanabi, withDebug, debugUrl, base, sleep, browser }) : {};
-const chosen = Object.entries({ ...scenarios, ...extra }).filter(([name]) => !filters.length || filters.some((f) => name.includes(f)));
+const chosen = onlyNamed(Object.entries({ ...scenarios, ...extra }), filters);
 const todo = Array.from({ length: Number(arg('repeat') ?? 1) }, () => chosen).flat();
 let failed = 0;
 const started = Date.now();

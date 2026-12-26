@@ -64,8 +64,8 @@ function board(rows, left, top, size, from) {
 /** A line somebody drew on the board, through these points. `dot` is one more touch of the pen. */
 const ink = (points, seat, dot) => `<path class="ms-guide-line" d="${strokePath(points, 7)}${dot ? strokePath(dot, 7) : ''}" fill="${COLOR[seat]}" stroke="rgb(12 14 20 / .82)" stroke-width="2.600" stroke-linejoin="round" paint-order="stroke"/>`;
 
-/** The partner's pointer, as you see it on your screen. */
-const partner = (x, y) => `${put(CURSORS.arrow, x + 13, y + 14, 34, COLOR[1])}<rect x="${x + 22}" y="${y + 24}" width="82" height="28" rx="10" fill="${COLOR[1]}" stroke="#12141c" stroke-width="2"/><text x="${x + 63}" y="${y + 44}" text-anchor="middle" font-size="18" font-weight="650" fill="#12141c" style="font-family:var(--font-body)">Partner</text>`;
+/** The pointer of somebody else, as you see it on your screen. */
+const ben = (x, y) => `${put(CURSORS.arrow, x + 13, y + 14, 34, COLOR[1])}<rect x="${x + 22}" y="${y + 24}" width="54" height="28" rx="10" fill="${COLOR[1]}" stroke="#12141c" stroke-width="2"/><text x="${x + 49}" y="${y + 44}" text-anchor="middle" font-size="18" font-weight="650" fill="#12141c" style="font-family:var(--font-body)">Ben</text>`;
 
 /** A mouse with its right button lit, and a phone with a finger on it. Both 44 wide, x, y is the centre. */
 const mouse = (x, y) => `<g transform="translate(${x} ${y})" fill="none" stroke="#f4ead6" stroke-width="4" stroke-linejoin="round"><path d="M0-34A22 22 0 0 1 22-12V-6H0Z" fill="#ffc65c" stroke="none"/><rect x="-22" y="-34" width="44" height="68" rx="22"/><path d="M-22-6H22M0-34V-6"/></g>`;
@@ -89,9 +89,9 @@ const loop = (x, y, r) => Array.from({ length: 27 }, (_, i) => { const a = -1.9 
 
 export default [
   {
-    title: 'One board, two players',
-    text: 'You both play on the same board at the same time, without turns. You win together when every tile without a mine is open.',
-    art: () => scene(board(PLAY, 40, 35, 50) + pointer(70, 168) + partner(352, 96)),
+    title: 'One board for everybody',
+    text: 'You play on the same board at the same time, without turns. You win together when every tile without a mine is open.',
+    art: () => scene(board(PLAY, 40, 35, 50) + pointer(70, 168) + ben(352, 96)),
   },
   {
     title: 'A safe first click',
@@ -112,26 +112,26 @@ export default [
   },
   {
     title: 'Open around a number',
-    text: 'Click a number that has all its flags to open the tiles around it. Both players\' flags count, and a wrong one can cost your life.',
+    text: 'Click a number that has all its flags to open the tiles around it. Everybody\'s flags count, and a wrong one can cost your life.',
     art: () => scene(board(['a..', '.ob', '...'], 24, 43, 61) + pointer(128, 147) + arrow(220, 135, 256, 135) + board(['aoo', 'oob', 'ooo'], 273, 43, 61, 4)),
   },
   {
     title: 'One life each',
-    text: 'Hit a mine and you become a ghost: you can no longer open or flag. You still watch, point and draw while your partner plays on.',
+    text: 'Hit a mine and you become a ghost: you can no longer open or flag. You still watch, point and draw while the game goes on.',
     art: () => scene(board(['...', '.A.', '...'], 24, 51, 56) + arrow(206, 135, 246, 135)
       + `<g class="ms-guide-ghost">${put(GHOST_SVG, 312, 118, 122)}</g>` + label(312, 218, 'You', { color: COLOR[0], size: 22 })
-      + put(HEART_SVG, 420, 124, 72, COLOR[1]) + label(420, 218, 'Partner', { color: COLOR[1], size: 22 })),
+      + put(HEART_SVG, 420, 124, 72, COLOR[1]) + label(420, 218, 'Ben', { color: COLOR[1], size: 22 })),
   },
   {
     title: 'Draw on the board',
-    text: 'Press D or Draw, then drag. Your partner sees every line, and it fades after a few seconds unless you pin it.',
+    text: 'Press D or Draw, then drag. Everybody sees every line, and it fades after a few seconds unless you pin it.',
     art: () => scene(board(PLAY.slice(0, 3), 40, 20, 50) + ink(loop(365, 96, 32), 0) + ink([402, 84, 405, 74, 415, 69, 426, 75, 426, 87, 416, 95, 415, 105], 0, [415, 117]) + put(CURSORS.pen, 388, 50, 38)
       + '<rect x="172" y="200" width="136" height="50" rx="12" fill="#ffc65c"/>' + `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="--mpo-me:currentColor">${put(ICONS.pen, 198, 225, 28, '#231800')}</g>`
       + '<text x="241" y="232" text-anchor="middle" font-size="21" font-weight="600" fill="#231800" style="font-family:var(--font-body)">Draw</text><rect x="272" y="211" width="26" height="28" rx="5" fill="none" stroke="#231800" stroke-width="1.500"/><text x="285" y="231.500" text-anchor="middle" font-size="18" font-weight="600" fill="#231800" style="font-family:var(--font-mono)">D</text>'),
   },
   {
     title: 'Win or lose together',
-    text: 'You win when every safe tile is open, even if only one of you is left. You lose when both of you have hit a mine.',
+    text: 'You win when every safe tile is open, even if only one of you is left. You lose when all of you have hit a mine.',
     art: () => scene('<path d="M240 22V248" stroke="#fff" opacity=".1" stroke-width="2"/>'
       + board(['oooo', 'aooo', 'ooob', 'oooo'], 44, 22, 38) + put(HEART_SVG, 62, 224, 42) + tick(120, 224, 1.3) + put(GHOST_SVG, 178, 224, 44, COLOR[1])
       + board(['..o.', '.Ao.', '.o.B', '....'], 284, 22, 38) + put(GHOST_SVG, 302, 224, 44) + cross(360, 224, 1.3) + put(GHOST_SVG, 418, 224, 44, COLOR[1])),

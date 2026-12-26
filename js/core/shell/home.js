@@ -18,11 +18,9 @@ export function createRoom() {
 
 export function renderHome(app) {
   const root = document.documentElement.style;
-  const paint = () => { const { color } = getProfile(); root.setProperty('--p0', color); root.setProperty('--me', color); };
-  paint();
-
   const scene = lampScene(el('h1', { class: 'wordmark' }, APP_NAME));
-  requestAnimationFrame(() => scene.light([true, false]));
+  const paint = () => { const { color } = getProfile(); root.setProperty('--p0', color); root.setProperty('--me', color); scene.light([color]); };
+  requestAnimationFrame(paint);
 
   const error = el('p', { class: 'field-error', id: 'join-error', role: 'alert', hidden: true });
   const input = el('input', {
@@ -33,7 +31,7 @@ export function renderHome(app) {
     e.preventDefault();
     const code = parseCode(input.value);
     if (code) return goTo(code);
-    error.textContent = input.value.trim() ? 'That is not a room link or code. Ask your partner to copy the link again.' : 'Paste the link your partner sent you.';
+    error.textContent = input.value.trim() ? 'That is not a room link or code. Ask for the link again.' : 'Paste the link somebody sent you.';
     error.hidden = false;
     input.focus();
   } }, input, el('button', { type: 'submit', class: 'btn', 'data-testid': 'join-room' }, 'Join'));
@@ -41,9 +39,9 @@ export function renderHome(app) {
   render(app, el('main', { class: 'page home' },
     scene.node,
     el('div', { class: 'table' },
-      el('section', { class: 'seat seat--0 on', 'aria-label': 'You' }, el('h2', {}, 'Your seat'), profileEditor(paint)),
-      el('section', { class: 'seat seat--1', 'aria-label': 'Your partner' },
-        el('h2', {}, 'The other seat'),
+      el('section', { class: 'seat', style: { '--c': 'var(--me)' }, 'aria-label': 'You' }, el('h2', {}, 'Your seat'), profileEditor(paint)),
+      el('section', { class: 'seat', 'aria-label': 'The others' },
+        el('h2', {}, 'The other seats'),
         el('button', { type: 'button', class: 'btn btn--primary btn--big', 'data-testid': 'create-room', onclick: createRoom }, 'Make a room'),
         el('p', { class: 'or' }, 'or join one'),
         join, error)),

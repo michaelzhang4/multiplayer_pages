@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { GAMES } from '../../js/games/registry.js';
 
 const SCREENS = { desk: [1440, 900], phone: [390, 844], small: [360, 640], low: [844, 390] };
 const JOBS = 2, SMALLEST = 18; // units of a 480 × 270 picture
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const games = GAMES.filter((g) => !wanted.length || wanted.includes(g.id));
+const games = onlyNamed(GAMES.map((g) => [g.id, g]), wanted, { whole: true }).map(([, g]) => g);
 await mkdir('.tmp/guide/phone', { recursive: true });
 
 const server = await startServer(0), base = `http://localhost:${server.address().port}/index.html?net=local&debug=1`;

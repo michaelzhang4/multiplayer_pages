@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { GAMES } from '../../js/games/registry.js';
 
 const PER_RULE = 3;   // elements looked at for each rule
@@ -138,7 +139,7 @@ const LATER = {
   },
 };
 
-const jobs = GAMES.filter((g) => !wanted.length || wanted.includes(g.id)).map(({ id }) => async () => {
+const jobs = onlyNamed(GAMES.map((g) => [g.id, g]), wanted, { whole: true }).map(([id]) => async () => {
   const { context, pages } = await open(id);
   const done = new Set();
   let seen = 0;

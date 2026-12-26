@@ -7,6 +7,8 @@ let answers = 0; // how often somebody said what is to be heard
 export const play = (name) => { answers++; if (name) try { sound?.play(name); } catch (err) { console.warn('sound', err); } };
 export const isMuted = () => !!sound?.muted;
 export const setMuted = (on) => { sound?.setMuted(on); };
+/** Is this page in a room? If not, an iPhone gets its speaker back. At once, because it wants to see the press that starts the audio. */
+export const soundIn = (room) => { if (sound) sound.setRoom?.(room); else ready.then((s) => s?.setRoom?.(room)); };
 export const whenSoundReady = (fn) => ready.then((s) => { if (s) fn(s); });
 
 // Every button on the site, in every game, answers with the same quiet click. If it causes a sound of its own right away, that one is enough.

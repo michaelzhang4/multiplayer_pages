@@ -1,12 +1,13 @@
-// Plays Lantern Rush through the real UI on both seats: node tests/e2e/lanterns.mjs [part ...] [--races=6] [--shots=dir] [--headed]
+// Plays Lantern Rush through the real UI with two, three and four players: node tests/e2e/lanterns.mjs [part ...] [--races=6] [--shots=dir] [--headed] [--at-once=3]
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { PAUSE_MS, findTrio, isTrio } from '../../js/games/lanterns/logic.js';
 
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
-const filters = process.argv.slice(2).filter((a) => !a.startsWith('--')), RACES = Number(flag('races')?.split('=')[1] ?? 6);
+const filters = process.argv.slice(2).filter((a) => !a.startsWith('--')), RACES = Number(flag('races')?.split('=')[1] ?? 6), AT_ONCE = Number(flag('at-once')?.split('=')[1] ?? 3);
 const shots = flag('shots')?.split('=')[1] ?? null;
 if (shots) await mkdir(shots, { recursive: true });
 
@@ -14,27 +15,43 @@ const server = await startServer(Number(process.env.LANTERNS_PORT ?? 0)), base =
 const browser = await chromium.launch({ channel: 'chrome', headless: !flag('headed') });
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const LOCKED = 230; // a card that was turned up this short a time ago cannot be clicked yet
+const FRAMES = ['host', 'guest', 'third', 'fourth'], NAMES = ['Ana', 'Ben', 'Cem', 'Dia'];
 
 // ---------------------------------------------------------------- opening it
 
-/** Both players in the harness: one page, so neither of them is a tab in the background that the browser slows down. */
-async function open(t, { query = '', seed = 's0', lag = 0, width = 1440, height = 900, touch = false, reducedMotion = 'no-preference' } = {}) {
-  const context = await browser.newContext({ viewport: { width: 2 * width, height }, hasTouch: touch, deviceScaleFactor: touch ? 2 : 1, reducedMotion });
+async function newPage(t, { width, height, touch = false, reducedMotion = 'no-preference' }) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, deviceScaleFactor: touch ? 2 : 1, reducedMotion });
   t.contexts.push(context);
   const page = await context.newPage();
   page.on('pageerror', (e) => t.problems.push(`page error: ${e.stack ?? e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.location().url)) t.problems.push(`console: ${m.text()}`); });
-  await page.goto(`${base}/dev/harness.html?game=lanterns&seed=${seed}${lag ? `&lag=${lag}` : ''}${query}`);
+  return page;
+}
+/** Two to four players in the harness: one page, so none of them is a tab in the background that the browser slows down. */
+async function open(t, { seats = 2, query = '', seed = 's0', lag = 0, width = 1440, height = 900, ...how } = {}) {
+  const page = await newPage(t, { width: seats * width, height, ...how });
+  await page.goto(`${base}/dev/harness.html?game=lanterns&seed=${seed}${seats > 2 ? `&seats=${seats}` : ''}${lag ? `&lag=${lag}` : ''}${query}`);
   await page.addStyleTag({ content: `nav { display: none !important; } body { overflow: hidden; } main { display: block !important; position: relative; padding: 0 !important; }
-    iframe { position: absolute; top: 0; left: 0; width: ${width}px !important; height: ${height}px !important; border: 0 !important; border-radius: 0 !important; } #guest { left: ${width}px; }` });
-  const g = { page, width, height, lag, seats: [] };
-  for (const seat of [0, 1]) await seated(g, seat);
+    iframe { position: absolute; top: 0; left: 0; width: ${width}px !important; height: ${height}px !important; border: 0 !important; border-radius: 0 !important; } ${FRAMES.map((name, i) => `#${name} { left: ${i * width}px; }`).join(' ')}` });
+  const g = { page, width, height, lag, seats: [], gone: new Set() };
+  for (let seat = 0; seat < seats; seat++) await seated(g, seat);
   return g;
+}
+/** Somebody closes their page, and later they open it again. */
+const button = (g, seat, k) => g.page.evaluate((i) => document.querySelectorAll('#pages button')[i].click(), seat * 2 + k);
+async function closes(g, seat) { g.gone.add(seat); await button(g, seat, 1); }
+async function returns(g, seat) { await button(g, seat, 0); await seated(g, seat); g.gone.delete(seat); }
+/** One table with three or four at it and no network, so that anything can be shown there. */
+async function bench(t, { seats = 4, w = 420, h = 700, names = 'Ada,Ben,Cleo,Dan', seed = 's17', ...how } = {}) {
+  const page = await newPage(t, { width: w, height: h, ...how });
+  await page.goto(`${base}/tests/e2e/pages/lanterns.html?seats=${seats}&show=0&w=${w}&h=${h}&seed=${seed}&names=${encodeURIComponent(names)}`);
+  await page.waitForFunction(() => window.bench && document.querySelector('.g-lanterns'));
+  return page;
 }
 /** The page of this seat shows a game: at the start, and again after a reload. */
 async function seated(g, seat) {
   for (const end = Date.now() + 30000; ; await pause(50)) {
-    const frame = g.page.frame({ name: seat ? 'guest' : 'host' });
+    const frame = g.page.frame({ name: FRAMES[seat] });
     if (frame && await frame.evaluate(() => !!window.__mp?.state && !!document.querySelector('.g-lanterns')).catch(() => false)) { g.seats[seat] = frame; return; }
     if (Date.now() > end) assert.fail(`seat ${seat} never showed the game`);
   }
@@ -45,17 +62,18 @@ const snap = async (g, name) => { if (shots) await g.page.screenshot({ path: `${
 
 const stateOf = (frame) => frame.evaluate(() => window.__mp.state);
 const shared = ({ open: _, asked: __, ready: ___, ...rest }) => JSON.stringify(rest); // these three are for one seat only
-/** Waits until both have seen event number `n`, and returns what both of them know. */
+const here = (g) => g.seats.filter((_, seat) => !g.gone.has(seat));
+/** Waits until all have seen event number `n`, and returns what all of them know. */
 async function both(g, n = 0, timeout = 15000) {
   for (const end = Date.now() + timeout; ; await pause(10)) {
-    const [a, b] = await Promise.all(g.seats.map(stateOf));
-    if (a.last.n >= n && shared(a) === shared(b) && a.phase !== 'ready') return a;
-    if (Date.now() > end) assert.fail(`the seats never agreed on event ${n}: ${a.last.n} and ${b.last.n}`);
+    const [a, ...more] = await Promise.all(here(g).map(stateOf));
+    if (a.last.n >= n && more.every((b) => shared(a) === shared(b)) && a.phase !== 'ready') return a;
+    if (Date.now() > end) assert.fail(`the seats never agreed on event ${n}: ${[a, ...more].map((s) => s.last.n)}`);
   }
 }
-/** Every card of the state lies face up on both screens and can be clicked, and nothing is on its way any more. */
+/** Every card of the state lies face up on all screens and can be clicked, and nothing is on its way any more. */
 async function awake(g) {
-  await Promise.all(g.seats.map((f) => f.waitForFunction((locked) => {
+  await Promise.all(here(g).map((f) => f.waitForFunction((locked) => {
     const { state, api } = window.__mp, places = [...document.querySelectorAll('.g-lanterns .lr-place')], now = api.now();
     return state.phase === 'play' && state.table.every((c, i) => (c === null ? places[i].dataset.look === 'none' : places[i].dataset.card === String(c) && state.up[i] + locked < now)) && !document.querySelector('.lr-fly > *');
   }, LOCKED, { polling: 15, timeout: 20000 })));
@@ -71,11 +89,11 @@ const press = (frame, place) => id(frame, `place-${place}`).click({ timeout: 800
 const pressInVain = (frame, place) => id(frame, `place-${place}`).click({ timeout: 8000, force: true }); // without waiting until the card can be used
 const raised = (frame) => frame.locator('.g-lanterns [aria-pressed="true"]').evaluateAll((all) => all.map((n) => Number(n.dataset.testid.slice(6))));
 const same = (a, b, why) => assert.deepEqual([...a].sort((x, y) => x - y), [...b].sort((x, y) => x - y), why);
-/** What both screens say about scores, piles and deck, against the state. */
+/** What all screens say about scores, piles and deck, against the state. */
 async function shows(g, s) {
-  for (const frame of g.seats) {
-    await frame.waitForFunction(([a, b, deck]) => { const text = (id) => document.querySelector(`.g-lanterns [data-testid="${id}"]`).textContent; return text('score-0') === a && text('score-1') === b && text('deck') === deck; }, [...s.score, s.deck].map(String), { timeout: 5000 });
-    const piles = await frame.evaluate(() => [0, 1].map((seat) => document.querySelectorAll(`[data-testid="pile-${seat}"] svg`).length));
+  for (const frame of here(g)) {
+    await frame.waitForFunction(([deck, ...score]) => { const text = (id) => document.querySelector(`.g-lanterns [data-testid="${id}"]`).textContent; return score.every((n, seat) => text(`score-${seat}`) === n) && text('deck') === deck; }, [s.deck, ...s.score].map(String), { timeout: 5000 });
+    const piles = await frame.evaluate((seats) => seats.map((seat) => document.querySelectorAll(`[data-testid="pile-${seat}"] svg`).length), [...s.score.keys()]);
     assert.deepEqual(piles, s.won.map((w) => (w ? 3 : 0)));
   }
 }
@@ -92,6 +110,25 @@ const clickAt = ({ place, at }) => new Promise((ok) => {
     const wait = setInterval(() => { if (window.__mp.state.last.n > n) { clearInterval(wait); ok({ real, took: performance.now() - from, last: window.__mp.state.last }); } }, 1);
   }, at - Date.now() - 6);
 });
+
+/** Three or four go for the same trio. `late`: how much later than the first each of them clicks the third card. */
+async function rush(g, late) {
+  const s = await both(g); await awake(g);
+  const [a, b, c] = trioIn(s);
+  for (const f of g.seats) await f.evaluate((two) => { for (const p of two) document.querySelector(`[data-testid="place-${p}"]`).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); }, [a, b]);
+  const at = Date.now() + 250, all = await Promise.all(g.seats.map((f, seat) => f.evaluate(clickAt, { place: c, at: at + late[seat] })));
+  const after = await both(g, s.last.n + 1), { seat } = after.last, order = all.map((x, k) => [x.real, k]).sort((x, y) => x[0] - y[0]);
+  assert.equal(after.last.n, s.last.n + 1, 'one trio, one winner, and no penalty for the others');
+  assert.deepEqual(after.rest, s.rest);
+  assert.deepEqual(after.score, s.score.map((n, k) => n + (k === seat)));
+  return { first: order[0][1], ahead: order[1][0] - order[0][0], seat, took: all[seat].took };
+}
+/** Everything that shines from now on, in the order in which it is taken: whose it is, by name and by flag. */
+const watchTakes = (frame) => frame.evaluate(() => {
+  window.__takes = [];
+  new MutationObserver((all) => { for (const { addedNodes } of all) for (const n of addedNodes) window.__takes.push([n.querySelector('.lr-tag').textContent, n.querySelectorAll('.lr-tag .lr-flag svg').length]); }).observe(document.querySelector('.lr-fly'), { childList: true });
+});
+const saying = (frame, text, timeout = 4000) => frame.waitForFunction((text) => document.querySelector('[data-testid="say"]').textContent === text, text, { timeout, polling: 20 });
 
 /** Both go for the same trio, and the guest clicks the third card `gap` ms after the host (before, if negative). */
 async function race(g, gap) {
@@ -383,13 +420,164 @@ const PARTS = {
     assert.ok(await fits());
     assert.ok((await id(me, 'place-0').boundingBox()).width > 250);
   },
+
+  async 'four at one table: a whole game, everybody sees who took what, and who has won'(t) {
+    const g = await open(t, { seats: 4, width: 420, height: 640 });
+    let s = await both(g), takes = 0;
+    assert.equal(s.score.length, 4);
+    await Promise.all(g.seats.map(watchTakes));
+    while (s.phase === 'play') {
+      await awake(g);
+      const seat = [3, 1, 2, 2, 0, 1, 3, 2][takes % 8], me = g.seats[seat], places = trioIn(s), before = s, looks = takes < 4 && g.seats.map((f, k) => saying(f, k === seat ? 'You took a trio' : `${NAMES[seat]} took a trio`));
+      for (const p of places.slice(0, 2)) await press(me, p);
+      if (takes < 2) for (const f of g.seats) same(await raised(f), f === me ? places.slice(0, 2) : [], 'nobody else sees what I have picked');
+      await press(me, places[2]);
+      s = await both(g, before.last.n + 1);
+      assert.deepEqual([s.last.type, s.last.seat, s.taken.length], ['take', seat, takes + 1]);
+      if (looks) {
+        await Promise.all(looks);
+        for (const f of g.seats) assert.ok(await f.locator('[data-testid="say"] .lr-flag svg').count(), 'with their flag in front');
+        if (takes === 2) await snap(g, 'four');
+      }
+      for (const [k, f] of g.seats.entries()) assert.deepEqual(await f.evaluate(() => window.__takes.splice(0)), Array(3).fill([k === seat ? 'You' : NAMES[seat], 1]), 'the three cards shine with name and flag');
+      await shows(g, s);
+      before.table.forEach((c, p) => { if (!places.includes(p)) assert.equal(s.table[p], c, 'no other card moves'); });
+      takes++;
+    }
+    assert.equal(takes * 3 + cardsOf(s).length + s.deck, 81, 'no card is lost');
+    const best = Math.max(...s.score), first = NAMES.filter((_, k) => s.score[k] === best);
+    t.note(`${s.score.join(', ')}, ${cardsOf(s).length} cards left`);
+    for (const [k, f] of g.seats.entries()) {
+      await f.locator('[data-testid="result"]').waitFor({ timeout: 8000 });
+      const mine = first.includes(NAMES[k]), who = [...(mine ? ['You'] : []), ...first.filter((n) => n !== NAMES[k])];
+      const title = who.length > 1 ? `${who.slice(0, -1).join(', ')} and ${who.at(-1)} win with ${best} each` : mine ? `You win with ${best}` : `${who[0]} wins with ${best}`;
+      assert.equal(await f.locator('[data-testid="result"] h2').innerText(), title);
+      if (!mine) assert.match(await f.locator('[data-testid="result"]').innerText(), new RegExp(`You are (second|third|last) with ${s.score[k]}\\.`));
+    }
+    await pause(1500); await snap(g, 'four-over');
+    await g.seats[2].locator('[data-testid="play-again"]').click();
+    for (const f of g.seats) await f.waitForFunction(() => window.__mp.state.phase !== 'over' && window.__mp.state.last.n === 0, null, { timeout: 15000 });
+    s = await both(g);
+    assert.deepEqual([s.score, s.taken], [[0, 0, 0, 0], []]);
+    await awake(g);
+    for (const p of trioIn(s)) await press(g.seats[3], p);
+    assert.deepEqual((await both(g, 1)).score, [0, 0, 0, 1], 'and it goes on');
+  },
+
+  async 'three and four: the earliest click wins, for every pair of them'(t) {
+    for (const [seats, lag] of [[3, 0], [4, 130]]) {
+      const g = await open(t, { seats, lag, width: 400, height: 600, seed: `rush${seats}` }), all = [];
+      const pairs = Array.from({ length: seats }, (_, a) => Array.from({ length: seats }, (_, b) => [a, b])).flat().filter(([a, b]) => a !== b);
+      for (const [a, b] of pairs) { let k = 2; all.push(await rush(g, g.seats.map((_, seat) => (seat === a ? 0 : seat === b ? 45 : 45 * k++)))); }
+      const wrong = all.filter((r) => r.seat !== r.first);
+      for (const r of wrong) assert.ok(r.ahead <= 25, `${seats} people, ${lag} ms: seat ${r.first} was ${r.ahead} ms earlier than anybody else, and seat ${r.seat} got it`);
+      t.note(`${seats} people, ${lag} ms each way: ${all.length - wrong.length} of ${all.length} right, decided after ${Math.round(Math.max(...all.map((r) => r.took)))} ms at most`);
+      for (const r of all) assert.ok(r.took < 2 * lag + 650, `decided after ${Math.round(r.took)} ms`);
+      await g.page.close();
+    }
+  },
+
+  async 'with four, a wrong three stops only whoever made it, and all can see who that is'(t) {
+    const g = await open(t, { seats: 4, width: 420, height: 640 }), [, , me] = g.seats, others = g.seats.filter((f) => f !== me);
+    let s = await both(g); await awake(g);
+    for (const p of wrongIn(s)) await press(me, p);
+    await Promise.all([saying(others[0], 'Cem picked a wrong three'), ...others.map((f) => f.waitForFunction(() => document.querySelector('[data-testid="seat-2"]').hasAttribute('data-out')))]);
+    await snap(g, 'four-wrong');
+    s = await both(g, 1);
+    for (const f of g.seats) assert.equal(await f.evaluate(() => document.querySelectorAll('.lr-box[data-out]').length), 1);
+    await pressInVain(me, trioIn(s)[0]);
+    same(await raised(me), []);
+    for (const k of [0, 3]) { for (const p of trioIn(s)) await press(g.seats[k], p); s = await both(g, s.last.n + 1); if (!k) await awake(g); }
+    assert.deepEqual(s.score, [1, 0, 0, 1], 'the others play on');
+    for (const f of g.seats) await f.waitForFunction(() => !document.querySelector('.lr-box[data-out]'), null, { timeout: PAUSE_MS + 2000 });
+    await awake(g);
+    for (const p of trioIn(s)) await press(me, p);
+    assert.deepEqual((await both(g, s.last.n + 1)).score, [1, 0, 1, 1], 'then they do as well');
+  },
+
+  async 'somebody goes and comes back: the race goes on, also without the page that ran it, but never for one alone'(t) {
+    const g = await open(t, { seats: 3, width: 420, height: 640, lag: 30 });
+    let s = await both(g);
+    const take = async (seat) => { await awake(g); const from = s.last.n, at = Date.now(); for (const p of trioIn(s)) await press(g.seats[seat], p); s = await both(g, from + 1, 20000); assert.equal(s.last.seat, seat); return Date.now() - at; };
+    const away = (seat, yes) => Promise.all(here(g).map((f) => f.waitForFunction(([seat, yes]) => document.querySelector(`[data-testid="seat-${seat}"]`).hasAttribute('data-away') === yes, [seat, yes], { timeout: 20000 })));
+    await take(1);
+    await closes(g, 2); await away(2, true);
+    await snap(g, 'three-away');
+    assert.equal(await g.seats[0].evaluate(() => document.querySelectorAll('.lr-place[data-look="back"]').length), 0, 'the cards stay as they are');
+    for (const seat of [0, 1, 0]) await take(seat);
+    await returns(g, 2); await away(2, false);
+    s = await both(g, s.last.n, 20000);
+    assert.equal(await g.seats[2].evaluate(() => document.querySelectorAll('.lr-fly > *').length), 0, 'whoever comes back sees the table as it is');
+    await shows(g, s);
+    await take(2);
+    await closes(g, 0); await away(0, true); // this page has run the game until now
+    t.note(`without the page that ran the game, the next trio is decided after ${await take(1)} ms, clicks included`);
+    await take(2);
+    await closes(g, 1);
+    const last = g.seats[2];
+    await last.waitForFunction(() => document.querySelectorAll('.lr-place[data-look="back"]').length >= 12, null, { timeout: 20000 });
+    assert.equal(await id(last, 'say').innerText(), 'The cards wait for the others');
+    await snap(g, 'one-left');
+    await returns(g, 0);
+    s = await both(g, s.last.n, 20000);
+    assert.deepEqual(s.score, [2, 3, 2]);
+    await take(0); await take(2);
+    await returns(g, 1); await take(1);
+    assert.deepEqual(s.score, [3, 4, 3]);
+  },
+
+  async 'a phone that was asleep shows the table as it is now, without the cards of the last minutes'(t) {
+    for (const seats of [2, 4]) {
+      const page = await bench(t, { seats, w: 390, h: 740 });
+      const seen = (age) => page.evaluate(async (age) => {
+        const { state: s, now, logic } = bench, cards = logic.findTrio(s.table.filter((c) => c !== null)), places = cards.map((c) => s.table.indexOf(c)), t = now();
+        const play = s.phase === 'play' ? s : { ...s, phase: 'play', up: s.table.map(() => t - 60000) };
+        if (play !== s) bench.set(play);
+        const deck = play.deck.slice(), table = play.table.map((c, p) => (places.includes(p) && deck.length ? deck.pop() : c));
+        bench.set({ ...play, deck, table, up: play.up.map((u, p) => (places.includes(p) ? t - age + 900 : u)), score: play.score.map((n, k) => n + (k === 1)), won: play.won.map((w, k) => (k === 1 ? cards : w)), taken: [...play.taken, 1], last: { n: play.last.n + 1, type: 'take', seat: 1, when: t - age, places, cards, at: t - age, lead: null, second: null, more: 0 } }, false);
+        await new Promise((ok) => setTimeout(ok, 60));
+        return { flying: document.querySelectorAll('.lr-fly > *').length, say: document.querySelector('[data-testid="say"]').textContent, score: document.querySelector('[data-testid="score-1"]').textContent, up: document.querySelectorAll('.lr-place[data-look="face"]').length === table.length };
+      }, age);
+      assert.deepEqual(await seen(60000), { flying: 0, say: '', score: '1', up: true });
+      assert.deepEqual(await seen(3500), { flying: 0, say: '', score: '2', up: true });
+      const fresh = await seen(100);
+      assert.deepEqual([fresh.flying, fresh.say], [3, 'Ben took a trio'], 'what happens now is shown');
+    }
+  },
+
+  async 'three and four fit into every window, with the longest names'(t) {
+    const names = 'Maximilian-Alexand,Wolfgang Amadeus,Bartholomew J.,Christopher M.';
+    for (const [seats, w, h] of [[4, 360, 592], [3, 360, 592], [4, 360, 300], [4, 412, 860], [4, 667, 327], [4, 820, 1130], [4, 784, 720], [3, 1024, 700], [4, 1159, 640], [4, 1280, 672], [4, 2560, 1392]]) {
+      const page = await bench(t, { seats, w, h, names });
+      for (const scene of ['play', 'away', 'over']) {
+        const bad = await page.evaluate(async (scene) => {
+          const { state: s, now } = bench, t = now(), first = window.first ??= s, n = s.score.length, score = [11, 10, 12, 9].slice(0, n), all = first.deck;
+          const mid = { ...first, phase: 'play', up: first.table.map(() => t - 9000), score, won: score.map((_, k) => all.slice(k * 3, k * 3 + 3)), taken: Array.from({ length: 24 }, (_, k) => k % n), last: { n: 30, type: 'take', seat: 1, when: t - 9000, places: [0, 1, 2], cards: all.slice(0, 3), at: t - 9000, lead: null, second: null, more: 0 } };
+          bench.connected(2, scene !== 'away');
+          bench.set(scene === 'over' ? { ...mid, phase: 'over', deck: [], winner: 2 } : mid);
+          await new Promise((ok) => setTimeout(ok, 60));
+          document.getAnimations().forEach((a) => { try { a.finish(); } catch { a.cancel(); } });
+          await new Promise((ok) => setTimeout(ok, 40));
+          const out = [], box = (x) => x.getBoundingClientRect(), root = box(document.querySelector('.stage')), there = (x) => x.checkVisibility({ checkVisibilityCSS: true }) && box(x).width > 0;
+          const on = (a, b) => { const x = box(a), y = box(b); return Math.min(x.right, y.right) - Math.max(x.left, y.left) > .6 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > .6; };
+          const all_ = (sel) => [...document.querySelectorAll(sel)].filter(there), name = (x) => x.dataset.testid ?? x.className;
+          for (const x of all_('.lr-box, .lr-deck, .lr-place, .result')) { const b = box(x); if (b.left < root.left - .6 || b.top < root.top - .6 || b.right > root.right + .6 || b.bottom > root.bottom + .6) out.push(`${name(x)} sticks out`); }
+          const big = all_('.lr-box, .lr-deck, .lr-place, .result'); big.forEach((x, i) => big.slice(i + 1).forEach((y) => { if (on(x, y)) out.push(`${name(x)} lies on ${name(y)}`); }));
+          for (const b of all_('.lr-box')) for (const x of [...b.querySelectorAll('.lr-score, .lr-flag, .lr-off')].filter(there)) { const r = box(x), q = box(b); if (r.left < q.left || r.right > q.right || r.top < q.top || r.bottom > q.bottom) out.push(`${name(x)} leaves the box`); }
+          if (all_('.lr-score').length !== n) out.push('a score is missing');
+          return out.slice(0, 4);
+        }, scene);
+        assert.deepEqual(bad, [], `${seats} people, ${w} x ${h}, ${scene}`);
+      }
+      await page.context().close();
+    }
+  },
 };
 
 // ---------------------------------------------------------------- running them
 
-const jobs = Object.entries(PARTS).filter(([name]) => !filters.length || filters.some((f) => name.includes(f))), problems = [];
-if (!jobs.length) { console.error('No such part'); process.exit(1); }
-await Promise.all(Array.from({ length: 3 }, async () => {
+const jobs = onlyNamed(Object.entries(PARTS), filters), problems = [];
+await Promise.all(Array.from({ length: AT_ONCE }, async () => {
   while (jobs.length) {
     const [name, run] = jobs.shift(), at = Date.now(), notes = [], t = { contexts: [], problems: [], note: (text) => notes.push(text) };
     try { await run(t); assert.deepEqual(t.problems, []); console.log(`PASS  ${name}  (${Date.now() - at} ms)`); }
@@ -400,5 +588,5 @@ await Promise.all(Array.from({ length: 3 }, async () => {
 }));
 await browser.close();
 server.close();
-console.log(problems.length ? `\n${problems.length} parts failed` : '\nLantern Rush works on both seats');
+console.log(problems.length ? `\n${problems.length} parts failed` : '\nLantern Rush works on every seat');
 process.exit(problems.length ? 1 : 0);

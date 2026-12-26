@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { decide } from '../../dev/monsters-balance.mjs';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { allCards, arenaCard, bonuses, evolveCard, growCards, homeCard, isAtHome, lastCard, moveCard, specialOf, startLine } from '../../js/games/monsters/about.js';
 import { ARENAS, ARENA_IDS, homeOf, swapsToGrow } from '../../js/games/monsters/arenas.js';
 import { PAIRS, decode, encode, matching, swapped, swaps } from '../../js/games/monsters/board.js';
@@ -34,9 +35,18 @@ function watch(page, problems) {
 /** Runs in both pages: a fast playback, and a comparison of what it led to with the state it was playing. */
 const prepare = (speed) => {
   window.__drift = [];
-  try { // the host keeps the match in its storage and looks there when its page loads: see put()
-    const wanted = localStorage.getItem('test:state'), key = wanted && new URLSearchParams(location.search).get('role') === 'host' && Object.keys(localStorage).find((k) => k.startsWith('mp:room:'));
-    if (key) { const saved = JSON.parse(localStorage.getItem(key)); saved.match.state = JSON.parse(wanted); localStorage.setItem(key, JSON.stringify(saved)); localStorage.removeItem('test:state'); }
+  try { // whoever runs the room looks for the match in the storage when its page loads: see put(). Both pages share that storage here and the other one may save its copy at any moment, so the state is only put in when this page looks
+    const wanted = localStorage.getItem('test:state'), { getItem, setItem } = Storage.prototype;
+    if (wanted && new URLSearchParams(location.search).get('role') === 'host') {
+      localStorage.removeItem('test:state');
+      Storage.prototype.getItem = function (key) {
+        const text = getItem.call(this, key), saved = text && String(key).startsWith('mp:room:') ? JSON.parse(text) : null;
+        if (!saved?.match) return text;
+        saved.match.state = JSON.parse(wanted);
+        return JSON.stringify(saved);
+      };
+      Storage.prototype.setItem = function (key, text) { if (String(key).startsWith('mp:room:')) Object.assign(Storage.prototype, { getItem, setItem }); setItem.call(this, key, text); };
+    }
   } catch { /* no storage, no match */ }
   const seen = (s) => ({ board: s.board, swaps: s.swaps, turn: s.turn, turns: s.turns, fresh: s.fresh, overtime: s.overtime, race: s.race, rest: s.rest, players: s.players.map(({ hurt, past, burn, team, ...p }) => ({ ...p, burn: p.burning ? burn : 0, team: team.map(({ used, ...m }) => m) })) });
   const wait = setInterval(() => {
@@ -1338,8 +1348,7 @@ async function layout([gem = 36, button = 34] = []) {
 
 let failed = 0;
 const started = Date.now();
-const chosen = Object.entries(parts).filter(([name]) => !filters.length || filters.some((f) => name.includes(f)));
-if (!chosen.length) { console.error('No such part'); process.exit(2); }
+const chosen = onlyNamed(Object.entries(parts), filters);
 /** Two at a time: they do not share anything but the server. */
 await Promise.all([0, 1].map(async (lane) => {
   for (let i; (i = chosen.findIndex((c) => c)) >= 0;) {

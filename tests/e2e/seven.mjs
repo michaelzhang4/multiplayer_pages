@@ -1,9 +1,10 @@
 // Plays Seven or Bust through the real screen: node tests/e2e/seven.mjs [part ...] [--shots=dir] [--headed] [--at-once=2] [--size=360x592,1280x672]
-// Two play in the harness, through the real room. Three and four, and tables that are stacked for a rule, are on a page of their own: pages/seven.html.
+// Two, three and four play in the harness, through the real room. Tables that are stacked for a rule are on a page of their own: pages/seven.html.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { choose } from '../../dev/seven-bots.mjs';
 import { TONE } from '../../js/games/seven/art.js';
 import { BONUS, COPIES, FLIP_THREE, FREEZE, SECOND_CHANCE, SEVEN, TWICE, canStay, points } from '../../js/games/seven/logic.js';
@@ -30,20 +31,25 @@ async function newPage(t, { width, height, touch = false, calm = false }) {
   return page;
 }
 
-/** Two players in the harness: one page, so neither of them is a tab in the background that the browser slows down. */
-async function open(t, { seed = 's1', lag = 0, goal = '100', width = 700, height = 640, ...how } = {}) {
-  const page = await newPage(t, { width: 2 * width, height, ...how });
-  await page.goto(`${base}/dev/harness.html?game=seven&seed=${seed}&lag=${lag}&opts=${encodeURIComponent(JSON.stringify({ goal }))}`);
+const FRAMES = ['host', 'guest', 'third', 'fourth'];
+/** Two to four players in the harness: one page, so none of them is a tab in the background that the browser slows down. */
+async function open(t, { seats = 2, seed = 's1', lag = 0, goal = '100', width = seats > 2 ? 470 : 700, height = 640, ...how } = {}) {
+  const page = await newPage(t, { width: seats * width, height, ...how });
+  await page.goto(`${base}/dev/harness.html?game=seven&seats=${seats}&seed=${seed}&lag=${lag}&opts=${encodeURIComponent(JSON.stringify({ goal }))}`);
   await page.addStyleTag({ content: `nav { display: none !important; } body { overflow: hidden; } main { display: block !important; position: relative; padding: 0 !important; }
-    iframe { position: absolute; top: 0; left: 0; width: ${width}px !important; height: ${height}px !important; border: 0 !important; border-radius: 0 !important; } #guest { left: ${width}px; }` });
-  const g = { page, lag, frames: [], names: ['Ana', 'Ben'] };
-  for (const seat of [0, 1]) await seated(g, seat);
+    iframe { position: absolute; top: 0; left: 0; width: ${width}px !important; height: ${height}px !important; border: 0 !important; border-radius: 0 !important; } ${FRAMES.map((name, i) => `#${name} { left: ${i * width}px; }`).join(' ')}` });
+  const g = { page, lag, frames: [], names: ['Ana', 'Ben', 'Cem', 'Dia'], gone: new Set() };
+  for (let seat = 0; seat < seats; seat++) await seated(g, seat);
   return g;
 }
+/** Somebody closes their page, and later they open it again. */
+const button = (g, seat, k) => g.page.evaluate((i) => document.querySelectorAll('#pages button')[i].click(), seat * 2 + k);
+async function closes(g, seat) { g.gone.add(seat); await button(g, seat, 1); }
+async function returns(g, seat) { await button(g, seat, 0); await seated(g, seat); g.gone.delete(seat); }
 /** The page of this seat shows the game: at the start, and again after a reload. */
 async function seated(g, seat) {
   for (const end = Date.now() + 40000; ; await pause(50)) {
-    const frame = g.page.frame({ name: seat ? 'guest' : 'host' });
+    const frame = g.page.frame({ name: FRAMES[seat] });
     if (frame && await frame.evaluate(() => !!window.__mp?.state && !!document.querySelector('.g-seven')).catch(() => false)) { g.frames[seat] = frame; return; }
     if (Date.now() > end) assert.fail(`seat ${seat} never showed the game`);
   }
@@ -62,16 +68,16 @@ const snap = async (g, name) => { if (shots) await g.page.screenshot({ path: `${
 
 const rootOf = (g, seat) => (g.bench ? g.page.locator(`#box${seat} .g-seven`) : g.frames[seat].locator('.g-seven'));
 const id = (g, seat, name) => rootOf(g, seat).locator(`[data-testid="${name}"]`);
-const screensOf = (g) => g.shown ?? [0, 1];
+const screensOf = (g) => g.shown ?? g.frames.flatMap((_, seat) => (g.gone.has(seat) ? [] : [seat]));
 
 /** The state all of them have seen, once event number `n` has happened. */
 async function now(g, n = 0, timeout = 15000) {
   if (g.bench) { await g.page.waitForFunction((n) => bench.state.last.n >= n, n, { timeout }); return g.page.evaluate(() => bench.state); }
   for (const end = Date.now() + timeout; ; await pause(15)) {
-    const [a, b] = await Promise.all(g.frames.map((f) => f.evaluate(() => window.__mp.state)));
-    const { seed, shuffles, pile, used, todo, ...open } = a; // the host's page also has what nobody may know
-    if (a.last.n >= n && JSON.stringify(open) === JSON.stringify(b)) return b;
-    if (Date.now() > end) assert.fail(`the seats never agreed on event ${n}: ${a.last.n} and ${b.last.n}`);
+    const all = await Promise.all(screensOf(g).map((seat) => g.frames[seat].evaluate(() => window.__mp.state)));
+    const open = all.map(({ seed, shuffles, pile, used, todo, ...rest }) => JSON.stringify(rest)); // the page that runs the game also has what nobody may know
+    if (all[0].last.n >= n && new Set(open).size === 1) return JSON.parse(open[0]);
+    if (Date.now() > end) assert.fail(`the seats never agreed on event ${n}: ${all.map((s) => s.last.n)}`);
   }
 }
 
@@ -149,6 +155,7 @@ const PARTS = {
   async 'two play a whole game with real clicks, and then another one'(t) {
     const g = await open(t, { seed: 'whole2', lag: 30 });
     let s = await shows(g, await now(g)), moves = 0;
+    assert.equal(await rootOf(g, 0).locator('.sb-flag').count(), 0, 'with two there is no need for flags');
     const first = JSON.stringify(s.hands), dealer = s.first, seen = new Set(), at = Date.now();
     while (s.phase !== 'over') {
       s = await shows(g, await move(g, s, moves % 7 === 3 ? 'brave' : 'gut'));
@@ -550,8 +557,120 @@ const PARTS = {
     for (const f of g.frames) assert.equal(await f.evaluate(() => window.__moved), 0);
   },
 
-  async 'three play a whole game, and one of them goes and comes back'(t) { await group(t, 3, 'three', 160); },
-  async 'four play a whole game, and one of them goes and comes back'(t) { await group(t, 4, 'four', 160); },
+  async 'three play a whole game in a real room, with a reload, and the third one starts the next'(t) {
+    const g = await open(t, { seats: 3, seed: 'room3', lag: 40 });
+    let s = await shows(g, await now(g)), moves = 0;
+    const { first } = s;
+    assert.equal(s.seats, 3);
+    for (const f of g.frames) { // on a phone the bar of the page shows only the flags, so they are at the names as well
+      const flags = await f.evaluate(() => [0, 1, 2].map((seat) => [`.g-seven [data-testid="seat-${seat}"] .sb-flag svg`, `[data-testid="player-${seat}"] svg`].map((sel) => document.querySelector(sel)?.innerHTML)));
+      for (const [here, there] of flags) assert.ok(here && here === there, 'the same flag as in the bar');
+      assert.equal(new Set(flags.map(([here]) => here)).size, 3, 'and everybody has another one');
+    }
+    if (shots) { await pause(400); await snap(g, 'room-3'); }
+    while (s.phase !== 'over') {
+      if (moves === 7 || moves === 16) { // one of the others loads the page again, and it is the same table
+        const seat = moves === 7 ? 2 : 1;
+        await g.frames[seat].evaluate(() => { window.__old = true; location.reload(); });
+        await g.frames[seat].waitForFunction(() => !window.__old && window.__mp?.state, null, { timeout: 30000 });
+        await seated(g, seat);
+        const again = await shows(g, await now(g, s.last.n));
+        assert.deepEqual([again.hands, again.score, again.left, again.turn, again.away], [s.hands, s.score, s.left, s.turn, [false, false, false]], 'the same table');
+      }
+      s = await shows(g, await move(g, s, moves % 6 === 4 ? 'brave' : 'gut'));
+      moves++;
+    }
+    t.note(`${s.score.join(', ')} after ${s.round} rounds and ${moves} clicks`);
+    await ends(g, s);
+    await pause(900); await snap(g, 'room-3-over');
+    await g.frames[2].locator('[data-testid="play-again"]').click();
+    for (const f of g.frames) await f.waitForFunction(() => window.__mp.state.phase !== 'over' && window.__mp.state.last.n === 0, null, { timeout: 20000 });
+    s = await shows(g, await now(g));
+    assert.deepEqual([s.score, s.round, s.first], [[0, 0, 0], 1, (first + 1) % 3], 'from the beginning, and the next one starts');
+    for (let i = 0; i < 4; i++) s = await shows(g, await move(g, s));
+  },
+
+  async 'four play on small phones: one closes their page, the others go on without them, and they come back'(t) {
+    const g = await open(t, { seats: 4, seed: 'room4', lag: 40, goal: '200', width: 360, height: 640 });
+    const inPlace = async (what) => { for (const seat of screensOf(g)) assert.deepEqual(await g.frames[seat].evaluate(crowded), [], `seat ${seat}, ${what}`); };
+    let s = await shows(g, await now(g));
+    if (shots) { await pause(400); await snap(g, 'room-4'); }
+    await inPlace('at the start');
+    while (s.phase !== 'play' || s.ask || s.turn !== 3 || s.hands[3].out || !s.hands[3].cards.length) s = await shows(g, await move(g, s)); // it is their turn, and they have something to lose
+    const mine = s.hands[3], sum = points(mine), at = Date.now();
+    await closes(g, 3);
+    const [ana, ben] = g.frames;
+    await ben.locator('[data-testid="go-on"]').waitFor({ timeout: 40000 });
+    const waited = Date.now() - at;
+    await snap(g, 'room-4-gone');
+    await inPlace('while the message is there');
+    assert.deepEqual(await Promise.all([0, 1, 2].map((seat) => rootOf(g, seat).evaluate(crowdedByABanner))), [[], [], []], 'the message covers nothing');
+    await ben.locator('[data-testid="go-on"]').click();
+    s = await shows(g, await now(g, s.last.n + 1));
+    assert.deepEqual([s.away, s.hands[3].out, points(s.hands[3])], [[false, false, false, true], 'away', sum], 'they stay with what they have');
+    await ana.locator('[data-testid="go-on"]').waitFor({ state: 'hidden', timeout: 8000 });
+    let without = 0;
+    for (const { round } = s; s.round === round || without < 12;) {
+      assert.ok(s.phase === 'pause' || (s.ask?.seat ?? s.turn) !== 3, 'it is never the turn of somebody who is away');
+      if (s.ask) assert.ok(!s.ask.to.includes(3), 'and nobody can give them anything');
+      s = await shows(g, await move(g, s));
+      without++;
+    }
+    assert.ok(s.score[3] >= sum, 'the points of that round are theirs');
+    const before = s.last.n;
+    await returns(g, 3);
+    s = await shows(g, await now(g, before + 1, 20000));
+    assert.deepEqual(s.away, [false, false, false, false]);
+    for (let i = 0; i < 60 && !(s.phase === 'play' && !s.ask && s.turn === 3); i++) s = await shows(g, await move(g, s));
+    assert.equal(s.turn, 3, 'dealt in again, and on turn');
+    s = await shows(g, await move(g, s));
+    assert.equal(s.last.seat, 3);
+    t.note(`${without} clicks without them. The button came after ${(waited / 1000).toFixed(0)} s`);
+  },
+
+  async 'whoever runs the game closes their page: nothing is lost, and nobody gets to know the pile'(t) {
+    const g = await open(t, { seats: 4, seed: 'room5', lag: 40, goal: '200' });
+    let s = await shows(g, await now(g));
+    for (let i = 0; i < 5; i++) s = await shows(g, await move(g, s));
+    const runs = async () => (await Promise.all(screensOf(g).map((seat) => g.frames[seat].evaluate(() => window.__mp.session.isHost).then((yes) => (yes ? seat : null))))).filter((x) => x !== null);
+    /** Only the page that runs the game knows the order of the pile. */
+    const secret = async () => { for (const seat of screensOf(g)) assert.deepEqual(await g.frames[seat].evaluate(() => (window.__mp.session.isHost ? [] : ['seed', 'shuffles', 'pile', 'used', 'todo'].filter((k) => k in window.__mp.state))), [], `what seat ${seat} knows`); };
+    const [who] = await runs();
+    await secret();
+    for (let i = 0; i < 40 && !(s.phase === 'play' && !s.ask && s.turn !== who); i++) s = await shows(g, await move(g, s));
+    await closes(g, who);
+    const at = Date.now();
+    for (; ; await pause(50)) { const now = await runs(); if (now.length === 1) break; assert.ok(Date.now() - at < 30000, `somebody else runs the game: ${now}`); }
+    const took = Date.now() - at;
+    const again = await shows(g, await now(g, s.last.n));
+    assert.deepEqual([again.hands, again.score, again.left, again.turn, again.round], [s.hands, s.score, s.left, s.turn, s.round], 'the same table');
+    s = await shows(g, await move(g, again));
+    assert.ok(s.last.n > again.last.n, 'and it goes on');
+    await secret();
+    await returns(g, who);
+    s = await shows(g, await now(g, s.last.n));
+    await secret();
+    for (let i = 0; i < 6; i++) s = await shows(g, await move(g, s));
+    t.note(`somebody else ran it after ${(took / 1000).toFixed(1)} s`);
+  },
+
+  async 'somebody at the table sends junk, and moves for the others'(t) {
+    const g = await open(t, { seats: 4, seed: 'room6', lag: 20, goal: '200' });
+    let s = await shows(g, await now(g));
+    for (let i = 0; i < 40 && !(s.phase === 'play' && !s.ask && s.turn !== 2 && i > 3); i++) s = await shows(g, await move(g, s));
+    await g.frames[2].evaluate((n) => {
+      const EVIL = '"><img src=x onerror="window.pwned=1">', { api } = window.__mp;
+      for (const type of ['card', 'stay', 'give', 'next', 'deal', 'leave', 'away', 'back', '__proto__', EVIL, null, 5]) for (const to of [undefined, 0, 1, 2, 3, -1, 9, EVIL, null, [0]]) for (const at of [n, n + 1, String(n), EVIL, undefined]) api.dispatch({ type, to, n: at, seat: 0 });
+      for (const a of [EVIL, null, 5, [], {}, { type: { toString: 1 }, n }]) api.dispatch(a);
+    }, s.last.n);
+    await pause(1500);
+    assert.deepEqual(await now(g), s, 'none of it counts');
+    for (const f of g.frames) assert.deepEqual(await f.evaluate(() => [window.pwned ?? 0, document.images.length]), [0, 0]);
+    for (let i = 0; i < 4; i++) s = await shows(g, await move(g, s));
+  },
+
+  async 'three on my own page, and one of them goes and comes back'(t) { await group(t, 3, 'three', 160); },
+  async 'four on my own page, and one of them goes and comes back'(t) { await group(t, 4, 'four', 160); },
 
   async 'a host that sends nonsense, and then the truth again'(t) {
     const g = await bench(t, { seats: 3, show: [0, 1], lag: 0 });
@@ -581,16 +700,16 @@ const PARTS = {
 
   async 'everything has its place in every size, for two, three and four'(t) {
     const LONG = 'Bartholomew the Great 99,Wilhelmina von Hohenstein,Ω≈ç√∫˜µ≤≥÷åß∂ƒ©˙∆˚¬,WWWWWWWWWWWWWWWWWWWWWWWW', full = (cards, more) => ({ cards, extras: [14, 13], chance: true, ...more });
-    const SIZES = [[360, 592], [360, 640], [390, 740], [430, 830], [667, 327], [844, 340], [600, 552], [784, 720], [768, 976], [900, 820], [1024, 700], [1280, 672], [1920, 1032], [2560, 1392], [2560, 1000]];
+    const SIZES = [[360, 504], [667, 279], [768, 888], /* with a message above the game */ [360, 592], [360, 640], [390, 740], [430, 830], [667, 327], [844, 340], [600, 552], [784, 720], [768, 976], [900, 820], [1024, 700], [1280, 672], [1920, 1032], [2560, 1392], [2560, 1000]];
     const SCENES = {
       full: [[full([5, 11, 12, 9, 8, 10], { extras: [14, 18, 17] }), full([12, 3, 8, 7, 10, 9], { extras: [13] }), full([10, 7, 11, 2, 6, 12], { extras: [16, 15], out: 'freeze', chance: false }), { cards: [9, 12], out: 'bust', double: 12 }], {}],
       give: [[{ cards: [5, 11], kept: [FREEZE] }, { cards: [12] }, { cards: [10] }, { cards: [9] }], { turn: 0, ask: { seat: 0, card: FREEZE, to: [0, 1, 2, 3] } }],
       pause: [[{ cards: [5, 11, 12, 9, 8, 10, 4] }, { cards: [12, 3] }, { cards: [10], out: 'freeze' }, { cards: [], out: 'away' }], { phase: 'pause', turn: null }],
       over: [[{ cards: [5, 11, 12, 9, 8, 10, 4] }, { cards: [12, 3] }, { cards: [10], out: 'freeze' }, { cards: [], out: 'away' }], { phase: 'over', turn: null, winner: 1, score: [199, 204, 187, 140] }],
     };
-    const bad = [], only = flag('size')?.split(',');
+    const bad = [], only = flag('size')?.split(',').map((size) => size.split('x').map(Number)); // any size, also one that is not in the list
     let looked = 0;
-    for (const [w, h] of SIZES.filter(([w, h]) => !only || only.includes(`${w}x${h}`))) for (const seats of [2, 3, 4]) {
+    for (const [w, h] of only ?? SIZES) for (const seats of [2, 3, 4]) {
       const g = await bench(t, { seats, show: [0], w, h, lag: 0, names: LONG, width: w, height: h });
       for (const [scene, [hands, more]] of Object.entries(SCENES)) {
         const state = { ...more };
@@ -601,7 +720,7 @@ const PARTS = {
         await pause(scene === 'over' ? 1750 : 90); // the panel comes a moment later, and rises
         const wrong = await g.page.evaluate(scene === 'over' ? crowdedAtTheEnd : crowded);
         bad.push(...wrong.map((what) => `${w} × ${h}, ${seats} players, ${scene}: ${what}`));
-        if (shots && (w === 360 || w === 1280)) await snap(g, `size-${w}x${h}-${seats}-${scene}`);
+        if (shots && (only || w === 360 || w === 1280)) await snap(g, `size-${w}x${h}-${seats}-${scene}`);
         looked++;
       }
       await g.page.context().close();
@@ -610,6 +729,30 @@ const PARTS = {
     assert.deepEqual(bad, []);
   },
 };
+
+/** Everybody is told who has won, and where they are themselves. */
+async function ends(g, s) {
+  const order = s.score.map((_, seat) => seat).sort((a, b) => s.score[b] - s.score[a]), second = order.find((seat) => seat !== s.winner);
+  for (const seat of screensOf(g)) {
+    const panel = g.frames[seat].locator('[data-testid="result"]'), at = 1 + s.score.filter((n, x) => x !== seat && n > s.score[seat]).length;
+    await panel.locator('h2').waitFor({ timeout: 8000 });
+    assert.equal(await panel.locator('h2').innerText(), s.winner === seat ? `You win with ${s.score[seat]}` : `${g.names[s.winner]} wins with ${s.score[s.winner]}`);
+    const sub = await panel.locator('.result-sub').innerText();
+    assert.equal(sub, s.winner === seat ? `${g.names[second]} is second with ${s.score[second]}.` : `You are ${at === s.seats ? 'last' : ['first', 'second', 'third'][at - 1]} with ${s.score[seat]}.`);
+  }
+}
+/** Runs in the page: what the message about somebody who is gone covers, or pushes out of the window. */
+function crowdedByABanner(sb) {
+  const banner = document.querySelector('[data-testid="partner-away"]')?.getBoundingClientRect(), out = [];
+  if (!banner?.width) return ['there is no banner'];
+  for (const n of sb.querySelectorAll('.sb-acts button, .sb-slot, .sb-round, .sb-total, .sb-sign, .sb-pile')) {
+    const b = n.getBoundingClientRect();
+    if (!b.width) continue;
+    if (Math.min(b.right, banner.right) - Math.max(b.left, banner.left) > 1 && Math.min(b.bottom, banner.bottom) - Math.max(b.top, banner.top) > 1) out.push(`it covers ${n.className}`);
+    if (b.bottom > innerHeight + 1 || b.right > innerWidth + 1) out.push(`${n.className} is outside`);
+  }
+  return out;
+}
 
 /** Three or four in a game: one of them goes in the middle, the others play on, and they come back. */
 async function group(t, seats, seed, most) {
@@ -679,6 +822,8 @@ function crowded() {
     if (card < least) wrong.push(`the cards of ${name(seat)} are only ${card.toFixed(1)} wide`);
   }
   for (const n of all('*')) if (!n.closest('svg, .sb-slot') && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) && parseFloat(getComputedStyle(n).fontSize) < 11.9) wrong.push(`"${n.textContent.slice(0, 20)}" is only ${getComputedStyle(n).fontSize} high`);
+  const you = sb.querySelector('.is-me .sb-name');
+  if (you.scrollWidth > you.clientWidth + 1) wrong.push(`"You" is cut: ${you.scrollWidth} in ${you.clientWidth}`);
   for (const b of all('.sb-btn')) if (rect(b).height < 43 || rect(b).width < 60) wrong.push(`${name(b)} is only ${rect(b).width.toFixed(0)} × ${rect(b).height.toFixed(0)}`);
   return [...new Set(wrong)];
 }
@@ -695,8 +840,7 @@ function crowdedAtTheEnd() {
 
 // ---------------------------------------------------------------- running them
 
-const jobs = Object.entries(PARTS).filter(([name]) => !filters.length || filters.some((f) => name.includes(f))), problems = [];
-if (!jobs.length) { console.error('No such part'); process.exit(1); }
+const jobs = onlyNamed(Object.entries(PARTS), filters), problems = [];
 await Promise.all(Array.from({ length: AT_ONCE }, async () => {
   while (jobs.length) {
     const [name, run] = jobs.shift(), at = Date.now(), notes = [], t = { contexts: [], problems: [], note: (text) => notes.push(text) };

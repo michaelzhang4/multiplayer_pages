@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Harness: both players side by side</title>
+<title>Harness: all players side by side</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -11,51 +11,59 @@
   nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; }
   button, select, input { font: inherit; background: #232937; color: inherit; border: 1px solid #3b4359; border-radius: 6px; padding: 4px 9px; }
   input { width: 5em; }
-  main { flex: 1; min-height: 0; display: flex; gap: 6px; padding: 0 6px 6px; justify-content: center; }
-  iframe { flex: 1; min-width: 0; border: 1px solid #3b4359; border-radius: 8px; background: #12151d; }
-  body.phone iframe { flex: 0 0 360px; height: 640px; }
+  main { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 0 6px 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main[data-seats="4"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  main[data-seats="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  iframe { width: 100%; height: 100%; min-width: 0; border: 1px solid #3b4359; border-radius: 8px; background: #12151d; }
+  body.phone { overflow: auto; }
+  body.phone main { display: flex; flex-wrap: wrap; justify-content: center; }
+  body.phone iframe { flex: 0 0 362px; height: 642px; } /* 360 x 640 inside the border */
 </style>
 </head>
 <body>
 <nav>
   <strong>Harness</strong>
   <select id="game" title="Game"></select>
+  <label>players <select id="seats"><option>2</option><option>3</option><option>4</option></select></label>
   <label>lag <input id="lag" type="number" min="0" step="20"></label>
   <label>seed <input id="seed"></label>
   <button id="apply">New match</button>
-  <button id="rh">Refresh host</button>
-  <button id="rg">Refresh guest</button>
+  <span id="pages"></span>
   <button id="phone">Phone size</button>
-  <span>host left, guest right · <code>?game=&lag=&seed=&opts={}&net=local|auto|p2p|relay</code></span>
+  <span><code>?game=&seats=2..4&lag=&seed=&opts={}&net=local|auto|p2p|relay&room=</code></span>
 </nav>
-<main>
-  <iframe id="host" name="host" title="Host"></iframe>
-  <iframe id="guest" name="guest" title="Guest"></iframe>
-</main>
+<main></main>
 <script type="module">
   import { GAMES } from '../js/games/registry.js';
   const q = new URLSearchParams(location.search);
-  const $ = (id) => document.getElementById(id);
-  const game = q.get('game') ?? '_template';
+  const $ = (id) => document.getElementById(id), main = document.querySelector('main');
+  const game = q.get('game') ?? '_template', seats = Math.min(4, Math.max(2, Number(q.get('seats')) || 2));
   for (const g of GAMES) $('game').append(new Option(g.name, g.id, false, g.id === game));
+  $('seats').value = seats;
   $('lag').value = q.get('lag') ?? '0';
   $('seed').value = q.get('seed') ?? '';
-  // A fresh room per load, so an old snapshot never comes back. Pass &room= to keep one.
-  const alphabet = '23456789abcdefghjkmnpqrstuvwxyz';
+  // A fresh room per load, so an old copy of it never comes back. Pass &room= to keep one.
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
   const room = q.get('room') ?? Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => alphabet[x % 31]).join('');
-  const src = (role) => {
-    const p = new URLSearchParams({ net: q.get('net') ?? 'local', role, cid: role === 'host' ? 'A' : 'B', name: role === 'host' ? 'Ana' : 'Ben', debug: '1', auto: game });
+
+  // One frame per player, on seat 0, 1, 2, 3. Each is a browser of its own as far as the room knows. The first one starts the game as soon as all are here.
+  const PEOPLE = [['A', 'Ana'], ['B', 'Ben'], ['C', 'Cem'], ['D', 'Dia']];
+  const IDS = ['host', 'guest', 'third', 'fourth'];
+  main.dataset.seats = seats;
+  PEOPLE.slice(0, seats).forEach(([cid, name], seat) => {
+    const p = new URLSearchParams({ net: q.get('net') ?? 'local', role: seat ? 'guest' : 'host', cid, name, seat, seats, debug: '1', auto: game });
     for (const k of ['lag', 'seed', 'opts']) if (q.get(k)) p.set(k, q.get(k));
-    return `../index.html?${p}#r=${room}`;
-  };
-  $('host').src = src('host');
-  $('guest').src = src('guest');
-  $('rh').onclick = () => $('host').contentWindow.location.reload();
-  $('rg').onclick = () => $('guest').contentWindow.location.reload();
-  $('phone').onclick = () => document.body.classList.toggle('phone', !document.body.classList.contains('phone'));
+    const frame = Object.assign(document.createElement('iframe'), { id: IDS[seat], name: IDS[seat], title: name, src: `../index.html?${p}#r=${room}` });
+    main.append(frame);
+    // ✕: that player is gone, like somebody who has closed the tab. ↻: refreshed, or back with the link if they had left.
+    const button = (text, run, id = '') => Object.assign(document.createElement('button'), { textContent: text, onclick: run, id });
+    const src = frame.src;
+    $('pages').append(button(`↻ ${name}`, () => { if (frame.src === 'about:blank' || !frame.contentWindow.location.hash) frame.src = src; else frame.contentWindow.location.reload(); }, ['rh', 'rg', 'rt', 'rf'][seat]), button(`✕`, () => { frame.src = 'about:blank'; }), ' ');
+  });
+  $('phone').onclick = () => document.body.classList.toggle('phone');
   if (q.get('phone')) document.body.classList.add('phone');
   $('apply').onclick = () => {
-    q.set('game', $('game').value); q.set('lag', $('lag').value); q.set('seed', $('seed').value);
+    q.set('game', $('game').value); q.set('seats', $('seats').value); q.set('lag', $('lag').value); q.set('seed', $('seed').value);
     if ($('game').value !== game) q.delete('opts');
     location.search = q;
   };

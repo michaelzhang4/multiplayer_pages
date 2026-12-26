@@ -69,6 +69,11 @@ const STEPS = `<style>@media (prefers-reduced-motion: no-preference) {${row(5, (
 ${row(5, (i) => `@keyframes hb-step-${i + 1} { 0%, ${4 + i * 9}% { opacity: .1; } ${8 + i * 9}%, 95% { opacity: 1; } to { opacity: .1; } }`)}
 @keyframes hb-joins { 0%, 12% { transform: translateX(-90px); } 24%, to { transform: none; } }</style>`;
 
+/** One of the others: their name on a paper lantern in their colour. */
+const sign = (name, seat, x, y) => `<path d="M${x - 38} ${y - 17}q-10 17 0 34h76q10-17 0-34z" style="fill:var(--p${seat}, ${seat === 1 ? '#41cdbb' : '#6db3ff'})"/><path d="M${x - 38} ${y - 18}h76M${x - 38} ${y + 18}h76" stroke="#2b1a12" stroke-width="5"/>${type(x, y, 18, name, '#0d1420')}`;
+/** The two answers to a chosen card: its colour or its number. */
+const answer = (what, x, y) => `<g ${what > 0 ? '' : `class="suit-${what}"`} style="color:${what > 0 ? 'var(--text)' : 'var(--ink)'}"><rect x="${x - 60}" y="${y - 23}" width="120" height="46" rx="10" style="fill:${what > 0 ? 'var(--surface-2)' : 'var(--suit)'}"/>${what > 0 ? type(x, y, 28, what) : put(symbolSVG(what), x, y, 28)}</g>`;
+
 const eye = (x, y, open) => `<g transform="translate(${x} ${y})" fill="none" stroke-width="5.500" stroke-linecap="round" stroke-linejoin="round" stroke="#f4ead6"><path d="M-34 0Q0-33 34 0Q0 33-34 0Z"/><circle r="9.500" fill="#f4ead6"/>${open ? '' : '<path d="M-27 25L27-25" stroke="#151a29" stroke-width="15"/><path d="M-27 25L27-25" stroke="#ff6b5e" stroke-width="7"/>'}</g>`;
 const lantern = (x, y, w, lit = true) => put(lanternSVG(lit), x, y, w);
 const fuse = (x, y, w, whole) => put(fuseSVG(whole), x, y, w);
@@ -77,6 +82,7 @@ const rule = (x) => `<path d="M${x} 26V244" stroke="#fff" opacity=".1" stroke-wi
 // ---------------------------------------------------------------- the pages
 
 const HAND = [['red', 4], ['yellow', 1], ['blue', 3], ['yellow', 3], ['green', 2]];
+const THEIRS = [[['white', 2], ['blue', 4], ['red', 1], ['green', 3], ['blue', 1]], [['green', 1], ['red', 5], ['yellow', 3], ['white', 1], ['yellow', 2]]];
 
 export default [
   {
@@ -137,10 +143,16 @@ export default [
       + '<path d="M0 190H480V270H0z" opacity=".3"/>' + `<g class="suit-yellow">${box(38, 218, 24, true)}${box(286, 218, 24, false)}</g>` + label(72, 237, 'Played or discarded', { anchor: 'start' }) + label(320, 237, 'Still to come', { anchor: 'start' })),
   },
   {
-    title: 'No final round',
+    title: 'Two: no final round',
     text: 'An empty deck does not end the game. You play on until you reach the best score still possible.',
     art: () => scene('<rect x="20" y="64" width="72" height="101" rx="9" fill="none" stroke="#7c8ab8" stroke-width="3" stroke-dasharray="8 7"/>' + label(56, 200, '0 cards')
       + row(3, (i) => back(114 + i * 66, 64, 60) + button('Play', 144 + i * 66, 176, 60, true)) + arrow(316, 112, 340, 112)
       + score(24, 24, 411, 122, 31) + tick(411, 172, 1.5)),
+  },
+  {
+    title: 'Three or four players',
+    text: 'Choose a card, then tell its owner the colour or the number. Once the last card is drawn, everybody has one more turn.',
+    art: () => scene(row(2, (r) => sign(['Ben', 'Cem'][r], r + 1, 62, 50 + r * 86) + THEIRS[r].map(([suit, rank], i) => face(suit, rank, 122 + i * 62, 14 + r * 86 - (r && i === 2 ? 4 : 0), 52, r === 1 && i === 2)).join(''))
+      + answer('yellow', 180, 226) + answer(3, 316, 226) + pointer(278, 158)),
   },
 ];

@@ -1,11 +1,12 @@
 // Coming back. Nothing leaves this computer.
 // 1. The partner's page reloads while I am in the middle of something. Their page then sends everything once more, and mine must not
 //    drop what I was doing: a gem I have taken, a raised card or die, half a word, a line I am drawing.
-// 2. Both stop and come back with the same link, each in any browser and any tab: the same game and the same sides (see "Coming back" in ARCHITECTURE.md).
+// 2. They stop and come back with the same link, each in any browser and any tab: the same game and the same sides (see "Coming back" in ARCHITECTURE.md).
 //   node tests/e2e/comeback.mjs [game or part of a way ...]
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { findTrio } from '../../js/games/lanterns/logic.js';
 import { decode, matching } from '../../js/games/monsters/board.js';
 import { broker } from './broker.mjs';
@@ -203,13 +204,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 /** People with browsers of their own. `sit(browser)` opens the link there, `sit(browser, '')` the home page. */
 function guests(name) {
   const relay = broker(), all = [], t = { link: '', pages: [] };
-  t.browser = async () => {
-    const c = await browser.newContext({ viewport: { width: 1280, height: 860 } });
-    all.push(c);
-    await c.routeWebSocket(/^wss:/, relay.join);
-    await c.addInitScript(() => { delete AbortSignal.timeout; }); // as on an iPhone with iOS 15
-    return c;
-  };
+  t.browser = async () => { const c = await browser.newContext({ viewport: { width: 1280, height: 860 } }); all.push(c); if (t.block) await c.addInitScript(t.block); await c.addInitScript(() => { delete AbortSignal.timeout; }); await c.routeWebSocket(/^wss:/, relay.join); return c; }; // without that function, as on an iPhone with iOS 15
   t.sit = async (context, hash = t.link) => {
     const page = await context.newPage();
     page.on('pageerror', (e) => problems.push(`${name}: page error: ${e.message}`));
@@ -244,9 +239,9 @@ const playing = (pages) => Promise.all(pages.map((p) => until(p, () => window.__
 const boards = (pages) => Promise.all(pages.map((p) => p.evaluate(() => JSON.stringify(window.__mp.session.state))));
 /** The page tells the player so, as soon as it knows. */
 const reads = (page, text) => page.waitForFunction((text) => document.querySelector('[data-testid="message"] h1')?.innerText === text, text, { timeout: PATIENCE }).catch(async () => assert.fail(`it should read "${text}", but: ${await says(page)}`));
-const says = (page) => page.evaluate(() => [window.__mp?.session?.role, document.querySelector('.room')?.dataset.screen, document.querySelector('[data-testid="message"] h1')?.innerText].filter(Boolean).join(': '));
-const stored = (page) => page.evaluate(() => Object.keys(localStorage).filter((k) => /^mp:(room|copy|guest):/.test(k)).map((k) => k.split(':')[1]).sort().join(' '));
-const hurry = (pages, times) => Promise.all(pages.map((p) => p.evaluate((times) => import('./js/core/net/config.js').then(({ TIMING }) => { Object.assign(TIMING, times); }), times)));
+/** The place in the room, what is on the screen, and what a message says. */
+const says = (page) => page.evaluate(() => [window.__mp?.session?.place ?? 'nobody', document.querySelector('.room')?.dataset.screen, document.querySelector('[data-testid="message"] h1')?.innerText].filter((x) => x !== undefined).join(': '));
+const MOVED = 'Your seat is open somewhere else';
 const NEXT = { // whose move it is, and one that he can make
   hanabi: ([a, b]) => [a.turn, { type: 'clue', kind: 'rank', value: [a, b][a.turn].hands[1 - a.turn].find((c) => c.rank).rank }],
   minesweeper: ([a], n) => [n % 2, n ? { type: 'flag', i: a.cells.findIndex((c, i) => c === 0 && i > n * 9), on: true } : { type: 'reveal', i: 40 }],
@@ -261,10 +256,12 @@ async function move(pages, game, n) {
 async function same(t, pages, game) {
   await playing(pages);
   assert.deepEqual(await boards(pages), t.board);
-  assert.deepEqual(await Promise.all(pages.map((p) => p.evaluate(() => [window.__mp.session.role, ...window.__mp.session.players.map((x) => x.name)].join(' ')))), ['host Ann Ben', 'guest Ann Ben']);
+  assert.deepEqual(await Promise.all(pages.map((p) => p.evaluate(() => [window.__mp.session.seat, ...window.__mp.session.players.map((x) => x.name)].join(' ')))), ['0 Ann Ben', '1 Ann Ben']);
   await move(pages, game, 5); await move(pages, game, 6);
   t.board = await boards(pages);
 }
+/** Ann says goodbye for good. */
+const goes = async (page) => { if (!(await id(page, 'leave-room').isVisible())) await id(page, 'menu').click(); await id(page, 'leave-room').click(); await id(page, 'confirm-leave').click(); await id(page, 'create-room').waitFor(); };
 const leave = async (pages) => { for (const p of pages) { await p.goto('about:blank'); await p.close(); } }; // close() alone would not let them store the game
 
 const WAYS = {
@@ -276,7 +273,8 @@ const WAYS = {
     await same(t, back, 'hanabi');
     const hidden = async (page, seat) => (await stateOf(page)).hands[seat].every((c) => !c.suit && !c.rank);
     assert.deepEqual([await hidden(back[0], 0), await hidden(back[1], 1)], [true, true]);
-    assert.equal(await back[1].evaluate(() => Object.entries(localStorage).some(([k, v]) => k.startsWith('mp:copy:') && /suit|hands/.test(v))), false, 'and nobody can read them in his browser');
+    await sleep(500);
+    for (const p of back) assert.deepEqual(await p.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('mp:room:')).map(([, v]) => [/"match":\{/.test(v), /suit|hands/.test(v)])), [[true, false]], 'and nobody reads them in the browser by accident');
   },
 
   async 'Draw and Guess: the drawings are still there, on the wall and on the easel'(t) {
@@ -314,24 +312,19 @@ const WAYS = {
 
   async 'Ann goes to another browser while Ben stays, comes back to the old one, and takes it over there'(t) {
     const [a, b] = await t.evening('monsters');
-    await sleep(2500);
-    await hurry([b], { leadLeft: 4000, leadLost: 4000 });
     await leave([a]);
     const phone = await t.sit(await t.browser());
     await same(t, [phone, b], 'monsters');
-    await sleep(2500);
-    // The old browser: it has an older game, and somebody else leads. The message comes first, and then the game that is stored there
-    await t.ann.route('**/games/monsters/index.js', async (route) => { await sleep(3000); await route.continue(); });
+    // The old browser has an older game. It is the newest page now, so it gets the seat, and the game as it is
     const old = await t.sit(t.ann);
-    await reads(old, 'This game is open in another browser');
-    await until(old, () => window.__mp.session.match);
-    await sleep(300);
-    await reads(old, 'This game is open in another browser');
-    await playing([phone, b]);
-    assert.deepEqual(await boards([phone, b]), t.board, 'nothing has happened to the two');
-    await id(old, 'play-here').click();
     await same(t, [old, b], 'monsters');
-    await reads(phone, 'This game is open in another browser');
+    await reads(phone, MOVED);
+    await id(phone, 'play-here').click();
+    await same(t, [phone, b], 'monsters');
+    await reads(old, MOVED);
+    // The page that has handed over goes on listening: when the other one is closed, it is where the two were
+    await leave([phone]);
+    await same(t, [old, b], 'monsters');
   },
 
   async 'her old tab is asleep: a new one takes its place, and the old one does not disturb'(t) {
@@ -341,24 +334,24 @@ const WAYS = {
     const tab = await t.sit(t.ann);
     await same(t, [tab, b], 'minesweeper');
     await cdp.send('Page.setWebLifecycleState', { state: 'active' });
-    await reads(a, 'This game is open in another tab');
+    await reads(a, MOVED);
     await sleep(1500);
     assert.deepEqual(await boards([tab, b]), t.board);
     await tab.reload();
     await same(t, [tab, b], 'minesweeper');
     await id(a, 'play-here').click(); // and back again
     await same(t, [a, b], 'minesweeper');
-    await reads(tab, 'This game is open in another tab');
+    await reads(tab, MOVED);
   },
 
   async 'a second tab of either of them, while everybody is awake'(t) {
     const [a, b] = await t.evening('minesweeper');
     const his = await t.sit(t.ben);
     await same(t, [a, his], 'minesweeper');
-    await reads(b, 'This game is open in another tab');
+    await reads(b, MOVED);
     const hers = await t.sit(t.ann);
     await same(t, [hers, his], 'minesweeper');
-    await reads(a, 'This game is open in another tab');
+    await reads(a, MOVED);
     await leave([hers, his]);
     await same(t, [await t.sit(t.ann), await t.sit(t.ben)], 'minesweeper');
   },
@@ -368,24 +361,21 @@ const WAYS = {
     await leave([b]);
     const tablet = await t.sit(await t.browser());
     await same(t, [a, tablet], 'minesweeper');
-    /** The room is full. A click in the very moment when that appears was meant for something else. */
-    const full = async (hasty) => {
-      const context = await t.browser();
-      await context.addInitScript((hasty) => new MutationObserver((_, watch) => { const b = document.querySelector(`[data-testid="${hasty}"]`); if (b) { watch.disconnect(); b.click(); window.__hasty = true; } }).observe(document, { childList: true, subtree: true }), hasty);
-      const page = await t.sit(context);
-      await until(page, () => window.__hasty);
-      await sleep(1000);
-      assert.match(await id(page, 'message').innerText(), /^This room is full\s+Ann and Ben are playing here\. Are you one of them\?\s+I am Ann\s+I am Ben\s+Go home$/);
+    /** Both are here, so this could be a friend: they see who plays, and can say that they are one of the two. */
+    const phone = async (seat) => {
+      const page = await t.sit(await t.browser());
+      await id(page, 'bench').waitFor();
+      assert.match(await id(page, 'bench').innerText(), /They are playing Minesweeper\s+Ann\s+Ben\s+You are in the next one\.\s+How to play\s+I am one of them$/);
+      await id(page, 'i-play').click();
+      await id(page, `i-am-${seat}`).click();
       return page;
     };
-    const his = await full('i-am-guest');
-    await id(his, 'i-am-guest').click();
+    const his = await phone(1);
     await same(t, [a, his], 'minesweeper');
-    await reads(tablet, 'This game is open in another browser');
-    const hers = await full('i-am-host');
-    await id(hers, 'i-am-host').click();
+    await reads(tablet, MOVED);
+    const hers = await phone(0);
     await same(t, [hers, his], 'minesweeper');
-    await reads(a, 'This game is open in another browser');
+    await reads(a, MOVED);
     await id(tablet, 'play-here').click();
     await same(t, [hers, tablet], 'minesweeper');
   },
@@ -396,51 +386,122 @@ const WAYS = {
     await leave(pages);
     const others = [await t.sit(await t.browser()), await t.sit(await t.browser())];
     await together(others);
-    assert.deepEqual((await Promise.all(others.map(says))).sort(), ['guest: lobby', 'host: lobby']);
+    assert.deepEqual((await Promise.all(others.map(says))).sort(), ['0: lobby', '1: lobby']);
     await leave(others);
     await same(t, [await t.sit(t.ann), await t.sit(t.ben)], 'monsters');
   },
 
-  async 'Ann opens her own link first: the friend gets the seat, not her second tab'(t) {
+  async 'Ann opens her own link in a second tab: she is there once, and the friend gets the other seat'(t) {
     t.ann = await t.browser();
     const a = await t.sit(t.ann, '');
     await id(a, 'create-room').click();
     await id(a, 'invite-link').waitFor();
     t.link = await a.evaluate(() => location.hash);
     const tab = await t.sit(t.ann);
-    await together([a, tab]);
+    await reads(a, MOVED);
     const b = await t.sit(await t.browser());
-    await together([a, b]);
-    await reads(tab, 'This room is full');
-    assert.deepEqual([await says(a), await says(b)], ['host: lobby', 'guest: lobby']);
+    await together([tab, b]);
+    assert.deepEqual([await says(tab), await says(b), await says(a)], ['0: lobby', '1: lobby', `nobody: message: ${MOVED}`]);
+    // What happens in the room does not wake the old tab: it would look alive, and no button in it would do anything.
+    await tab.evaluate(() => { window.__mp.session.pick('minesweeper'); window.__mp.session.start(); });
+    await playing([tab, b]);
+    await sleep(500);
+    assert.equal(await says(a), `nobody: message: ${MOVED}`);
+    await b.evaluate(() => window.__mp.session.toLobby());
+    await until(tab, () => !window.__mp.session.match);
+    await sleep(500);
+    assert.equal(await says(a), `nobody: message: ${MOVED}`);
   },
 
   async 'a third person clicks the link while Ann reloads'(t) {
     const [a, b] = await t.evening('minesweeper'), c = await t.sit(await t.browser());
-    await reads(c, 'This room is full');
-    await hurry([b, c], { leadNew: 1000 });
+    await id(c, 'bench').waitFor();
     const place = await t.browser();
+    await sleep(5000); // a page that falls silent just when somebody comes in, that would be the same person
     await a.goto('about:blank');
     const late = await t.sit(place); // and a fourth one, who has never heard Ann
-    await hurry([late], { leadNew: 1000 });
     await sleep(3000);
     await a.goto(`${base}?net=relay&debug=1${t.link}`);
     await same(t, [a, b], 'minesweeper');
-    for (const page of [c, late]) await reads(page, 'This room is full');
+    for (const page of [c, late]) { await id(page, 'bench').waitFor(); assert.deepEqual(await page.evaluate(() => window.__mp.session.players.map((p) => `${p.name} ${p.connected}`)), ['Ann true', 'Ben true']); }
   },
 
-  async 'Ann closes the room: both browsers forget it, and the link leads to a fresh one'(t) {
+  async 'Ann leaves the room: the match is over for both, and the link leads to the lobby'(t) {
     const [a, b] = await t.evening('minesweeper');
-    await sleep(2500);
-    assert.deepEqual([await stored(a), await stored(b)], ['room', 'copy guest']);
-    if (!(await id(a, 'leave-room').isVisible())) await id(a, 'menu').click();
-    await id(a, 'leave-room').click();
-    await id(a, 'confirm-leave').click();
-    await reads(b, 'Ann closed the room');
-    assert.deepEqual([await stored(a), await stored(b)], ['', '']);
+    await goes(a);
+    await until(b, () => /^Ann left the room$/.test(document.querySelector('[data-testid="toast"]')?.innerText));
+    await until(b, () => document.querySelector('.room').dataset.screen === 'lobby');
+    const again = await t.sit(t.ann);
+    await together([again, b]);
+    await leave([again, b]);
     const back = [await t.sit(t.ann), await t.sit(t.ben)];
     await together(back);
-    assert.deepEqual(await Promise.all(back.map(says)), ['host: lobby', 'guest: lobby']);
+    await sleep(1000);
+    assert.deepEqual(await Promise.all(back.map(says)), ['0: lobby', '1: lobby']);
+  },
+
+  async 'Ann leaves the room while the phone of Ben is asleep: the old game does not come back'(t) {
+    const [a, b] = await t.evening('minesweeper');
+    const cdp = await t.ben.newCDPSession(b);
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+    await goes(a);
+    await sleep(3000);
+    await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+    await sleep(3000); // his phone may still hear of it when it wakes up, or not
+    const back = [await t.sit(t.ann), b];
+    await together(back);
+    await until(b, () => !window.__mp.session.match);
+    await sleep(1000);
+    assert.deepEqual(await Promise.all(back.map(says)), ['0: lobby', '1: lobby']);
+  },
+
+  async 'both browsers may store nothing: a refresh is still a refresh'(t) {
+    const block = () => { for (const name of ['indexedDB', 'sessionStorage', 'localStorage']) Object.defineProperty(window, name, { get() { throw new DOMException('blocked', 'SecurityError'); } }); };
+    t.block = block;
+    const [a, b] = await t.evening('minesweeper');
+    await b.reload();
+    await same(t, [a, b], 'minesweeper');
+    await a.reload();
+    await same(t, [a, b], 'minesweeper');
+  },
+
+  async 'a friend opens the link while the two play: nothing happens on their screens, and the friend sees why there is nothing to do'(t) {
+    const pages = await t.evening('monsters');
+    for (const p of pages) await until(p, () => document.querySelector(`.tag--${window.__mp.session.state.turn}`)?.dataset.mark === 'turn'); // the game has shown everything
+    await sleep(1000);
+    for (const p of pages) await p.evaluate(() => { const root = document.querySelector('.game-root'), bar = document.querySelector('.topbar'); window.__root = root.firstElementChild; window.__seen = []; new MutationObserver((l) => window.__seen.push(...l.map((m) => m.target.className))).observe(bar, { childList: true, subtree: true, characterData: true }); });
+    const cem = await t.sit(await t.browser());
+    await id(cem, 'bench').waitFor();
+    assert.match(await id(cem, 'bench').innerText(), /They are playing Monster Match\s+Ann\s+Ben\s+This game is for 2 players\. The next one can be for all of you\./);
+    for (const p of pages) {
+      await until(p, () => /is here$/.test(document.querySelector('[data-testid="toast"]')?.innerText));
+      assert.deepEqual(await p.evaluate(() => [window.__root === document.querySelector('.game-root').firstElementChild, window.__seen, document.querySelector('[data-testid="partner-away"]').hidden]), [true, [], true]);
+    }
+    await same(t, pages, 'monsters');
+  },
+
+  async 'the match is over and Ann leaves: Ben still sees the board, until he presses a button'(t) {
+    const [a, b] = await t.evening('minesweeper'), mine = async (page) => act(page, { type: 'reveal', i: await page.evaluate(() => { const { field, cells } = window.__mp.session.state; return field.findIndex((f, i) => f < 0 && cells[i] === 0); }) });
+    for (const page of [a, b]) { const { last } = await page.evaluate(() => window.__mp.session.state); await mine(page); await reached([a, b], last.n + 1); }
+    await Promise.all([a, b].map((p) => until(p, () => window.__mp.session.match.over)));
+    t.board = await boards([a, b]);
+    const board = async (page) => { await until(page, () => document.querySelector('.game-root')?.childElementCount && window.__mp.session.state); await sleep(1000); assert.deepEqual([await says(page), (await boards([page]))[0]], [`${page === b ? 1 : 0}: match`, t.board[0]]); };
+    await goes(a);
+    await until(b, () => document.querySelector('[data-testid="toast"]')?.innerText === 'Ann left the room');
+    await board(b);
+    await until(b, () => /^Ann left the room\.\s*Copy link again$/.test(document.querySelector('[data-testid="partner-away"]:not([hidden])')?.innerText));
+    await b.reload();
+    await board(b);
+    const cem = await t.sit(await t.browser());
+    await id(cem, 'bench').waitFor();
+    assert.match(await id(cem, 'bench').innerText(), /They have just played Minesweeper\s+Ann\s+(I am Ann\s+)?Ben\s+You are in the next one\./);
+    await cem.close();
+    const again = await t.sit(t.ann);
+    await together([again, b]);
+    await board(again);
+    await board(b);
+    await id(b, 'change-game').or(id(b, 'to-lobby')).first().click();
+    await Promise.all([again, b].map((p) => until(p, () => document.querySelector('.room').dataset.screen === 'lobby')));
   },
 
   async 'the site was updated between two evenings: a clean lobby together'(t) {
@@ -453,7 +514,7 @@ const WAYS = {
       const back = [await t.sit(ann), await t.sit(t.ben)];
       await together(back);
       await sleep(1000);
-      assert.deepEqual(await Promise.all(back.map(says)), ['host: lobby', 'guest: lobby']);
+      assert.deepEqual((await Promise.all(back.map(says))).sort(), ['0: lobby', '1: lobby']);
       await leave(back);
     }
   },
@@ -461,16 +522,17 @@ const WAYS = {
 async function comeBack(way) {
   const t = guests(way);
   try { await WAYS[way](t); } catch (err) {
-    for (const [i, p] of t.pages.entries()) if (!p.isClosed()) problems.push(`page ${i + 1} shows ${await says(p).catch(() => 'nothing')} ${await p.evaluate(() => JSON.stringify([window.__mp?.transport?.status, window.__mp?.transport?.debug?.info?.().partner])).catch(() => '')}`);
+    for (const [i, p] of t.pages.entries()) if (!p.isClosed()) problems.push(`page ${i + 1} shows ${await says(p).catch(() => 'nothing')} ${await p.evaluate(() => JSON.stringify([window.__mp?.transport?.status, window.__mp?.transport?.debug?.info?.().links])).catch(() => '')}`);
     throw err;
   } finally { await t.close(); }
 }
 
-const jobs = [...Object.keys(MIDDLE).map((name) => [name, play]), ...Object.keys(WAYS).map((name) => [name, comeBack])].filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w)));
+const here = await fetch(`${base.replace('index.html', '')}js/games/registry.js`).then((r) => r.text());
+const jobs = onlyNamed([...Object.keys(MIDDLE).filter((g) => here.includes(`id: '${g}'`)).map((name) => [name, play]), ...Object.keys(WAYS).map((name) => [name, comeBack])], wanted);
 await Promise.all(Array.from({ length: 3 }, async () => {
   while (jobs.length) {
     const [name, run] = jobs.shift(), at = Date.now();
-    try { await run(name); console.log(`PASS  ${name}  (${Date.now() - at} ms)`); } catch (err) { problems.push(`${name}: ${err.stack ?? err}`); console.log(`FAIL  ${name}  (${Date.now() - at} ms)`); }
+    try { await run(name); console.log(`PASS  ${name}  (${Date.now() - at} ms)`); } catch (err) { problems.push(`${name}: ${err.message}`); console.log(`FAIL  ${name}  (${Date.now() - at} ms)\n${err.stack ?? err}`); }
   }
 }));
 await browser.close();

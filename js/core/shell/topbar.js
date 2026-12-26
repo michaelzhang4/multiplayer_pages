@@ -9,14 +9,25 @@ import { isMuted, setMuted, whenSoundReady } from './sound.js';
 const MARKS = { alive: 'heart', ghost: 'ghost', turn: 'turn' };
 
 export function createTopbar({ session, reactions, chat, onHelp, onRestart, onLobby, onLeave }) {
-  const tags = [0, 1].map((i) => el('span', { class: `tag tag--${i}`, 'data-testid': `player-${i}` }));
-  const marks = [{}, {}];
+  const many = session.players.length > 2;
+  const tags = session.players.map((_, i) => el('span', { class: `tag tag--${i}`, 'data-testid': `player-${i}` }));
+  const marks = tags.map(() => ({ label: '' })), rows = tags.map((_, i) => el('li', { 'data-testid': `who-${i}` }));
   tags[session.seat].classList.add('is-me');
+  // With three or four a narrow window has room for the flags only, or for a part of the names. Whoever touches them, or points at them, gets all of it.
+  const who = el('ul', { class: 'who-list panel', 'data-testid': 'who-is-who', hidden: true });
+  const showWho = (on) => { who.hidden = !on; duo.setAttribute('aria-expanded', on); };
+  const isCut = () => tags.some((tag) => { const name = tag.querySelector('.tag-name'); return !name.offsetWidth || name.scrollWidth > name.clientWidth; });
+  const duo = !many ? el('div', { class: 'duo' }, tags) : el('button', {
+    type: 'button', class: 'duo duo--many', 'aria-expanded': 'false', 'aria-label': 'Who is who', 'data-testid': 'who', onclick: (e) => { if (e.detail === 0 || !matchMedia('(hover: hover)').matches) showWho(who.hidden); },
+    onpointerenter: (e) => { if (e.pointerType === 'mouse' && isCut()) showWho(true); }, onpointerleave: (e) => { if (e.pointerType === 'mouse') showWho(false); },
+  }, tags);
+
   const paintPlayers = () => session.players.forEach((p, i) => {
     const { mark, label } = marks[i];
     tags[i].classList.toggle('away', !p.connected);
     tags[i].dataset.mark = mark ?? '';
-    tags[i].title = p.connected ? `${p.name}${label ? `: ${label}` : ''}` : `${p.name} is not connected`;
+    if (!many) tags[i].title = p.connected ? `${p.name}${label ? `: ${label}` : ''}` : `${p.name} is not connected`;
+    else render(rows[i], flagIcon(p.flag, p.color), el('span', { class: 'who-list-name' }, p.name), i === session.seat && el('span', { class: 'tag-you' }, 'you'), el('span', { class: 'who-list-says' }, p.left ? 'left' : !p.connected ? 'not connected' : mark ? label : ''));
     render(tags[i], flagIcon(p.flag, p.color), el('span', { class: 'tag-name' }, p.name), i === session.seat && el('span', { class: 'tag-you' }, 'you'),
       mark && el('span', { class: 'tag-mark', role: 'img', 'aria-label': label ?? mark }, MARKS[mark] && icon(MARKS[mark])),
       !p.connected && el('span', { class: 'tag-away' }, 'away'));
@@ -49,13 +60,14 @@ export function createTopbar({ session, reactions, chat, onHelp, onRestart, onLo
   } }, icon('more'));
 
   const chip = connectionChip(session);
-  const node = el('header', { class: 'topbar' }, el('div', { class: 'duo' }, tags), chip.node, el('span', { class: 'spacer' }), reactions.button, reactions.node, chat.button, more, tools);
+  render(who, rows);
+  const node = el('header', { class: 'topbar' }, duo, many && who, chip.node, el('span', { class: 'spacer' }), reactions.button, reactions.node, chat.button, more, tools);
 
-  const outside = (e) => { if (!tools.contains(e.target) && !more.contains(e.target)) close(); };
-  const escape = (e) => { if (e.key === 'Escape') close(); };
+  const outside = (e) => { if (!tools.contains(e.target) && !more.contains(e.target)) close(); if (!duo.contains(e.target)) showWho(false); };
+  const escape = (e) => { if (e.key === 'Escape') { close(); showWho(false); } };
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', escape);
-  const off = session.on('players', paintPlayers);
+  const off = session.on('table', paintPlayers);
   paintPlayers();
   paintSound();
   return { node, destroy() { off(); chip.destroy(); document.removeEventListener('mp:seat', onMark); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', escape); } };

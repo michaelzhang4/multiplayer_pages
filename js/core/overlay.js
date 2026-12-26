@@ -1,13 +1,14 @@
-// Shared drawing + live partner cursor over any board. API: see ARCHITECTURE.md "Overlay".
+// Shared drawing + the live cursors of the others over any board. API: see ARCHITECTURE.md "Overlay".
 //
 // Everything on screen lives in one "stage" element that is kept exactly over the board's box, so positions are board
-// fractions and a mark lands on the same square for both players at any size, zoom or scroll position.
+// fractions and a mark lands on the same square for everybody at any size, zoom or scroll position.
 //
 // Two message types:
 //   ov.cursor  volatile  { n, x, y, k }           k: 0 pointer, 1 pen, 2 touch; x null = left the board
 //   ov         reliable  { t, ... }               t: s start, p points, e end, x erase, c clear, ping, hi, sync
 // Strokes are identified by author seat + number. Numbers only grow (even across reloads), which lets "clear" say
-// exactly which strokes it saw, so a line drawn at the same moment survives on both sides or on neither.
+// exactly which strokes it saw, so a line drawn at the same moment survives for everybody or for nobody. With three or four, "clear" or "erase" of one
+// can be here before the stroke of another one it is about: what is gone stays gone.
 import { el } from './dom.js';
 import { safeColor } from './flags.js';
 import { CURSORS, ICONS, toolCursor } from './overlay/art.js';
@@ -21,7 +22,8 @@ const FADE_MS = 700;        // ...and takes this long to go (matches the stylesh
 const IDLE_MS = 7000;       // a cursor that stops is hidden after this
 const TAP_MS = 300;         // shorter key press = toggle, longer = hold
 const MODES = ['off', 'pen', 'erase'];
-const PALETTE = ['#ff7a66', '#41cdbb'];
+const PALETTE = ['#ff7a66', '#41cdbb', '#6db3ff', '#b4d95a'];
+const MOST_GONE = 2000;     // strokes that are not wanted back
 const SWALLOWED = ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend'];
 const KEPT_FROM_BOARD = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover', 'pointerout', 'mousedown', 'mousemove', 'mouseup',
   'mouseover', 'mouseout', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
@@ -31,16 +33,19 @@ let keepNext = false; // remembered between matches while the page is open
 export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd' }) {
   surface = surface ?? board;
   if (surface.matches('canvas, img, svg, video')) surface = surface.parentElement; // cannot hold children
-  const me = api.seat === 1 ? 1 : 0;
-  const other = 1 - me;
+  const seats = [0, 1, 2, 3].slice(0, Math.max(2, api.players?.length ?? 2));
+  const me = seats.includes(api.seat) ? api.seat : 0;
+  const others = seats.filter((seat) => seat !== me);
   const key = typeof hotkey === 'string' && hotkey ? hotkey.toLowerCase() : null;
 
   let mode = 'off';
   let dead = false;
   const modeFns = new Set();
-  const ghosts = [false, false];
+  const ghosts = seats.map(() => false);
   const strokes = new Map();               // "seat:n" -> stroke, oldest first
-  const newest = [0, 0];                   // highest stroke number seen, by author
+  const newest = seats.map(() => 0);       // highest stroke number seen, by author
+  const swept = seats.map(() => 0);        // up to this number everything has been cleared, by author
+  const gone = new Set();                  // "seat:n" of what has been erased
   const offs = [];                         // api subscriptions
   const life = new AbortController();      // removes every listener at once
   const listen = (target, type, fn, opts) => target.addEventListener(type, fn, { ...opts, signal: life.signal });
@@ -59,10 +64,14 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
   const ink = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   ink.setAttribute('class', 'mpo-ink');
   ink.setAttribute('aria-hidden', 'true');
-  const tag = el('span', { class: 'mpo-tag' });
-  const cursor = el('div', { class: `mpo-cursor mpo-${other}`, 'aria-hidden': 'true', 'data-kind': 'arrow', 'data-testid': 'overlay-cursor' },
-    el('div', { html: CURSORS.arrow + CURSORS.pen + CURSORS.ghost }), tag);
-  const stage = el('div', { class: 'mpo-stage' }, ink, cursor);
+  /** What I see of each of the others: their cursor, and the line they are drawing right now. */
+  const theirs = new Map(others.map((seat) => {
+    const tag = el('span', { class: 'mpo-tag' });
+    const cursor = el('div', { class: `mpo-cursor mpo-${seat}`, 'aria-hidden': 'true', 'data-kind': 'arrow', 'data-testid': 'overlay-cursor' },
+      el('div', { html: CURSORS.arrow + CURSORS.pen + CURSORS.ghost }), tag);
+    return [seat, { seat, cursor, tag, line: null, online: false, on: false, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, seen: -1, idle: null }];
+  }));
+  const stage = el('div', { class: 'mpo-stage' }, ink, [...theirs.values()].map((t) => t.cursor));
   const layer = el('div', { class: 'mpo-layer', 'data-testid': 'overlay-layer' }, stage);
   const madeRelative = getComputedStyle(surface).position === 'static';
   if (madeRelative) surface.style.position = 'relative';
@@ -79,10 +88,10 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     raf = 0;
     const dt = lastFrame ? Math.min(.05, Math.max(.001, (now - lastFrame) / 1000)) : 1 / 60;
     let busy = locate();
-    if (revealRemote()) busy = true;
+    for (const t of theirs.values()) if (reveal(t)) busy = true;
     for (const s of dirty) paint(s);
     dirty.clear();
-    if (glide(dt)) busy = true;
+    for (const t of theirs.values()) if (glide(t, dt)) busy = true;
     lastFrame = busy ? now : 0;
     if (busy) wake();
   }
@@ -111,7 +120,7 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
       stage.style.height = `${h}px`;
       for (const s of strokes.values()) dirty.add(s);
     }
-    placeCursor();
+    for (const t of theirs.values()) placeCursor(t);
     return true;
   }
   const moved = () => { still = 0; wake(); };
@@ -137,27 +146,31 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
 
   // ---- Colours and names -------------------------------------------------------------------------------------------
 
-  // Ask for drawings that are still up, at the start and whenever the partner comes back (one of us may have reloaded).
-  // Repeated until answered: the partner may not have opened the game yet.
-  let online = false, asking = null;
+  // Ask for drawings that are still up, at the start and whenever somebody comes back (one of us may have reloaded).
+  // Repeated until answered: the others may not have opened the game yet. Each time it is the turn of another one to answer.
+  let asking = null;
   function askForInk(tries = 5) {
-    tell('hi');
+    tell('hi', { k: 5 - tries });
     asking = tries > 1 ? later(2000, () => askForInk(tries - 1)) : null;
   }
 
   const colorOf = (seat) => safeColor(api.players?.[seat]?.color, PALETTE[seat]);
   function dress() {
-    for (const seat of [0, 1]) {
+    for (const seat of seats) {
       const c = colorOf(seat);
       layer.style.setProperty(`--mpo-c${seat}`, c);
       layer.style.setProperty(`--mpo-i${seat}`, inkOn(c));
     }
     toolbar?.style.setProperty('--mpo-me', colorOf(me));
-    const name = api.players?.[other]?.name;
-    tag.textContent = (typeof name === 'string' && name.trim().slice(0, 24)) || 'Partner';
-    const here = api.players?.[other]?.connected !== false;
-    if (!here) { hideCursor(); endRemote(); asking = cancel(asking); } else if (!online) askForInk();
-    online = here;
+    let back = false;
+    for (const t of theirs.values()) {
+      const p = api.players?.[t.seat], here = p?.connected !== false;
+      t.tag.textContent = (typeof p?.name === 'string' && p.name.trim().slice(0, 24)) || 'Partner';
+      if (!here) { hideCursor(t); endLine(t); } else if (!t.online) back = true;
+      t.online = here;
+    }
+    if (back || ![...theirs.values()].some((t) => t.online)) asking = cancel(asking);
+    if (back) askForInk();
     showMode();
   }
 
@@ -180,14 +193,19 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
   }
   function removeStroke(s) {
     if (!s || !strokes.delete(s.id)) return;
+    forgo(s.id);
     cancel(s.timer);
     dirty.delete(s);
-    if (remote === s) remote = null;
+    const t = theirs.get(s.seat);
+    if (t?.line === s) t.line = null;
     if (drag?.stroke === s) { drag.stroke = null; buffer = []; } // erased under the pen: the line goes on as a new one
     s.node.setAttribute('class', `mpo-${s.seat} mpo-gone`);
     later(150, () => s.node.remove());
     showTools();
   }
+  const forgo = (id) => { gone.add(id); if (gone.size > MOST_GONE) gone.delete(gone.values().next().value); };
+  /** Is there still a place for it, or has somebody erased it before it got here? */
+  const isWanted = (seat, n) => isStrokeNo(n) && !strokes.has(idOf(seat, n)) && !gone.has(idOf(seat, n)) && n > swept[seat];
   function finish(s) {
     s.live = false;
     dirty.add(s); wake();
@@ -216,7 +234,7 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
   let inertUntil = 0;     // swallow the context menu that follows a right-drag
 
   const hot = () => mode !== 'off' || ghosts[me];
-  const tell = (t, more) => api.send('ov', { t, ...more });
+  const tell = (t, more, opts) => api.send('ov', { t, ...more }, opts);
 
   function flush() {
     batch = cancel(batch);
@@ -227,7 +245,7 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     buffer = [];
   }
   function startStroke(x, y) {
-    drag.stroke = addStroke(me, Math.max(newest[me] + 1, Date.now()), keepNext, [], true);
+    drag.stroke = addStroke(me, Math.max(newest[me] + 1, swept[me] + 1, Date.now()), keepNext, [], true);
     addPoint(x, y);
     flush();
   }
@@ -451,41 +469,38 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
   }, { capture: true, passive: true });
   listen(surface, 'pointerleave', (e) => { if (e.pointerType !== 'touch' && !drag) leave(); });
 
-  // ---- Partner's cursor --------------------------------------------------------------------------------------------
+  // ---- The cursors of the others -----------------------------------------------------------------------------------
 
-  const partner = { on: false, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, seen: -1, idle: null };
-  function placeCursor() {
-    const x = partner.x * geo.w, y = partner.y * geo.h;
+  function placeCursor({ cursor, x: at, y: down }) {
+    const x = at * geo.w, y = down * geo.h;
     cursor.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
     cursor.toggleAttribute('data-flip-x', x + geo.x > layer.clientWidth - 120);
     cursor.toggleAttribute('data-flip-y', y + geo.y > layer.clientHeight - 44);
   }
-  function glide(dt) {
-    const c = partner;
+  function glide(c, dt) {
     if (!c.on || (c.x === c.tx && c.y === c.ty)) return false;
     [c.x, c.vx] = damp(c.x, c.tx, c.vx, .07, dt);
     [c.y, c.vy] = damp(c.y, c.ty, c.vy, .07, dt);
     const gap = Math.hypot((c.x - c.tx) * geo.w, (c.y - c.ty) * geo.h), speed = Math.hypot(c.vx * geo.w, c.vy * geo.h);
     if (gap < .15 && speed < 4) { c.x = c.tx; c.y = c.ty; c.vx = c.vy = 0; }
-    if (ghosts[other]) { // the ghost looks where it is going
+    if (ghosts[c.seat]) { // the ghost looks where it is going
       const k = 1.6 / Math.max(160, speed);
-      cursor.style.setProperty('--ex', `${(c.vx * geo.w * k).toFixed(2)}px`);
-      cursor.style.setProperty('--ey', `${(c.vy * geo.h * k).toFixed(2)}px`);
+      c.cursor.style.setProperty('--ex', `${(c.vx * geo.w * k).toFixed(2)}px`);
+      c.cursor.style.setProperty('--ey', `${(c.vy * geo.h * k).toFixed(2)}px`);
     }
-    placeCursor();
+    placeCursor(c);
     return true;
   }
-  function hideCursor() {
-    partner.idle = cancel(partner.idle);
-    partner.on = false;
-    cursor.removeAttribute('data-on');
+  function hideCursor(c) {
+    c.idle = cancel(c.idle);
+    c.on = false;
+    c.cursor.removeAttribute('data-on');
   }
-  function showCursor(x, y, kind, stay = IDLE_MS) {
-    const c = partner;
-    if (!c.on || x !== c.tx || y !== c.ty) { c.idle = cancel(c.idle); c.idle = later(stay, hideCursor); }
-    cursor.dataset.kind = ghosts[other] ? 'ghost' : kind;
+  function showCursor(c, x, y, kind, stay = IDLE_MS) {
+    if (!c.on || x !== c.tx || y !== c.ty) { c.idle = cancel(c.idle); c.idle = later(stay, () => hideCursor(c)); }
+    c.cursor.dataset.kind = ghosts[c.seat] ? 'ghost' : kind;
     c.tx = x; c.ty = y;
-    if (!c.on) { c.on = true; c.x = x; c.y = y; c.vx = c.vy = 0; placeCursor(); cursor.setAttribute('data-on', ''); }
+    if (!c.on) { c.on = true; c.x = x; c.y = y; c.vx = c.vy = 0; placeCursor(c); c.cursor.setAttribute('data-on', ''); }
     wake();
   }
 
@@ -529,26 +544,25 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     }, { capture: true, passive: false });
   }
 
-  // ---- Messages from the partner (untrusted) -----------------------------------------------------------------------
+  // ---- Messages from the others (untrusted) ------------------------------------------------------------------------
 
-  let remote = null; // the partner's live stroke
-  function endRemote() {
-    if (!remote) return;
-    const s = remote;
-    remote = null;
+  function endLine(t) {
+    const s = t.line;
+    if (!s) return;
+    t.line = null;
     s.pts.push(...s.queue.splice(0));
     finish(s);
   }
   /** Points arrive in bursts; let the line grow smoothly instead of jumping. */
-  function revealRemote() {
-    const s = remote;
+  function reveal(t) {
+    const s = t.line;
     if (!s) return false;
     if (s.queue.length) {
       s.pts.push(...s.queue.splice(0, Math.max(2, Math.ceil(s.queue.length / 8) * 2)));
       dirty.add(s);
     }
     if (s.queue.length) return true;
-    if (s.ending) endRemote();
+    if (s.ending) endLine(t);
     return false;
   }
   function grow(s, raw) {
@@ -556,45 +570,48 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     wake();
   }
   const receive = {
-    s(m) {
-      if (!isStrokeNo(m.i) || strokes.has(idOf(other, m.i))) return;
-      endRemote();
+    s(m, t) {
+      if (!isWanted(t.seat, m.i)) return;
+      endLine(t);
       const pts = readPoints(m.p);
       if (!pts.length) return;
-      remote = addStroke(other, m.i, m.k === 1, pts.splice(0, 2), true);
-      remote.queue = pts;
+      t.line = addStroke(t.seat, m.i, m.k === 1, pts.splice(0, 2), true);
+      t.line.queue = pts;
     },
-    p(m) { if (remote && remote.n === m.i) grow(remote, m.p); },
-    e(m) { if (remote && remote.n === m.i) { remote.ending = true; if (document.hidden) endRemote(); else wake(); } },
+    p(m, { line }) { if (line && line.n === m.i) grow(line, m.p); },
+    e(m, t) { if (t.line && t.line.n === m.i) { t.line.ending = true; if (document.hidden) endLine(t); else wake(); } },
     x(m) {
       if (!Array.isArray(m.d)) return;
       for (const pair of m.d.slice(0, MAX_STROKES * 2)) {
-        if (Array.isArray(pair)) removeStroke(strokes.get(idOf(pair[0], pair[1])));
+        if (!Array.isArray(pair) || !seats.includes(pair[0]) || !isStrokeNo(pair[1])) continue;
+        const id = idOf(pair[0], pair[1]);
+        if (strokes.has(id)) removeStroke(strokes.get(id)); else forgo(id);
       }
     },
     c(m) {
       if (!Array.isArray(m.u)) return;
-      for (const s of [...strokes.values()]) {
-        if (s.seat === me && !(s.n <= m.u[me])) continue; // drawn after they pressed Clear
-        removeStroke(s);
-      }
+      for (const seat of seats) if (isStrokeNo(m.u[seat])) swept[seat] = Math.max(swept[seat], m.u[seat]);
+      for (const s of [...strokes.values()]) if (s.n <= swept[s.seat]) removeStroke(s); // the others were drawn after they pressed Clear
     },
-    ping(m) {
+    ping(m, { seat }) {
       const x = fromWire(m.x), y = fromWire(m.y);
       if (x === null || y === null) return;
-      mark('ping', other, x, y);
+      mark('ping', seat, x, y);
       api.sound?.('ping');
     },
-    hi() { // the partner (re)loaded: hand over what is still on the board
-      const list = [...strokes.values()].filter((s) => s.keep && !s.live);
-      let part = [], size = 0;
-      const post = () => { tell('sync', { s: part }); part = []; size = 0; }; // sent even when empty: it is the answer
-      for (const s of list) {
-        if (size && size + s.pts.length > 1600) post();
-        part.push({ a: s.seat, i: s.n, p: s.pts.map(toWire) });
-        size += s.pts.length;
+    hi(m, { seat: from }) { // somebody (re)loaded: one of us hands over what is still on the board
+      const able = seats.filter((seat) => seat !== from && (seat === me || theirs.get(seat).online));
+      if (able[(isStrokeNo(m.k) ? m.k : 0) % able.length] === me) {
+        const list = [...strokes.values()].filter((s) => s.keep && !s.live);
+        let part = [], size = 0;
+        const post = () => { tell('sync', { s: part }, { to: from }); part = []; size = 0; }; // sent even when empty: it is the answer
+        for (const s of list) {
+          if (size && size + s.pts.length > 1600) post();
+          part.push({ a: s.seat, i: s.n, p: s.pts.map(toWire) });
+          size += s.pts.length;
+        }
+        post();
       }
-      post();
       const s = drag?.stroke;
       if (s) { buffer = []; s.told = true; tell('s', { i: s.n, k: s.keep ? 1 : 0, p: s.pts.map(toWire) }); }
     },
@@ -602,24 +619,26 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
       asking = cancel(asking);
       if (!Array.isArray(m.s)) return;
       for (const r of m.s.slice(0, MAX_STROKES)) {
-        if (!r || (r.a !== 0 && r.a !== 1) || !isStrokeNo(r.i) || strokes.has(idOf(r.a, r.i))) continue;
+        if (!r || !seats.includes(r.a) || !isWanted(r.a, r.i)) continue;
         const pts = readPoints(r.p);
         if (pts.length) addStroke(r.a, r.i, true, pts, false);
       }
     },
   };
-  offs.push(api.on('ov', (m) => {
-    if (dead || !m || typeof m !== 'object' || typeof m.t !== 'string' || !Object.hasOwn(receive, m.t)) return;
-    receive[m.t](m);
+  offs.push(api.on('ov', (m, from) => {
+    const t = theirs.get(from);
+    if (dead || !t || !m || typeof m !== 'object' || typeof m.t !== 'string' || !Object.hasOwn(receive, m.t)) return;
+    receive[m.t](m, t);
   }));
-  offs.push(api.on('ov.cursor', (m) => {
-    if (dead || !m || typeof m !== 'object' || !Number.isFinite(m.n) || m.n <= partner.seen) return;
-    partner.seen = m.n; // late volatile messages are dropped
-    if (m.x === null) { hideCursor(); return; }
+  offs.push(api.on('ov.cursor', (m, from) => {
+    const t = theirs.get(from);
+    if (dead || !t || !m || typeof m !== 'object' || !Number.isFinite(m.n) || m.n <= t.seen) return;
+    t.seen = m.n; // late volatile messages are dropped
+    if (m.x === null) { hideCursor(t); return; }
     const x = fromWire(m.x), y = fromWire(m.y);
     if (x === null || y === null) return;
-    if (m.k === 2 && !ghosts[other]) mark('touch', other, x, y);
-    else showCursor(x, y, m.k === 1 ? 'pen' : 'arrow', m.k === 2 ? 1500 : IDLE_MS);
+    if (m.k === 2 && !ghosts[from]) mark('touch', from, x, y);
+    else showCursor(t, x, y, m.k === 1 ? 'pen' : 'arrow', m.k === 2 ? 1500 : IDLE_MS);
   }));
   offs.push(api.onPlayers?.(dress));
 
@@ -637,7 +656,7 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     erase: button('erase', 'icon-btn', 'Erase', 'Erase lines (or right-drag while drawing)', () => setMode(mode === 'erase' ? 'off' : 'erase')),
     keep: button('keep', 'icon-btn', 'Keep my lines', '', () => { keepNext = !keepNext; showTools(); }),
     undo: button('undo', 'icon-btn', 'Undo my last line', 'Undo my last line', undo),
-    clear: button('clear', 'icon-btn', 'Clear all lines', 'Clear all lines for both of you', clear),
+    clear: button('clear', 'icon-btn', 'Clear all lines', `Clear all lines for ${seats.length > 2 ? 'everybody' : 'both of you'}`, clear),
   };
   const bar = tools && el('div', { class: 'mpo-tools', role: 'group', 'aria-label': 'Drawing tools' },
     tools.pen, el('div', { class: 'mpo-extra' }, tools.erase, tools.keep, tools.undo, tools.clear));
@@ -670,9 +689,9 @@ export function createOverlay({ api, board, surface, toolbar = null, hotkey = 'd
     setMode,
     onMode(fn) { modeFns.add(fn); return () => modeFns.delete(fn); },
     setGhost(seat, on) {
-      if (dead || (seat !== 0 && seat !== 1) || ghosts[seat] === !!on) return;
+      if (dead || !seats.includes(seat) || ghosts[seat] === !!on) return;
       ghosts[seat] = !!on;
-      if (seat === other) cursor.dataset.kind = on ? 'ghost' : 'arrow';
+      if (seat !== me) theirs.get(seat).cursor.dataset.kind = on ? 'ghost' : 'arrow';
       else { if (!hot() && drag) { endStroke(); drag.over = true; } showMode(); showTools(); }
     },
     ping,

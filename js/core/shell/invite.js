@@ -15,7 +15,7 @@ export async function copyLink(code) {
     try { ok = document.execCommand('copy'); } catch { /* not available */ }
     box.remove();
   }
-  toast(ok ? 'Link copied. Send it to your partner.' : 'Copy did not work here. Select the link and copy it by hand.', { tone: ok ? 'good' : 'bad' });
+  toast(ok ? 'Link copied. Send it to whoever should play.' : 'Copy did not work here. Select the link and copy it by hand.', { tone: ok ? 'good' : 'bad' });
   return ok;
 }
 

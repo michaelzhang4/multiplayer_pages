@@ -1,3 +1,4 @@
+// Not used any more since a room is for four. For ten minutes after that release a browser may still have older files that ask for this one, and without it such a page stays empty. It can go with the next release, together with net/index.js.
 // What this browser keeps of a room, so that both players can come back to it from anywhere. The page that leads stores the whole game
 // (`mp:room:`). The other one stores a copy of it (`mp:copy:`) that it cannot read: it holds the partner's hidden cards too.
 // Both carry a stamp, a number that only grows: the larger one is the newer game. No DOM in here.

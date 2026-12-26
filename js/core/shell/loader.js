@@ -5,6 +5,9 @@ import { el } from '../dom.js';
 const AGAIN_MS = [1000, 4000]; // the server refuses a file now and then: so long after each failure it is asked for again
 const defs = new Map();
 
+/** How few and how many can play a game. Two, if it says nothing. @returns {[number, number]} */
+export const playersOf = (id) => GAMES.find((g) => g.id === id)?.players ?? [2, 2];
+
 /** `ask(n)` until it works. `n` counts the times it did not. */
 async function patiently(ask) {
   for (let n = 0; ; n++) {

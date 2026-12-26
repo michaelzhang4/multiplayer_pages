@@ -120,8 +120,8 @@ export function setup({ seed, options, startingSeat, seats } = {}) {
 // `n` is the number of the last event I have seen: a click that was meant for the moment before does not count.
 
 const active = ({ hands }) => hands.flatMap((hand, seat) => (hand.out ? [] : [seat]));
-/** Staying takes a card to stay with. */
-export const canStay = ({ hands }, seat) => { const { cards, extras, chance } = hands[seat]; return cards.length + extras.length > 0 || chance; };
+/** Staying takes a card to stay with. Any that lies in front of me will do, a used Flip Three as well. */
+export const canStay = ({ hands }, seat) => { const { cards, extras, chance, got } = hands[seat]; return cards.length + extras.length + got.length > 0 || chance; };
 
 export function reduce(state, action, ctx) {
   const seat = ctx?.seat, now = ctx?.now;

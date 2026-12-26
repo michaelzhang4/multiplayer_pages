@@ -7,9 +7,9 @@ export function createEmitter() {
       map.get(type).add(fn);
       return () => map.get(type)?.delete(fn);
     },
-    emit(type, value) {
+    emit(type, ...values) {
       for (const fn of [...(map.get(type) ?? [])]) {
-        try { fn(value); } catch (err) { console.error(err); }
+        try { fn(...values); } catch (err) { console.error(err); }
       }
     },
     clear() { map.clear(); },

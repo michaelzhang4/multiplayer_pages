@@ -1,14 +1,15 @@
-// Plays Draw and Guess through the real UI on both seats: node tests/e2e/drawguess.mjs [--only=name,name] [--shots=dir] [--headed]
+// Plays Draw and Guess through the real UI on every seat, for two, three and four: node tests/e2e/drawguess.mjs [--only=name,name] [--shots=dir] [--headed]
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { TWISTS, setup } from '../../js/games/drawguess/logic.js';
 import { lookup } from '../../js/games/drawguess/words.js';
 
 const PORT = Number(process.env.DRAWGUESS_PORT ?? 5110);
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`));
-const shots = flag('shots')?.split('=')[1] ?? null, only = flag('only')?.split('=')[1].split(',') ?? null;
+const shots = flag('shots')?.split('=')[1] ?? null, only = flag('only')?.split('=')[1].split(',') ?? [];
 if (shots) await mkdir(shots, { recursive: true });
 
 const server = await startServer(PORT);
@@ -19,9 +20,10 @@ const id = (t) => `.g-drawguess [data-testid="${t}"]`;
 
 // ---------------------------------------------------------------- pages
 
-async function context({ on = browser, ...options } = {}) {
+/** `slow`: how many real seconds are one second for the pages, for whoever wants to look at everything with a running clock. */
+async function context({ on = browser, slow = 1, ...options } = {}) {
   const c = await on.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...options });
-  await c.addInitScript(() => {
+  await c.addInitScript(([slow, from]) => {
     // The size of every message, a clock that can be moved forward, how busy the page is, its canvases, and how many of them it has lost.
     window.__largest = 0;
     window.__canvases = new Set();
@@ -34,9 +36,9 @@ async function context({ on = browser, ...options } = {}) {
     const now = Date.now.bind(Date), raf = window.requestAnimationFrame.bind(window);
     window.__skip = 0;
     window.__frames = 0;
-    Date.now = () => now() + window.__skip;
+    Date.now = () => (slow === 1 ? now() : Math.round(from + (now() - from) / slow)) + window.__skip;
     window.requestAnimationFrame = (fn) => { window.__frames++; return raf(fn); };
-  });
+  }, [slow, Date.now()]);
   return c;
 }
 function watch(page) {
@@ -63,25 +65,50 @@ async function harness(query, options) {
     },
   };
 }
-/** Both players on full screens of their own. */
-async function pair(size, query, more = {}) {
+const NAMES = ['Ana', 'Maximiliana-Bernadette', 'Cem', 'Dia'];
+/** All players on full screens of their own. */
+async function pair(size, query, { count = 2, names = NAMES, ...more } = {}) {
   const c = await context({ viewport: { width: size.width, height: size.height }, hasTouch: !!size.touch, isMobile: !!size.touch, deviceScaleFactor: size.touch ? 2 : 1, ...more }), seats = [];
-  for (const [role, cid, name] of [['host', 'A', 'Ana'], ['guest', 'B', 'Maximiliana-Bernadette']]) {
+  const open = async (i) => {
     const page = await c.newPage();
     watch(page);
-    await page.goto(`http://localhost:${PORT}/index.html?net=local&debug=1&auto=drawguess&role=${role}&cid=${cid}&name=${name}${query}#r=pair${size.width}x${size.height}abcd`);
-    seats.push(page);
-  }
+    await page.goto(`http://localhost:${PORT}/index.html?net=local&debug=1&auto=drawguess&role=${i ? 'guest' : 'host'}&cid=${'ABCD'[i]}&name=${names[i]}${count > 2 ? `&seat=${i}&seats=${count}` : ''}${query}#r=pair${size.width}x${size.height}abcd`);
+    seats[i] = page;
+  };
+  for (let i = 0; i < count; i++) await open(i);
   for (const p of seats) await ready(p);
-  return { c, seats, close: () => c.close() };
+  return {
+    c, seats, names, close: () => c.close(),
+    /** Somebody closes their page. */
+    async leave(i) { await seats[i].close({ runBeforeUnload: false }); seats[i] = null; },
+    /** … and opens the link again, perhaps in a browser that has none of the drawings. */
+    async enter(i, bare = false) {
+      if (bare) await seats.find(Boolean).evaluate((i) => { for (const k of Object.keys(localStorage)) if (k.startsWith(`mp:draw:${i}:`)) localStorage.removeItem(k); }, i);
+      await open(i);
+      await ready(seats[i]);
+    },
+  };
 }
 const query = (opts, seed) => `&seed=${seed}&opts=${encodeURIComponent(JSON.stringify({ drawings: '6', twists: 'off', timer: 'off', ...opts }))}`;
 
 const state = (f) => f.evaluate(() => window.__mp?.state ?? null);
-/** Waits until both pages show the same action, at least number `n`. */
+/** Waits until all pages show the same action, at least number `n`. */
 async function agree(seats, n = 0) {
-  for (let i = 0; i < 400; i++) { const [a, b] = await Promise.all(seats.map(state)); if (a && b && a.last.n === b.last.n && a.last.n >= n) return a; await pause(25); }
-  throw new Error(`the two pages never agreed on action ${n}`);
+  let all;
+  for (let i = 0; i < 400; i++) { all = await Promise.all(seats.filter(Boolean).map(state)); if (all.every((s) => s && s.last.n === all[0].last.n && s.last.n >= n)) return all[0]; await pause(25); }
+  throw new Error(`the pages never agreed on action ${n}: ${all.map((s) => s?.last.n)}`);
+}
+/**
+ * Time passes on all pages, in small steps, and at each step they hear from each other. A clock that jumps by more than ten seconds looks as if the page had been asleep. Then the
+ * others get the whole match, and nobody shows them how the drawing ended.
+ */
+async function pass(seats, ms) {
+  for (const f of seats) await f.evaluate(() => { window.__heard = 0; window.__mp.api.on('tick', () => { window.__heard++; }); });
+  for (let step = 1; ms > 0; step++, ms -= 5000) {
+    for (const f of seats) await f.evaluate((ms) => { window.__skip += ms; }, Math.min(ms, 5000));
+    for (const f of seats) await f.evaluate(() => window.__mp.api.send('tick', 0));
+    for (const f of seats) await f.waitForFunction((n) => window.__heard >= n, step * (seats.length - 1), { timeout: 8000 });
+  }
 }
 const click = (f, t) => f.click(id(t), { timeout: 8000 });
 /** Until everything has stopped moving. */
@@ -110,11 +137,11 @@ const print = (f, selector = id('dg-ink')) => f.evaluate((selector) => {
   return `${inked}:${sum >>> 0}`;
 }, selector);
 const inked = (p) => Number(p.split(':')[0]);
-/** Both papers have to end up with exactly the same pixels. */
+/** All papers have to end up with exactly the same pixels. */
 async function samePaper(seats, note, before = null) {
-  let a, b;
-  for (let i = 0; i < 160; i++) { [a, b] = await Promise.all(seats.map((f) => print(f))); if (a === b && a !== before) return a; await pause(30); }
-  throw new Error(`${note}: ${a === b ? `nothing changed (${a})` : `the papers differ, ${a} and ${b}`}`);
+  let all;
+  for (let i = 0; i < 160; i++) { all = await Promise.all(seats.filter(Boolean).map((f) => print(f))); if (new Set(all).size === 1 && all[0] !== before) return all[0]; await pause(30); }
+  throw new Error(`${note}: ${new Set(all).size === 1 ? `nothing changed (${all[0]})` : `the papers differ, ${all.join(' and ')}`}`);
 }
 /** [r, g, b, a] at some places of the paper. */
 const colours = (f, ...at) => f.evaluate((at) => { const c = document.querySelector('.g-drawguess [data-testid="dg-ink"]').getContext('2d'); return at.map(([x, y]) => [...c.getImageData(x, y, 1, 1).data]); }, at);
@@ -130,18 +157,34 @@ async function pick(seats, card = 0) {
   await click(artist, `dg-card-${card}`);
   const now = await agree(seats, s.last.n + 1);
   assert.equal(now.phase, 'draw');
-  return { artist, guesser: seats[1 - s.artist], word: (await state(artist)).word, parts: (await state(artist)).parts.map((p) => p.text), d: now.d };
+  return { artist, guesser: seats.find((f) => f && f !== artist), guessers: seats.filter((f) => f && f !== artist), word: (await state(artist)).word, parts: (await state(artist)).parts.map((p) => p.text), d: now.d };
 }
 async function guess(f, text, how = 'Enter') { await f.fill(id('dg-input'), text); if (how === 'Enter') await f.press(id('dg-input'), 'Enter'); else await click(f, 'dg-send'); }
 async function find(seats, { guesser, parts }) { const s = await agree(seats); for (const [i, p] of parts.entries()) { await guess(guesser, p); await agree(seats, s.last.n + 1 + i); } return agree(seats); }
+/** How dark each of 24 x 18 fields of the picture in frame `k` is. Small pictures are not the same to the pixel: some are made from the easel, some from a copy. */
+const fields = (f, k) => f.evaluate((selector) => {
+  const c = document.querySelector(selector), { width: w, height: h } = c, { data } = c.getContext('2d').getImageData(0, 0, w, h), sum = Array(24 * 18).fill(0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) sum[Math.floor(y / h * 18) * 24 + Math.floor(x / w * 24)] += data[(y * w + x) * 4 + 3];
+  return sum.map((v) => v / 255 / (w * h) * 24 * 18);
+}, `${id(`dg-frame-${k}`)} canvas`);
+/** The same picture in frame `k` of every page, and it is not empty. */
+async function sameFrame(seats, k, note = '') {
+  let all;
+  for (let i = 0; i < 300; i++) {
+    all = await Promise.all(seats.filter(Boolean).map((f) => fields(f, k)));
+    if (all[0].filter((v) => v > 0.02).length > 12 && all.every((a) => a.every((v, i) => Math.abs(v - all[0][i]) < 0.12))) return;
+    await pause(40);
+  }
+  throw new Error(`${note} frame ${k + 1}: fields with ink ${all.map((a) => a.filter((v) => v > 0.02).length).join(', ')}, largest difference ${Math.max(...all.flatMap((a) => a.map((v, i) => Math.abs(v - all[0][i]))))}`);
+}
 const hung = (f, i, how) => f.waitForSelector(`${id(`dg-frame-${i}`)}[data-state="${how}"]`, { timeout: 8000 });
 
 /** The sign over the paper, where the light is, and whether the sign has just been hung up. */
 const turn = (f) => f.evaluate(() => { const root = document.querySelector('.g-drawguess'), sign = root.querySelector('.dg-status .dg-sign'), light = root.dataset.light; return sign ? `${sign.textContent}, ${light}, ${sign.classList.contains('is-new') ? 'swings' : 'still'}` : `no sign, ${light}`; });
 
 // Everything that may stand on the screen. Anything else would be advice, a caption or a note.
-const NAME = '(?:You|Ana|Ben|Maximiliana-Bernadette)', SAID = /^(?:(?:New cards|Give up|Your turn|Time is up|\d+|\d:\d\d)|One line|Blindfold|Mirror|Big brush|Straight lines|Little ink|Upside down|Dots|Wobbly pen|Rainbow)$/;
-const NEWS = new RegExp(`^(?:${NAME}|is choosing|is drawing|${NAME} gave up)$`);
+const NAME = '(?:You|Ana|Ben|Maximiliana-Bernadette|Cem|Dia)', ALL = `${NAME}(?:(?:, ${NAME})* and ${NAME})?`, SAID = /^(?:(?:New cards|Give up|Your turn|Time is up|\d+|\d:\d\d)|One line|Blindfold|Mirror|Big brush|Straight lines|Little ink|Upside down|Dots|Wobbly pen|Rainbow)$/;
+const NEWS = new RegExp(`^(?:${NAME}|is choosing|is drawing|${NAME} gave up|Everybody gave up|${NAME} is gone|${ALL} found it|${ALL} wants? to give up|[1-3]/[1-3])$`);
 async function vocabulary(f) {
   const s = await state(f), known = new Set([...(s.cards ?? []).map((c) => c.text), s.word, ...s.parts.map((p) => p.text), ...s.guesses.map((g) => g.text), ...s.wall.flatMap((w) => [w.text, ...w.best])]);
   const words = await f.evaluate(() => { const out = [], walk = document.createTreeWalker(document.querySelector('.g-drawguess'), NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) if (n.data.trim() && n.parentElement.checkVisibility() && !n.parentElement.closest('.dg-dock')) out.push(n.data.trim()); return out; });
@@ -305,6 +348,232 @@ const scenarios = {
     await pen(now.artist, ring(600, 450, 150));
     await samePaper(seats, 'second match', '0:0');
     await h.close();
+  },
+
+  async 'three: everybody guesses at once, and all of them see who said what, who found it and who wants to give up'() {
+    const g = await pair({ width: 1280, height: 720 }, query({}, 'three'), { count: 3, names: ['Ana', 'Ben', 'Cem'] }), { seats } = g;
+    /** What stands in the bubbles of one page: who, what, whether it glows, how many buttons. */
+    const talk = (f) => f.$$eval('.g-drawguess .dg-said-row', (n) => n.map((x) => `${x.querySelector('.dg-name').textContent}: ${x.querySelector('.dg-bubble b').textContent}${x.dataset.hit ? ', found' : x.dataset.hot ? ', hot' : ''}${x.querySelector('.dg-flag svg') ? '' : ', no flag'}, ${x.querySelectorAll('.dg-mini').length}`));
+    const all = async (want, note) => { for (const [i, f] of seats.entries()) if (f) { let seen; for (let k = 0; k < 160; k++) { seen = await talk(f); if (String(seen) === String(want(i))) break; await pause(25); } assert.deepEqual(seen, want(i), `${note}, seat ${i}`); } };
+    const wish = (f) => f.evaluate(() => { const n = document.querySelector('[data-testid="dg-wish"]'), v = document.querySelector('[data-testid="dg-votes"]'); return `${n?.checkVisibility() ? n.textContent : ''}|${v?.checkVisibility() ? v.textContent : ''}`; });
+    const who = (seat, i) => (seat === i ? 'You' : g.names[seat]);
+    const found = (f, k) => f.$eval(id(`dg-frame-${k}`), (n) => `${n.title.replace(/\n[^]*/, '')} [${n.querySelector('.dg-found').textContent}]`);
+    const order = [];
+
+    // One draws, two guess. A wrong guess of each, a flame, and then the second one finds the word.
+    let now = await pick(seats, 0), s = await agree(seats);
+    order.push(s.artist);
+    const [a, b, c] = [s.artist, (s.artist + 1) % 3, (s.artist + 2) % 3];
+    for (const i of [b, c]) assert.deepEqual([await turn(seats[i]), await seats[i].isDisabled(id('dg-input')), (await state(seats[i])).word], [`${g.names[a]} is drawing, paper, still`, false, null], 'both guess, and neither has the word');
+    await pen(now.artist, ring(600, 400, 200), row(100, 800, 1100, 760));
+    await samePaper(seats, 'the drawing is on all three papers', '0:0');
+    await guess(seats[b], 'a talking sandwich');
+    await agree(seats, s.last.n + 1);
+    await guess(seats[c], 'my uncle');
+    await agree(seats, s.last.n + 2);
+    await all((i) => [`${who(b, i)}: a talking sandwich, ${i === a ? 2 : 0}`, `${who(c, i)}: my uncle, ${i === a ? 2 : 0}`], 'two guesses');
+    await guess(seats[b], 'My uncle');                                    // somebody has said that already
+    await click(seats[a], 'dg-flame-2');
+    await all((i) => [`${who(b, i)}: a talking sandwich, ${i === a ? 2 : 0}`, `${who(c, i)}: my uncle, hot, ${i === a ? 2 : 0}`], 'the flame');
+    const bubbles = await seats[a].$$eval('.g-drawguess .dg-bubble', (n) => n.map((x) => getComputedStyle(x).backgroundColor));
+    assert.notEqual(bubbles[0], bubbles[1], 'everybody has a colour of their own');
+    for (const f of seats) await vocabulary(f);
+    await snap(seats[a], 'three-artist'); await snap(seats[b], 'three-guesser');
+    await guess(seats[c], now.word);
+    s = await agree(seats, s.last.n + 4);
+    assert.deepEqual([s.wall[0].lit, s.wall[0].finders, s.artist], [true, [c], b], 'the easel goes to the next seat');
+    for (const [i, f] of seats.entries()) assert.equal(await f.textContent(id('dg-stamp')), `${now.word}${who(c, i)} found it`);
+    await snap(seats[a], 'three-found');
+    for (const [i, f] of seats.entries()) { await hung(f, 0, 'lit'); assert.equal(await found(f, 0), `${now.word}, drawn by ${i === a ? 'you' : g.names[a]}, found by ${i === c ? 'you' : g.names[c]} [${who(c, i)}]`); await vocabulary(f); }
+
+    // Giving up takes everybody who guesses: one wants to, takes it back, wants to again, and then the other one.
+    now = await pick(seats, 1);
+    order.push(b);
+    await pen(now.artist, ring(500, 400, 150));
+    await guess(seats[a], 'a cloud?');
+    s = await agree(seats, s.last.n + 2);
+    await pause(400);
+    await click(seats[c], 'dg-give-up');
+    s = await agree(seats, s.last.n + 1);
+    assert.equal(s.phase, 'draw', 'one alone cannot end it');
+    for (const [i, f] of seats.entries()) await f.waitForFunction((want) => { const n = document.querySelector('[data-testid="dg-wish"]'), v = document.querySelector('[data-testid="dg-votes"]'); return `${n.checkVisibility() ? n.textContent : ''}|${v.checkVisibility() ? v.textContent : ''}` === want; }, `${i === c ? 'You want' : `${g.names[c]} wants`} to give up|${i === b ? '' : '1/2'}`);
+    assert.equal(await seats[c].getAttribute(id('dg-give-up'), 'aria-pressed'), 'true');
+    for (const f of seats) await vocabulary(f);
+    await snap(seats[b], 'three-one-wants-to-give-up'); await snap(seats[c], 'three-I-want-to-give-up');
+    await click(seats[c], 'dg-give-up');
+    s = await agree(seats, s.last.n + 1);
+    for (const f of seats) assert.equal(await wish(f), '|');
+    await click(seats[c], 'dg-give-up');
+    s = await agree(seats, s.last.n + 1);
+    await click(seats[a], 'dg-give-up');
+    s = await agree(seats, s.last.n + 1);
+    assert.deepEqual([s.phase, s.last.how, s.wall[1].lit, s.artist], ['choose', 'giveup', false, c]);
+    for (const f of seats) { assert.equal(await f.textContent(id('dg-stamp')), `${now.word}Everybody gave up`); assert.equal(await wish(f), '|'); await hung(f, 1, 'dull'); await vocabulary(f); }
+
+    // The artist closes their page in the middle of it. The others go on without them: that drawing shows its word, and the next one is up.
+    now = await pick(seats, 1);
+    order.push(c);
+    await pen(now.artist, ring(700, 400, 180), row(200, 200, 1000, 200));
+    const half = await samePaper(seats, 'before the artist goes', '0:0'), { word } = now;
+    s = await agree(seats);
+    await g.leave(c);
+    await seats[a].click('[data-testid="go-on"]', { timeout: 40_000 });
+    s = await agree(seats, s.last.n + 1);
+    assert.deepEqual([s.phase, s.last.how, s.wall[2].text, s.wall[2].lit, s.artist], ['choose', 'away', word, false, a], 'the easel passes over whoever is gone');
+    for (const f of [seats[a], seats[b]]) { assert.equal(await f.textContent(id('dg-stamp')), `${word}${g.names[c]} is gone`); await hung(f, 2, 'dull'); await vocabulary(f); }
+
+    // Two go on. Whoever is back is in the round again, and has everything.
+    now = await pick(seats, 0);
+    order.push(a);
+    await pen(now.artist, ring(600, 450, 100));
+    await guess(seats[b], now.word);
+    s = await agree(seats, s.last.n + 2);
+    assert.deepEqual([s.artist, s.wall[3].finders], [b, [b]]);
+    await g.enter(c, true);
+    s = await agree(seats, s.last.n + 1);
+    for (const k of [0, 1, 2, 3]) await sameFrame(seats, k);
+    // A guesser goes, and nobody waits for them.
+    now = await pick(seats, 0);
+    order.push(b);
+    await pen(now.artist, ring(400, 450, 170));
+    await samePaper(seats, 'all three again', '0:0');
+    await g.leave(a);
+    await guess(seats[c], 'is it a balloon');
+    await guess(seats[c], now.word);
+    s = await agree(seats);
+    assert.deepEqual([s.phase, s.wall.length, s.wall[4].finders], ['choose', 5, [c]]);
+    await g.enter(a);
+    now = await pick(seats, 2);
+    order.push(c);
+    assert.deepEqual(order, [a, b, c, a, b, c]);
+    await pen(now.artist, ring(600, 450, 220), row(100, 850, 1100, 850));
+    // Two parts, found by two people.
+    await guess(seats[a], now.parts[0]);
+    await agree(seats, (await agree(seats)).last.n);
+    for (const f of seats) await f.waitForSelector(`${id('dg-part-0')}[data-found="1"]`);
+    await guess(seats[b], now.parts[1]);
+    for (const f of seats) await f.waitForSelector(id('dg-save'), { timeout: 15_000 });
+    s = await agree(seats);
+    assert.deepEqual([s.phase, s.wall[5].finders], ['over', [a, b]]);
+    for (let k = 0; k < 6; k++) await sameFrame(seats, k);
+    await still(seats[a]);
+    for (const [i, f] of seats.entries()) assert.match(await found(f, 5), new RegExp(`drawn by ${i === c ? 'you' : g.names[c]}, found by .* and .* \\[${who(a, i)}${who(b, i)}\\]$`));
+    await snap(seats[a], 'three-exhibition');
+    await seats[b].bringToFront(); // behind another page it is painted once a second
+    await click(seats[b], 'dg-frame-5');
+    await seats[b].waitForSelector(`${id('dg-viewer')}[data-done="1"]`, { timeout: 12_000 });
+    assert.equal(await seats[b].textContent(id('dg-credits')), `drawn by ${g.names[c]}found by ${who(a, b)}you`);
+    await snap(seats[b], 'three-large');
+    await seats[b].press('body', 'Escape');
+    const [file] = await Promise.all([seats[a].waitForEvent('download', { timeout: 20_000 }), click(seats[a], 'dg-save')]);
+    assert.ok((await readFile(await file.path())).length > 60_000);
+    if (shots) await file.saveAs(`${shots}/three-poster.png`);
+    assert.ok(half);
+    await g.close();
+  },
+
+  async 'three: whatever the page that runs the room sends, nothing breaks and nothing runs'() {
+    const g = await pair({ width: 1280, height: 720 }, query({}, 'hostile'), { count: 3 }), { seats } = g, EVIL = '"><img src=x onerror="window.pwned=1">';
+    const now = await pick(seats, 0), s = await agree(seats);
+    await pen(now.artist, ring(600, 400, 200));
+    await guess(now.guesser, 'a talking sandwich');
+    await agree(seats, s.last.n + 1);
+    const count = await seats[0].evaluate((EVIL) => {
+      const t = window.__mp.transport, real = t.send.bind(t), good = new Map(), many = (v, n = 500) => Array(n).fill(v), bad = [EVIL, -1, 99, 1e300, '__proto__', null, {}, [0], 1.5, true];
+      const guesses = bad.map((by, i) => ({ id: i + 1, text: `guess ${i}`, hot: i % 2 === 0, hit: i % 4, by })), wall = bad.map((x, i) => ({ d: i + 1, artist: x, twist: null, lit: i % 3 > 0, best: ['one', EVIL, 'three'], kind: 'easy', text: 'word', finders: i % 2 ? [x, 0, 1, 1, x] : x, who: i % 2 ? [x, x] : x }));
+      const kinds = [
+        (s, n) => ({ ...s, guesses, last: { n, type: 'guess' } }), (s, n) => ({ ...s, wall, total: 16, last: { n, type: 'found', how: 'away', seat: 99 } }), (s, n) => ({ ...s, away: EVIL, quit: EVIL, last: { n, type: 'away', seat: EVIL } }),
+        (s, n) => ({ ...s, away: many(true, 9000), quit: many(EVIL, 9000), last: { n, type: 'giveup' } }), (s, n) => ({ ...s, away: { 0: true }, quit: [0, 0, 1, 2, 5, -1, 1], last: { n, type: 'giveup' } }),
+        ...bad.map((artist) => (s, n) => ({ ...s, artist, quit: [2, 1], phase: 'draw', d: 9, last: { n, type: 'pick' } })), ...bad.map((seat, i) => (s, n) => ({ ...s, phase: 'choose', wall: wall.slice(0, i), last: { n, type: 'missed', how: i % 2 ? 'away' : 'giveup', seat } })),
+        (s, n) => ({ ...s, phase: 'over', total: 16, wall: wall.map((w) => ({ ...w, finders: [EVIL, 2, 1, 0], who: many(EVIL, 9000) })), last: { n, type: 'found' } }),
+      ];
+      t.send = (m, ...o) => { if (m?.t === 'view') good.set(JSON.stringify(o), [m, o]); return real(m, ...o); };
+      window.forge = (k) => { for (const [m, o] of good.values()) real({ ...m, v: 1e6 + k, state: kinds[k](m.state, 1000 + k) }, ...o); return good.size; };
+      return kinds.length;
+    }, EVIL);
+    await now.artist.evaluate(() => { const { api, state: s } = window.__mp; api.dispatch({ type: 'flame', d: s.d, id: 1 }); });
+    await agree(seats, s.last.n + 2);
+    for (let k = 0; k < count; k++) {
+      assert.equal(await seats[0].evaluate((k) => window.forge(k), k), 2);
+      for (const f of seats.slice(1)) {
+        await f.waitForFunction((n) => window.__mp.state?.last?.n === n, 1000 + k, { timeout: 8000 });
+        assert.deepEqual(await f.evaluate(() => [window.pwned ?? 0, document.querySelectorAll('img').length, document.querySelectorAll('.g-drawguess *').length < 4000, !!document.querySelector('.g-drawguess .dg-paper')]), [0, 0, true, true], `state ${k}`);
+      }
+    }
+    await pause(3500);
+    for (const f of seats.slice(1)) assert.deepEqual(await f.evaluate(() => [window.pwned ?? 0, document.querySelectorAll('img').length]), [0, 0]);
+    await g.close();
+  },
+
+  async 'four: every page in turn has none of the drawings, and gets all of them from the others'() {
+    const g = await pair({ width: 1100, height: 700 }, query({}, 'lacks'), { count: 4, names: ['Ana', 'Ben', 'Cem', 'Dia'] }), { seats } = g, prints = [];
+    // Six drawings. During one after the other somebody else is not there, also the one whose page runs the room.
+    for (let k = 0; k < 6; k++) {
+      const s = await agree(seats), away = k < 4 ? (s.artist + 1 + (k % 3)) % 4 : null, now = await pick(seats, k % 2);
+      await pen(now.artist, ring(300 + k * 100, 300, 60 + k * 20));
+      const begun = await samePaper(seats, `drawing ${k + 1}`, '0:0');
+      if (away !== null) await g.leave(away);
+      await pen(now.artist, row(100, 600 + k * 20, 1100, 640), ring(800 - k * 70, 500, 90));
+      const [finder] = seats.filter((f) => f && f !== now.artist);
+      for (let seen = null, last = begun; seen !== last;) { last = seen; await pause(1200); seen = await samePaper(seats, `drawing ${k + 1}, the rest of it`, begun); prints[k] = seen; } // a page behind another one paints once a second
+      await guess(finder, now.word);
+      await agree(seats, s.last.n + 2);
+      for (const f of seats.filter(Boolean)) await hung(f, k, 'lit');
+      if (away !== null) { await g.enter(away, k % 2 === 0); await agree(seats, s.last.n + 2); }
+    }
+    for (const f of seats) await f.waitForSelector(id('dg-save'), { timeout: 15_000 });
+    /** Every drawing is on every wall, and large it is what its artist drew, to the pixel. */
+    const complete = async (note, who = seats) => {
+      for (let k = 0; k < 6; k++) await sameFrame(who, k, note);
+      for (const [i, f] of who.entries()) {
+        if (!f) continue;
+        const k = (i * 2 + note.length) % 6;
+        await f.bringToFront();
+        await f.evaluate((k) => document.querySelector(`[data-testid="dg-frame-${k}"]`).click(), k);
+        await f.waitForSelector(`${id('dg-viewer')}[data-done="1"]`, { timeout: 15_000 });
+        assert.equal(await print(f, '.g-drawguess .dg-large-art canvas'), prints[k], `${note}: drawing ${k + 1} on seat ${i}`);
+        await f.press('body', 'Escape');
+      }
+    };
+    await complete('the end of the match');
+    // The exhibition: each of them comes back with an empty browser.
+    for (let i = 0; i < 4; i++) { await g.leave(i); await g.enter(i, true); await agree(seats); await complete(`seat ${i} with an empty browser`); }
+    // Only one of them still has the drawings, and that is somebody else every time. All others come back with nothing, at the same moment.
+    for (let has = 0; has < 4; has++) {
+      const others = [0, 1, 2, 3].filter((i) => i !== has);
+      for (const i of others) await g.leave(i);
+      await pause(300);
+      await Promise.all(others.map((i) => g.enter(i, true)));
+      await agree(seats);
+      await complete(`only seat ${has} has them`);
+    }
+    await g.close();
+  },
+
+  async 'four: the last ones leave for good, and the exhibition opens with what is there'() {
+    const g = await pair({ width: 1100, height: 700 }, query({}, 'leave'), { count: 4, names: ['Ana', 'Ben', 'Cem', 'Dia'] }), { seats } = g;
+    const now = await pick(seats, 0), s = await agree(seats);
+    await pen(now.artist, ring(600, 400, 200));
+    await samePaper(seats, 'drawing', '0:0');
+    const stay = [0, 1, 2, 3].filter((i) => i !== s.artist)[1];
+    // Two of the guessers go. With the first press the artist and one guesser are left, and that one alone decides about giving up.
+    const gone = [0, 1, 2, 3].filter((i) => i !== s.artist && i !== stay);
+    for (const i of gone) await g.leave(i);
+    for (let i = 0; i < 2; i++) await agree(seats);
+    await seats[stay].click('[data-testid="go-on"]', { timeout: 40_000 });
+    await agree(seats, s.last.n + 2);
+    assert.equal((await agree(seats)).phase, 'draw');
+    await g.leave(s.artist);
+    const button = seats[stay].locator('[data-testid="go-on"]');
+    await button.waitFor({ timeout: 40_000 });
+    assert.match(await button.textContent(), /^End the game$/);
+    await button.click();
+    await seats[stay].waitForSelector(id('dg-save'), { timeout: 15_000 });
+    assert.match(await seats[stay].textContent('[data-testid="result"]'), /The exhibition0 of 1 found/);
+    assert.equal(await seats[stay].locator('.g-drawguess .dg-frame').count(), 1, 'no empty frames');
+    assert.ok(inked(await print(seats[stay], `${id('dg-frame-0')} canvas`)) > 200);
+    await snap(seats[stay], 'four-alone');
+    await g.close();
   },
 
   async 'a refresh of either side and of both, in the middle of a line'() {
@@ -535,6 +804,9 @@ const scenarios = {
   'every size of a desk: nothing overlaps, nothing is cut off': () => everySize([[1440, 900], [2560, 1440], [1280, 720], [1024, 768], [900, 620]], [[1280, 720]], []),
   'every size of a phone: nothing overlaps, nothing is cut off, the paper stays in view above the keyboard': () => everySize([[717, 854], [768, 1024], [390, 844], [360, 640], [844, 390], [667, 375]], [[390, 844], [360, 640]], [[390, 468], [360, 388], [360, 347]]),
 
+  'three on every size of a desk': () => everySize([[1440, 900], [2560, 1440], [1280, 720], [1024, 768], [900, 620]], [[1280, 720]], [], 3),
+  'four on every size of a phone: the paper is as large as for two, also above the keyboard': () => everySize([[717, 854], [768, 1024], [390, 844], [360, 640], [844, 390], [667, 375]], [[390, 844], [360, 640]], [[390, 468], [360, 388], [360, 347]], 4),
+
   async 'fingers on a phone: the paper is drawn on, not scrolled'() {
     const p = await pair({ width: 390, height: 844, touch: true }, query({}, 'touch')), { seats } = p, now = await pick(seats, 0), { artist } = now;
     await artist.bringToFront();
@@ -580,7 +852,7 @@ const scenarios = {
     const h = await harness(query({ timer: '60' }, 'timer')), { seats } = h, now = await pick(seats, 0);
     await pen(now.artist, ring(600, 450, 200));
     for (const f of seats) assert.match(await f.textContent(id('dg-clock')), /^(1:00|5\d)$/);
-    for (const f of seats) await f.evaluate(() => { window.__skip = 56_500; });
+    await pass(seats, 56_500);
     const s = await agree(seats, 2);
     assert.deepEqual([s.last.type, s.last.how, s.wall[0].lit], ['missed', 'time', false]);
     for (const f of seats) { assert.match(await f.textContent(id('dg-stamp')), /Time is up/); await vocabulary(f); }
@@ -588,12 +860,12 @@ const scenarios = {
   },
 };
 
-/** A match with the longest words, looked at from both seats: `sizes` in every phase, `found` with one part of two found, `keyboard` with half a phone. */
-async function everySize(sizes, found, keyboard) {
+/** A match with the longest words, looked at from every seat: `sizes` in every phase, `found` with one part of two found, `keyboard` with half a phone. */
+async function everySize(sizes, found, keyboard, count = 2) {
   // The longest silly card there is among the first ones, with the longest twist name.
   let seed = '', longest = 0;
   for (let i = 0; i < 3000; i++) { const s = setup({ seed: `size${i}`, options: { drawings: '16', twists: 'always' }, startingSeat: 0 }), n = lookup(s.cards[2]).text.length; if (s.twists[0] === 'straight' && n > longest) { longest = n; seed = `size${i}`; } }
-  const p = await pair({ width: 1440, height: 900 }, query({ drawings: '16', twists: 'always', timer: '90' }, seed)), { seats } = p;
+  const p = await pair({ width: 1440, height: 900 }, query({ drawings: '16', twists: 'always', timer: '90' }, seed), { count, slow: count > 2 ? 10 : 1 }), { seats } = p, many = count > 2, tag = many ? `-of-${count}` : '', papers = {};
   const check = async (f, label) => {
     const r = await f.evaluate(() => {
       const root = document.querySelector('.g-drawguess'), home = root.getBoundingClientRect(), $ = (q) => root.querySelector(q), out = [];
@@ -606,16 +878,18 @@ async function everySize(sizes, found, keyboard) {
       const buttons = [...root.querySelectorAll('button, input')].filter((n) => shown(n) && !n.closest('.dg-talk'));
       buttons.forEach((n) => inside(n));
       for (let i = 0; i < buttons.length; i++) for (let j = i + 1; j < buttons.length; j++) if (!buttons[i].closest('.dg-form') || !buttons[j].closest('.dg-form')) apart(buttons[i], buttons[j]);
-      root.querySelectorAll('.dg-card b, .dg-act, .dg-twist b, .dg-part b, .dg-who, .dg-sign b').forEach((n) => { if (shown(n)) whole(n); });
+      root.querySelectorAll('.dg-card b, .dg-act:not(:has(.dg-votes:not([hidden]))), .dg-act-label, .dg-twist b, .dg-part b, .dg-who, .dg-sign b').forEach((n) => { if (shown(n)) whole(n); });
       root.querySelectorAll('.dg-bubble').forEach((n) => { if (shown(n) && n.clientHeight > n.clientWidth * 1.4) out.push(`"${n.textContent}" is ${n.clientWidth}x${n.clientHeight}`); });
       if (show) {
-        const frames = [...root.querySelectorAll('.dg-frame')], words = frames.flatMap((n) => [...n.querySelectorAll('.dg-plate, .dg-said')]).filter(shown);
+        const frames = [...root.querySelectorAll('.dg-frame')], words = frames.flatMap((n) => [...n.querySelectorAll('.dg-plate, .dg-said, .dg-found')]).filter(shown);
         frames.forEach((n) => { inside(n, 3); apart(n, $('[data-testid="result"]')); if (Math.abs(n.querySelector('canvas').offsetWidth - frames[0].querySelector('canvas').offsetWidth) > 1) out.push(`${name(n)} has another size`); });
         words.forEach((n) => { inside(n); if (n.scrollWidth > n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 2) out.push(`"${n.textContent}" is cut off`); });
         for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) apart(words[i], words[j]);
         root.querySelectorAll('.dg-said i:not(:first-child)').forEach((n) => { if (shown(n) && box(n).top < box(n.parentElement).bottom - 2) whole(n); }); // only the first one may be too long
         return { out, paper: 0 };
       }
+      root.querySelectorAll('.dg-found, .dg-wish').forEach((n) => { if (shown(n)) { whole(n); if (n.matches('.dg-found')) inside(n); } });
+      root.querySelectorAll('.dg-name').forEach((n) => { if (shown(n) && n.clientWidth < 30 && n.scrollWidth > n.clientWidth) out.push(`only ${n.clientWidth} px for the name "${n.textContent}"`); });
       const sign = $('.dg-sign');
       if (sign) {
         const text = sign.querySelector('b'), size = parseFloat(getComputedStyle(text).fontSize), off = box(sign).left + box(sign).width / 2 - box(paper).left - box(paper).width / 2;
@@ -634,22 +908,33 @@ async function everySize(sizes, found, keyboard) {
     assert.deepEqual(r.out, [], label);
     return r;
   };
-  const all = async (label, list = sizes) => { for (const [w, h] of list) for (const [i, f] of seats.entries()) { await f.setViewportSize({ width: w, height: h }); await f.waitForFunction(([w]) => Math.round(document.querySelector('.g-drawguess').getBoundingClientRect().width) === w, [w]); await f.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })); await still(f); const r = await check(f, `${w}x${h}, ${i ? 'guest' : 'host'}, ${label}`); if (label === 'drawing' && !i) console.log(`      ${w}x${h}: paper ${r.wide} px wide, ${r.paper}% of the screen`); if (shots) await snap(f, `${w}x${h}-${label.replace(/\W+/g, '-')}-${i}`); } };
+  const all = async (label, list = sizes) => { for (const [w, h] of list) for (const [i, f] of seats.entries()) { await f.setViewportSize({ width: w, height: h }); await f.waitForFunction(([w]) => Math.round(document.querySelector('.g-drawguess').getBoundingClientRect().width) === w, [w]); await f.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })); await still(f); const r = await check(f, `${w}x${h}, seat ${i}, ${label}`); if (label === 'drawing' && i < 2) papers[`${w}x${h}`] = [...(papers[`${w}x${h}`] ?? []), r.wide]; if (label === 'drawing' && !i) console.log(`      ${w}x${h}: paper ${r.wide} px wide, ${r.paper}% of the screen`); if (shots) await snap(f, `${w}x${h}-${label.replace(/\W+/g, '-')}-${i}${tag}`); } };
   for (const f of seats) await still(f);
   await all('choosing');
   const now = await pick(seats, 2);
   await pen(now.artist, ring(600, 450, 200));
-  for (const text of ['is that a very angry sandwich with extremely long legs, or not', 'moon', 'two words']) { await guess(now.guesser, text); }
-  await agree(seats, 4);
+  for (const [k, text] of ['is that a very angry sandwich with extremely long legs, or not', 'moon', 'two words'].entries()) { await guess(now.guessers[k % now.guessers.length], text); await agree(seats, 2 + k); }
+  if (many) for (const f of now.guessers.slice(0, -1)) { const { last } = await agree(seats); await click(f, 'dg-give-up'); await agree(seats, last.n + 1); }
   for (const f of seats) await still(f);
   await all('drawing');
+  const asked = (await agree(seats)).last.n;
   await guess(now.guesser, now.parts[0]);
-  await agree(seats, 5);
+  await agree(seats, asked + 1);
   for (const f of seats) await still(f);
   await all('one part found', found);
   // While typing on a phone the paper, the line and the last guess are visible together.
   await all('low', keyboard);
-  for (const [w, h] of keyboard) { await now.guesser.setViewportSize({ width: w, height: h }); await now.guesser.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })); const r = await check(now.guesser, `${w}x${h} with a keyboard`); console.log(`      ${w}x${h} with a keyboard: paper ${r.wide} px wide`); assert.ok(r.wide >= 240 && r.talk >= 30, JSON.stringify(r)); await snap(now.guesser, `${w}x${h}-keyboard`); }
+  for (const [w, h] of keyboard) { await now.guesser.setViewportSize({ width: w, height: h }); await now.guesser.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })); const r = await check(now.guesser, `${w}x${h} with a keyboard`); console.log(`      ${w}x${h} with a keyboard: paper ${r.wide} px wide`); papers[`${w}x${h}`] = [0, r.wide]; assert.ok(r.wide >= 240 && r.talk >= 30, JSON.stringify(r)); await snap(now.guesser, `${w}x${h}-keyboard${tag}`); }
+  if (many) { // the paper is not a pixel smaller than for two, for whoever draws and for whoever guesses
+    const two = await pair({ width: 1440, height: 900 }, query({ drawings: '16', twists: 'always', timer: '90' }, seed), { slow: 10 }), of = two.seats, wide = (f) => f.$eval(id('dg-paper'), (n) => Math.round(n.getBoundingClientRect().width));
+    const { artist, guesser } = await pick(of, 0);
+    for (const [size, mine] of Object.entries(papers)) {
+      const [width, height] = size.split('x').map(Number), theirs = [];
+      for (const f of [artist, guesser]) { await f.setViewportSize({ width, height }); await f.waitForFunction((w) => Math.round(document.querySelector('.g-drawguess').getBoundingClientRect().width) === w, width); await pause(80); theirs.push(await wide(f)); }
+      assert.deepEqual([mine[0] || theirs[0], mine[1]], theirs, `the paper at ${size}`);
+    }
+    await two.close();
+  }
   // Then the one with the long name chooses and draws.
   for (const f of seats) await f.setViewportSize({ width: 1440, height: 900 });
   await guess(now.guesser, now.parts[1]);
@@ -662,19 +947,21 @@ async function everySize(sizes, found, keyboard) {
   for (let i = 0; i < 40; i++) {
     const s = await agree(seats);
     if (s.phase === 'over') break;
-    const artist = await state(seats[s.artist]), [f, a] = s.phase === 'choose' ? [seats[s.artist], { type: 'pick', deal: artist.deal, card: i % 3 }] : [seats[1 - s.artist], { type: i % 5 ? 'guess' : 'giveup', d: s.d, text: artist.word }];
-    if (s.phase === 'draw' && s.guesses.length === 0) await f.evaluate((d) => { for (const text of ['a completely wrong idea', 'maybe a boat', 'zebra crossing']) window.__mp.api.dispatch({ type: 'guess', d, text }); }, s.d);
-    await f.evaluate((a) => window.__mp.api.dispatch(a), a);
+    const artist = await state(seats[s.artist]), guessers = seats.filter((_, k) => k !== s.artist), [f, a] = s.phase === 'choose' ? [seats[s.artist], { type: 'pick', deal: artist.deal, card: i % 3 }] : [guessers[i % guessers.length], { type: i % 5 ? 'guess' : 'giveup', d: s.d, text: artist.word }];
+    if (s.phase === 'draw' && s.guesses.length === 0) for (const [k, text] of ['a completely wrong idea', 'maybe a boat', 'zebra crossing'].entries()) await guessers[k % guessers.length].evaluate(([d, text]) => window.__mp.api.dispatch({ type: 'guess', d, text }), [s.d, text]);
+    if (a.type === 'guess' && artist.parts.length > 1 && many) await guessers[(i + 1) % guessers.length].evaluate((a) => window.__mp.api.dispatch(a), { ...a, text: artist.parts[0].text }); // two of them find it
+    for (const g of a.type === 'giveup' ? guessers : [f]) await g.evaluate((a) => window.__mp.api.dispatch(a), a);
     await agree(seats, s.last.n + 1);
   }
   for (const f of seats) { await f.bringToFront(); await f.waitForSelector(id('dg-save'), { timeout: 15000 }); }
   await pause(1000);
-  for (const [w, h] of sizes) { await seats[0].setViewportSize({ width: w, height: h }); await seats[0].bringToFront(); await pause(1000); await check(seats[0], `${w}x${h}, exhibition`); await snap(seats[0], `${w}x${h}-exhibition`); }
+  const visitor = seats.at(many ? -1 : 0);
+  for (const [w, h] of sizes) { await visitor.setViewportSize({ width: w, height: h }); await visitor.bringToFront(); await pause(1000); await check(visitor, `${w}x${h}, exhibition`); await snap(visitor, `${w}x${h}-exhibition${tag}`); }
   await p.close();
 }
 
 let failed = 0;
-const todo = Object.entries(scenarios).filter(([name]) => !only || only.some((part) => name.includes(part)));
+const todo = onlyNamed(Object.entries(scenarios), only);
 async function worker() {
   for (let next; (next = todo.shift());) {
     const [name, run] = next, at = Date.now();

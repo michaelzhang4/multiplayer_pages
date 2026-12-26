@@ -1,4 +1,4 @@
-import { LIMITS, isOver, reduce, setup, view } from './logic.js';
+import { LIMITS, away, endsWithout, isOver, reduce, setup, view } from './logic.js';
 import { mount } from './view.js';
 
 const custom = (o) => o.size === 'custom';
@@ -21,6 +21,8 @@ export default {
     { key: 'noGuess', label: 'No guessing', type: 'toggle', default: false, hint: 'Boards you can finish by logic alone. Very dense custom boards may still need luck.' },
   ],
   guide: () => import('./guide.js'),
-  logic: { setup, reduce, view, isOver },
+  logic: { setup, reduce, view, isOver, away },
+  /** The words on the button "Go on without …", if it means something else here. */
+  goOn: (state, seats) => (endsWithout(state, seats) ? 'End the game' : null),
   mount,
 };

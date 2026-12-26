@@ -7,13 +7,14 @@ function layer(id, props = {}) {
   return node;
 }
 
-/** Short message that goes away by itself. */
-export function toast(text, { tone = 'info', ms = 2800 } = {}) {
+/** Short message that goes away by itself. If one with the same `key` is still there, it says this now. */
+export function toast(text, { tone = 'info', ms = 2800, key = '' } = {}) {
   const box = layer('toasts', { role: 'status', 'aria-live': 'polite' });
-  const node = el('div', { class: 'toast', dataset: { tone }, 'data-testid': 'toast' }, String(text));
-  while (box.children.length >= 3) box.firstChild.remove();
-  box.append(node);
-  setTimeout(() => { node.classList.add('leaving'); setTimeout(() => node.remove(), 220); }, ms);
+  const node = (key && [...box.children].find((n) => n.dataset.key === key && !n.classList.contains('leaving'))) || el('div', { class: 'toast', dataset: { tone, key }, 'data-testid': 'toast' });
+  node.textContent = String(text);
+  if (!node.isConnected) { while (box.children.length >= 3) box.firstChild.remove(); box.append(node); }
+  clearTimeout(node.goes);
+  node.goes = setTimeout(() => { node.classList.add('leaving'); setTimeout(() => node.remove(), 220); }, ms);
 }
 
 /**
@@ -56,9 +57,10 @@ export function modal({ title, body = null, actions = [{ label: 'Close', value: 
 /**
  * End-of-game panel. A game that has an element with `data-result-dock` gets the panel in there, next to its final board,
  * so nothing is covered. Everywhere else it floats, and can be folded away to look at the board and brought back.
+ * @param {number} o.seats  so many lamps burn above it, one for everybody who played
  * @returns {{ set(result): void, remove(): void }}
  */
-export function resultPanel(host, { onAgain, onNext, onChange }) {
+export function resultPanel(host, { onAgain, onNext, onChange, seats = 2 }) {
   const title = el('h2', { 'data-testid': 'result-title' });
   const subtitle = el('p', { class: 'result-sub' });
   const again = el('button', { type: 'button', class: 'btn btn--primary', 'data-testid': 'play-again', onclick: onAgain }, 'Play again');
@@ -67,7 +69,7 @@ export function resultPanel(host, { onAgain, onNext, onChange }) {
   const actions = el('div', { class: 'result-actions' }, again, next,
     el('button', { type: 'button', class: 'btn', 'data-testid': 'change-game', onclick: onChange }, 'Change game'),
     el('button', { type: 'button', class: 'btn btn--ghost', 'data-testid': 'view-board', onclick: () => fold(true) }, 'View board'));
-  const panel = el('section', { class: 'result panel', 'data-testid': 'result', 'aria-live': 'polite' }, el('div', { class: 'result-lamps', 'aria-hidden': 'true' }), title, subtitle, actions);
+  const panel = el('section', { class: 'result panel', 'data-testid': 'result', 'aria-live': 'polite' }, el('div', { class: 'result-lamps', 'aria-hidden': 'true' }, Array.from({ length: seats }, (_, i) => el('i', { style: `--c: var(--p${i})` }))), title, subtitle, actions);
   const pill = el('button', { type: 'button', class: 'btn result-pill', 'data-testid': 'show-result', hidden: true, onclick: () => fold(false) });
   const dock = host.querySelector('[data-result-dock]');
   const wrap = el('div', { class: `result-wrap${dock ? ' is-docked' : ''}` }, panel, pill);

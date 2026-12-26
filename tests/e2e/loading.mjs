@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 
 const server = await startServer(0), base = `http://localhost:${server.address().port}/index.html?net=local&debug=1`;
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -61,11 +62,32 @@ const checks = {
     assert.equal(await links(r.host, 'hanabi'), 1);
     await r.close();
   },
+  async 'just after a release: an older file of the connection in the cache. The page fetches everything again, once'() {
+    const context = await browser.newContext(), page = await context.newPage(), message = page.getByText('The connection could not start');
+    let old = 1, asked = 0, loads = 0;
+    page.on('load', () => { loads++; });
+    await page.route((url) => url.pathname.endsWith('/net/local.js'), (route) => (++asked > old ? route.continue() : route.fulfill({ contentType: 'text/javascript', body: 'export const createConnection = null;' })));
+    await page.goto(`${base}#r=olderfiles`);
+    await page.getByTestId('copy-link').waitFor({ timeout: 15000 });
+    assert.equal(loads, 2);
+    // If that does not help, it says so and does not go round in circles.
+    old = Infinity; loads = 0;
+    await page.goto('about:blank');
+    await page.goto(`${base}#r=olderfiles`);
+    await message.waitFor({ timeout: 15000 });
+    await page.waitForTimeout(1500);
+    assert.equal(loads, 3, 'the empty page, this one, and once again');
+    await page.getByTestId('retry').click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="retry"]'));
+    await message.waitFor({ timeout: 15000 });
+    old = 0;
+    await page.getByTestId('retry').click();
+    await page.getByTestId('copy-link').waitFor({ timeout: 15000 });
+    await context.close();
+  },
 };
 
-const wanted = process.argv.slice(2);
-for (const [name, run] of Object.entries(checks)) {
-  if (wanted.length && !wanted.some((f) => name.includes(f))) continue;
+for (const [name, run] of onlyNamed(Object.entries(checks), process.argv.slice(2))) {
   const at = Date.now();
   try { await run(); console.log(`PASS  ${name}  (${Date.now() - at} ms)`); } catch (err) { failed++; console.log(`FAIL  ${name}\n      ${String(err.stack ?? err).split('\n').slice(0, 14).join('\n      ')}`); }
 }

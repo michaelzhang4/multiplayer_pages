@@ -10,7 +10,9 @@ const CSS = `
 .mpo-ink path.mpo-gone { opacity: 0; transition: opacity .13s linear; }
 .mpo-0 { --c: var(--mpo-c0); --c-ink: var(--mpo-i0); }
 .mpo-1 { --c: var(--mpo-c1); --c-ink: var(--mpo-i1); }
-.mpo-ink .mpo-0, .mpo-ink .mpo-1 { fill: var(--c); }
+.mpo-2 { --c: var(--mpo-c2); --c-ink: var(--mpo-i2); }
+.mpo-3 { --c: var(--mpo-c3); --c-ink: var(--mpo-i3); }
+.mpo-ink path { fill: var(--c); }
 
 .mpo-cursor { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; visibility: hidden;
   transition: opacity .25s linear, visibility 0s .25s; }

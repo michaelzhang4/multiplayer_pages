@@ -1,0 +1,11 @@
+.g-_cards { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 24px; }
+.g-_cards .status { margin: 0; padding: 0 8px; font: 600 1.25rem/1.3 var(--font-display); text-align: center; overflow-wrap: anywhere; }
+.g-_cards .spots { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.g-_cards .spot { display: grid; justify-items: center; gap: 4px; width: min(40vw, 150px); padding: 10px 6px; border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: var(--radius); background: var(--surface); }
+.g-_cards .player { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.g-_cards .played { font: 700 2.25rem/1.2 var(--font-display); }
+.g-_cards .played[data-win="true"] { text-decoration: underline; color: var(--c); }
+.g-_cards .points { color: var(--muted); font-size: .875rem; }
+.g-_cards .hand { display: flex; gap: 8px; min-height: 84px; }
+.g-_cards .card { width: 60px; height: 84px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font: 700 1.75rem/1 var(--font-display); cursor: pointer; }
+.g-_cards .card:disabled { opacity: .5; cursor: default; }

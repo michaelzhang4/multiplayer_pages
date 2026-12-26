@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { BONUSES, JELLY, METALS, PRECIOUS } from '../../js/games/metals/logic.js';
 import { KINDS, botMove } from '../unit/metals-bot.mjs';
 
@@ -14,7 +15,6 @@ if (shots) await mkdir(shots, { recursive: true });
 const server = await startServer(PORT);
 const browser = await chromium.launch({ channel: 'chrome', headless: !flag('headed') });
 const problems = [], started = Date.now(), wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const part = async (name, run) => { if (!wanted.length || wanted.includes(name)) await run(); };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (text) => console.log(`ok  ${text}  (${Math.round((Date.now() - started) / 1000)} s)`);
 const TABLE = '.g-metals .mm-slot[data-card]:not([data-card=""])';
@@ -503,7 +503,7 @@ async function checkSize(size) {
 }
 
 try {
-  await Promise.all([part('movement', movement), part('match', match), part('sizes', sizes)]); // mostly waiting, so side by side
+  await Promise.all(onlyNamed(Object.entries({ movement, match, sizes }), wanted, { whole: true }).map(([, run]) => run())); // mostly waiting, so side by side
   assert.deepEqual(problems, []);
   console.log('metals e2e passed');
 } finally {

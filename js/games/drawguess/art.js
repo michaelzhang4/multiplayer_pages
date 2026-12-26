@@ -71,17 +71,17 @@ export const splat = (i, fill) => `<svg viewBox="0 0 100 100" aria-hidden="true"
 // ---------------------------------------------------------------- the attic, drawn to measure
 
 /**
- * A sagging cable with bulbs in amber and both player colours, lowest at `cx`.
+ * A sagging cable with bulbs in amber and everybody's colours, lowest at `cx`.
  * With a sign hanging there (`hole`: half its width) no bulb hangs behind it, and those beside it can burn brighter.
  */
-export function lights(w, y, sag, gap, cx = w / 2, hole = 0) {
+export function lights(w, y, sag, gap, cx = w / 2, hole = 0, seats = 2) {
   const span = w / Math.max(1, Math.round(w / 420)), from = cx - span / 2 - Math.ceil((cx - span / 2) / span - 0.001) * span, each = Math.round(span / gap);
-  const colour = ['#ffc65c', 'var(--p0)', '#ffc65c', 'var(--p1)'];
+  const colour = Array.from({ length: seats }, (_, i) => ['#ffc65c', `var(--p${i})`]).flat();
   let cable = `M${r1(from)} ${r1(y)}`, bulbs = '', bright = '', n = 0;
   for (let left = from; left < w; left += span) {
     cable += `Q${r1(left + span / 2)} ${r1(y + sag * 2)} ${r1(left + span)} ${r1(y)}`;
     for (let i = 0; i < each; i++) {
-      const t = (i + 0.5) / each, x = r1(left + t * span), by = y + 4 * sag * t * (1 - t), c = colour[n++ % 4], away = Math.abs(x - cx);
+      const t = (i + 0.5) / each, x = r1(left + t * span), by = y + 4 * sag * t * (1 - t), c = colour[n++ % colour.length], away = Math.abs(x - cx);
       if (away < hole || x < -12 || x > w + 12) continue;
       bulbs += `<circle cx="${x}" cy="${r1(by + 8)}" r="11" fill="${c}" opacity=".16"/><path d="M${x} ${r1(by)}v3" stroke="#0c0e16" stroke-width="4"/><circle cx="${x}" cy="${r1(by + 7.500)}" r="4.600" fill="${c}"/>`;
       if (hole && away < hole + gap * 2.2) bright += `<circle cx="${x}" cy="${r1(by + 8)}" r="28" fill="${c}" opacity=".2"/><circle cx="${x}" cy="${r1(by + 8)}" r="16" fill="${c}" opacity=".5"/><circle cx="${x}" cy="${r1(by + 7.500)}" r="6" fill="#fff6dc"/>`;
@@ -132,8 +132,8 @@ export const VISITOR = {
 };
 const cat = '<path d="M-26 0c-4-30 6-48 16-54-6-8-6-18-3-24l-3-16 11 7h10l11-7-3 16c3 6 3 16-3 24 10 6 20 24 16 54z"/><path d="M24-4c16 2 22-10 16-22" fill="none" stroke="#171227" stroke-width="9" stroke-linecap="round"/>';
 
-/** @param {{ w: number, h: number, wide: boolean, paper: { x: number, y: number, w: number, h: number }, cable: { x: number, y: number, sag: number, hole: number }, shelf: number, talk?: { x: number, w: number, h: number } | null }} g */
-export function atticSVG({ w, h, wide, paper: p, cable, shelf, talk = null }) {
+/** @param {{ w: number, h: number, seats?: number, wide: boolean, paper: { x: number, y: number, w: number, h: number }, cable: { x: number, y: number, sag: number, hole: number }, shelf: number, talk?: { x: number, w: number, h: number } | null }} g */
+export function atticSVG({ w, h, seats = 2, wide, paper: p, cable, shelf, talk = null }) {
   const cx = p.x + p.w / 2, floor = wide ? Math.min(h - 26, shelf + 30) : h + 10, bottom = p.y + p.h;
   const beam = (flip) => {
     const x = (v) => r1(flip ? w - v : v), a = Math.min(w * 0.17, 270), b = Math.min(h * 0.34, 300);
@@ -153,7 +153,7 @@ export function atticSVG({ w, h, wide, paper: p, cable, shelf, talk = null }) {
     <rect width="${w}" height="${h}" fill="url(#dg-dusk)"/>
     ${wide && talk && talk.w > 170 && h > 560 ? moonWindow(talk.x + talk.w / 2 + 6, floor - Math.min(96, h * 0.1), Math.min(178, talk.w * 0.66, h * 0.24)) : ''}
     <rect width="${w}" height="${h}" fill="url(#dg-glow)"/>
-    ${cable.y > 4 ? lights(w, 0, 9, 44) : ''}${lights(w, cable.y, cable.sag, wide ? 58 : 44, cable.x, cable.hole)}
+    ${cable.y > 4 ? lights(w, 0, 9, 44, w / 2, 0, seats) : ''}${lights(w, cable.y, cable.sag, wide ? 58 : 44, cable.x, cable.hole, seats)}
     ${wide ? `<path d="M0 ${floor}h${w}V${h}H0z" fill="#2a1f1d"/><path d="M0 ${floor}h${w}" stroke="#46332c" stroke-width="3"/>
     <g opacity=".9"><g transform="translate(${r1(p.x - 62)} ${floor + 2}) scale(1.100 .3)"><path d="${SPLATS[0]}" fill="var(--p0)"/></g><g transform="translate(${r1(p.x + p.w - 30)} ${floor}) scale(1 .28)"><path d="${SPLATS[1]}" fill="var(--p1)"/></g></g>
     ${leg(-1)}${leg(1)}` : ''}
@@ -161,10 +161,10 @@ export function atticSVG({ w, h, wide, paper: p, cable, shelf, talk = null }) {
 }
 
 /** The gallery at the end: the same wall with all lamps on. `side`: room beside the panel at the bottom, for visitors. */
-export function gallerySVG(w, h, side = 0) {
+export function gallerySVG(w, h, side = 0, seats = 2) {
   const k = Math.min(1, h / 900) * Math.min(1, side / 300), at = (x, kind, size = 1) => `<g transform="translate(${r1(x)} ${h + 4}) scale(${(k * size).toFixed(3)})">${kind}</g>`;
   const people = side < 190 ? '' : `<g fill="#171227" stroke="#171227" stroke-width="2">${at(side * 0.3, VISITOR.bun)}${at(side * 0.68, VISITOR.cap, 0.95)}${at(w - side * 0.34, VISITOR.beret)}${at(w - side * 0.76, cat, 0.9)}</g>`;
   return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">
     <defs><radialGradient id="dg-warm" cx=".5" cy=".36" r=".75"><stop offset="0" stop-color="#ffb84d" stop-opacity=".4"/><stop offset=".6" stop-color="#ff9d3c" stop-opacity=".16"/><stop offset="1" stop-color="#100c1c" stop-opacity=".3"/></radialGradient></defs>
-    ${planks(w, h, w > 860 ? 86 : 62)}<rect width="${w}" height="${h}" fill="url(#dg-warm)"/>${lights(w, 2, w > 860 ? 17 : 9, w > 860 ? 58 : 44)}${people}</svg>`;
+    ${planks(w, h, w > 860 ? 86 : 62)}<rect width="${w}" height="${h}" fill="url(#dg-warm)"/>${lights(w, 2, w > 860 ? 17 : 9, w > 860 ? 58 : 44, w / 2, 0, seats)}${people}</svg>`;
 }

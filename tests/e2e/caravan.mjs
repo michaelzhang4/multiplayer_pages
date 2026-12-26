@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { playGame, presses, think } from '../../dev/caravan-bots.mjs';
 import { createRng } from '../../js/core/rng.js';
 import { CARDS, FIRST, ORDERS, SPICES, goods, pieces, tally } from '../../js/games/caravan/cards.js';
@@ -741,8 +742,9 @@ function scenes(seats) {
 }
 
 async function sizes() {
-  const only = flag('only')?.split('=')[1].split(','), screens = SIZES.filter((s) => !only || only.includes(s.slice(0, 2).join('x'))), many = flag('seats')?.split('=')[1]; // for a closer look: --only=360x592,1280x672 --seats=2
-  for (const seats of [2, 3, 4].filter((n) => !many || many.includes(n))) {
+  const asked = (name, all) => onlyNamed(all, flag(name)?.split('=')[1].split(',') ?? [], { whole: true }).map(([, x]) => x); // for a closer look: --only=360x592,1280x672 --seats=2
+  const screens = asked('only', SIZES.map((s) => [s.slice(0, 2).join('x'), s])), tables = asked('seats', [2, 3, 4].map((n) => [`${n}`, n]));
+  for (const seats of tables) {
     const g = await bench({ seats, show: [0], calm: true, query: '&names=Ana,Maximiliana Rose,Cem,Ben' }), { root } = g.seats[0], all = scenes(seats), bad = [];
     const client = await g.page.context().newCDPSession(g.page);
     for (const [width, height, edge = 0] of screens) {
@@ -825,10 +827,8 @@ const PARTS = {
   }),
   bench: many, moves, keys, calm, sizes, hostile,
 };
-for (const name of wanted) assert.ok(PARTS[name], `no such part: ${name}`);
 let failed = 0;
-for (const [name, run] of Object.entries(PARTS)) {
-  if (wanted.length && !wanted.includes(name)) continue;
+for (const [name, run] of onlyNamed(Object.entries(PARTS), wanted, { whole: true })) {
   try { await run(); } catch (err) { failed++; console.log(`FAIL  ${name}: ${err.stack ?? err}`); if (shots) await latest?.screenshot({ path: `${shots}/failed-${name}.png` }).catch(() => {}); }
 }
 await browser.close();

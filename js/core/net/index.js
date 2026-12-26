@@ -1,3 +1,4 @@
+// Not used any more since a room is for four, and here for one release only, like js/core/copies.js: old pages in the cache still ask for it.
 // createTransport(): one reliable channel to one partner. See ARCHITECTURE.md, "Transport".
 //   auto   direct WebRTC when possible, encrypted public relay otherwise (switches on the fly)
 //   p2p    direct only (tests)      relay  relay only (tests)      local  two tabs of one browser (development)

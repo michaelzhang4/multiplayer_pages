@@ -22,6 +22,12 @@ export function getProfile() {
   return profile;
 }
 
+/** The same for the room: without a colour or flag nobody has picked, any will do. */
+export function getWish() {
+  const { name, color, flag } = getProfile();
+  return { name, color: chosen.color ? color : null, flag: chosen.flag ? flag : null };
+}
+
 /** Show the colour and flag the room assigned, unless this person picked their own. Returns true if something changed. */
 export function adoptAssigned({ color, flag }) {
   const p = getProfile();

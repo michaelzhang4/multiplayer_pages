@@ -124,7 +124,7 @@ const cell = (x, y, w, id, more = '') => `${sheet(x, y, w, TWISTED[id])}${more}$
 export default [
   {
     title: 'Fill the wall',
-    text: 'Take turns: one draws, the other guesses. Every drawing goes up on the wall, and finding the word switches on its lamp.',
+    text: 'Take turns: one draws, everybody else guesses. Every drawing goes up on the wall, and finding the word switches on its lamp.',
     art: () => room(`
       <path d="M58 170 40 274M178 170l18 104" stroke="#8a5a3a" stroke-width="13"/>${sheet(20, 40, 196, HALF, { tapes: true })}${pen(166, 150, ANA)}
       ${framed(268, 44, 90, SUN, { wood: 1 })}${framed(376, 44, 90, HOUSE, { wood: 2 })}${framed(268, 156, 90, PENGUIN)}${framed(376, 156, 90, '')}
@@ -138,14 +138,14 @@ export default [
   },
   {
     title: 'Type your guesses',
-    text: 'Type what you see and press Enter. Small typos and other names for it count, and Give up shows the word.',
+    text: 'Type what you see and press Enter. Small typos and other names for it count, and Give up shows the word once everybody guessing wants it.',
     art: () => room(`${sheet(16, 32, 206, PENGUIN)}${button(330, 218, 132, ICONS.giveup, 'Give up')}
       <rect x="12" y="208" width="232" height="46" rx="23" fill="${PAPER}" stroke="${BEN}" stroke-width="4"/>${text(34, 238, 'pengiun', { anchor: 'start', size: 20 })}<path d="M118 219v24" stroke="${INK}" stroke-width="2.500"/><circle cx="221" cy="231" r="17" fill="${BEN}"/>${icon(ICONS.send, 210, 220, 22, 24, `color="${INK}"`)}
       ${bubble(276, 36, 100, 'a duck?')}${bubble(276, 86, 116, 'my uncle')}${bubble(286, 140, 118, 'pengiun', { lit: true })}${arrow(256, 224, 330, 192, { bend: 0.3 })}`, glow(118, 110, 180, 0.45)),
   },
   {
     title: 'Tick and flame',
-    text: 'The artist can accept a guess with the tick. The flame makes a good one glow for both of you.',
+    text: 'The artist can accept a guess with the tick. The flame makes a good one glow for everybody.',
     art: () => room(`${ticket(186, 28, [['penguin', 108, false]])}
       ${bubble(20, 104, 124, 'snow bird')}${tickButton(170, 123)}${flameButton(217, 123)}${arrow(252, 123, 304, 123)}${bubble(334, 104, 124, 'snow bird', { lit: true })}${pointer(173, 130)}
       ${bubble(20, 196, 124, 'my uncle')}${tickButton(170, 215)}${flameButton(217, 215, true)}${arrow(252, 215, 304, 215)}${bubble(334, 196, 124, 'my uncle', { hot: true })}${pointer(220, 222)}`, glow(240, 60, 150, 0.4)),
@@ -164,7 +164,7 @@ export default [
   },
   {
     title: 'More twists',
-    text: 'Blindfold: the artist sees nothing until the end. Upside down: only the guesser sees it that way.',
+    text: 'Blindfold: the artist sees nothing until the end. Upside down: only those who guess see it that way.',
     art: () => {
       const cover = `<svg x="0" y="0" width="120" height="90" viewBox="0 0 400 300" style="width:120px;height:90px">${bare(BLINDFOLD)}</svg>`;
       const pair = (x, a, b, turn, name) => `${sheet(x, 20, 100, a)}${sheet(x + 116, 20, 100, b, { turn })}${pen(x + 66, 68, ANA, 34)}${asking(x + 188, 72)}${arrow(x + 93, 57, x + 124, 57)}${label(x + 108, 118, name, { size: 19 })}`;

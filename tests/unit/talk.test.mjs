@@ -1,4 +1,4 @@
-// Reactions, stickers and chat between two pages: real streams over a link with virtual time, which refuses packets that are too large for a relay.
+// Reactions, stickers and chat between two to four pages: real streams over links with virtual time, which refuse packets that are too large for a relay.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -12,54 +12,75 @@ const breathe = async () => { for (let i = 0; i < 8; i++) await null; };
 
 function memory() {
   const map = new Map();
-  return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => { map.set(k, String(v)); }, removeItem: (k) => { map.delete(k); } };
+  const store = { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => { map.set(k, String(v)); }, removeItem: (k) => { map.delete(k); } };
+  // Object.keys() gives the keys, as in a browser.
+  return new Proxy(store, { ownKeys: () => [...map.keys()], getOwnPropertyDescriptor: (_, k) => (map.has(k) ? { enumerable: true, configurable: true, value: map.get(k) } : undefined), get: (o, k) => (k === 'map' ? map : o[k]) });
 }
 
-function world({ lag = 60, limit = PACKET, stores = [memory(), memory()] } = {}) {
+const NAMES = ['Ana', 'Ben', 'Cem', 'Dia'];
+
+/** `people` pages, each with a link to each other one. Whoever is not `here` has no page open. */
+function world({ people = 2, lag = 60, limit = PACKET, stores = NAMES.map(memory) } = {}) {
   let time = 1000, order = 0, timers = [];
   const later = (fn, ms) => { const t = { at: time + ms, order: order++, fn }; timers.push(t); return t; };
   const cancel = (t) => { timers = timers.filter((x) => x !== t); };
+  const all = [...Array(people).keys()], here = new Set(), gone = new Set(), streams = new Map(); // "from to" -> stream
   const w = { up: false, lose: () => false, packets: [], told: [], stores, get time() { return time; } };
 
-  function page(seat, room = 'r1') {
-    const subs = {}, side = { seen: [], news: 0, chats: 0 };
+  function page(place, room = 'r1') {
+    const subs = {}, side = { place, seen: [], news: 0, chats: 0 };
     side.session = {
-      seat, other: 1 - seat, room, players: [{ seat: 0, name: 'Ana' }, { seat: 1, name: 'Ben' }], partnerOnline: false,
+      place, room, pid: `p${place}`,
+      get people() { return NAMES.map((name, i) => (i < people && (i === place || w.met) ? { place: i, name, me: i === place, connected: i === place || linked(place, i), left: gone.has(i) } : null)); },
+      get partnerOnline() { return all.some((i) => i !== place && linked(place, i)); },
       on(type, fn) { (subs[type] ??= new Set()).add(fn); return () => subs[type].delete(fn); },
-      tell(k, p) { w.told.push({ seat, k, p }); if (w.up) side.stream.send({ k, p }); },
+      tell(k, p, to) {
+        w.told.push({ place, k, p, to });
+        for (const i of to === undefined ? all : [to]) if (i !== place && linked(place, i)) streams.get(`${place} ${i}`)?.send({ k, p });
+      },
     };
     side.fire = (type, ...v) => { for (const fn of [...(subs[type] ?? [])]) fn(...v); };
     side.listeners = () => Object.values(subs).reduce((n, s) => n + s.size, 0);
-    side.talk = createTalk({ session: side.session, storage: stores[seat], clock: () => time, later, cancel });
+    side.talk = createTalk({ session: side.session, storage: stores[place], clock: () => time, later, cancel });
     side.talk.on('react', (e) => side.seen.push(e));
     side.talk.on('sticker', (e) => side.seen.push(e));
     side.talk.on('chat', ({ news }) => { side.chats++; side.news += news; });
-    side.got = () => side.seen.filter((e) => e.seat !== seat);
+    side.got = () => side.seen.filter((e) => e.place !== place);
     return side;
   }
-  const pages = w.pages = [page(0), page(1)];
+  const linked = (a, b) => w.up && here.has(a) && here.has(b);
+  const pages = w.pages = all.map((i) => page(i));
 
-  /** New streams, as after each opening of a page. */
-  w.meet = () => {
-    w.up = true;
-    for (const seat of [0, 1]) {
-      pages[seat].stream?.close();
-      const stream = pages[seat].stream = createStream({
+  function connect(a, b) {
+    for (const [from, to] of [[a, b], [b, a]]) {
+      const key = `${from} ${to}`;
+      streams.get(key)?.close();
+      const stream = createStream({
         rto: () => 600, now: () => time, setTimer: later, clearTimer: cancel,
-        deliver: (m) => pages[seat].fire('tell', m.k, m.p),
+        deliver: (m) => pages[from].fire('tell', m.k, m.p, to),
         transmit(packet) {
-          w.packets.push({ seat, at: time, size: packet.length });
-          if (!w.up || packet.length > limit || w.lose(packet, seat)) return;
-          const m = JSON.parse(packet), to = pages[1 - seat].stream;
-          later(() => { if (pages[seat].stream === stream && pages[1 - seat].stream === to) { if (m.t === 'a') to.onAck(m.a, !!m.g); else to.onData(m); } }, lag);
+          w.packets.push({ place: from, at: time, size: packet.length });
+          if (!linked(from, to) || packet.length > limit || w.lose(packet, from, to)) return;
+          const m = JSON.parse(packet), other = streams.get(`${to} ${from}`);
+          later(() => { if (streams.get(key) === stream && streams.get(`${to} ${from}`) === other) { if (m.t === 'a') other.onAck(m.a, !!m.g); else other.onData(m); } }, lag);
         },
       });
+      streams.set(key, stream);
     }
+  }
+  /** These people have opened a page: new streams, and everybody hears of everybody who is new. */
+  w.meet = (...who) => {
+    const fresh = who.length ? who : all;
+    w.met = true;
+    for (const i of fresh) { here.add(i); gone.delete(i); }
     w.online(true);
-    for (const p of pages) p.fire('joined');
+    for (const a of here) for (const b of here) if (a < b && (fresh.includes(a) || fresh.includes(b))) connect(a, b);
+    for (const a of here) for (const b of here) if (a !== b && (fresh.includes(a) || fresh.includes(b))) pages[a].fire('joined', { place: b, name: NAMES[b] });
   };
-  w.online = (on) => { w.up = on; for (const p of pages) { p.session.partnerOnline = on; p.fire('status'); } };
-  w.reload = (seat, room) => { pages[seat].talk.close(); pages[seat].stream?.close(); pages[seat] = page(seat, room); };
+  w.online = (on) => { w.up = on; for (const p of pages) p.fire('status'); };
+  w.away = (place) => { here.delete(place); for (const p of pages) p.fire('players'); };
+  w.leave = (place) => { here.delete(place); gone.add(place); for (const p of pages) if (p.place !== place) { p.fire('left', { place, name: NAMES[place] }); p.fire('players'); } };
+  w.reload = (place, room) => { pages[place].talk.close(); for (const [key, s] of streams) if (key.split(' ').includes(String(place))) s.close(); pages[place] = page(place, room); };
   w.run = async (ms) => {
     const end = time + ms;
     for (;;) {
@@ -72,7 +93,7 @@ function world({ lag = 60, limit = PACKET, stores = [memory(), memory()] } = {})
     }
     time = end;
   };
-  w.count = (k, seat) => w.told.filter((m) => m.k === k && (seat === undefined || m.seat === seat)).length;
+  w.count = (k, place) => w.told.filter((m) => m.k === k && (place === undefined || m.place === place)).length;
   return w;
 }
 
@@ -89,8 +110,8 @@ test('a reaction shows on both sides, and only an emoji is one', async () => {
   ana.talk.react('😛');
   ana.talk.react('<b>'); ana.talk.react('hello');
   await w.run(200);
-  assert.deepEqual(ana.seen, [{ seat: 0, emoji: '😛' }]);
-  assert.deepEqual(ben.seen, [{ seat: 0, emoji: '😛' }]);
+  assert.deepEqual(ana.seen, [{ place: 0, emoji: '😛' }]);
+  assert.deepEqual(ben.seen, [{ place: 0, emoji: '😛' }]);
   for (const p of ['<img src=x>', 'text', '😛😛', '', null, 3, {}, ['😛'], '😛'.repeat(9999)]) ana.session.tell('react', p);
   for (const k of ['__proto__', 'constructor', 'toString', 'nothing', '']) ana.session.tell(k, { id: 'abcd' });
   await w.run(200);
@@ -107,7 +128,7 @@ test('a sticker of the largest size arrives whole through a relay, one small pie
   const from = w.time;
   ana.talk.sticker(big);
   while (!ben.seen.length && w.time - from < 60_000) await w.run(100);
-  assert.deepEqual(ben.got(), [{ seat: 0, url: dataUrl(big), moving: true }]);
+  assert.deepEqual(ben.got(), [{ place: 0, url: dataUrl(big), moving: true }]);
   assert.ok(w.time - from < 8000, `took ${w.time - from} ms`);
   const sizes = w.packets.map((p) => p.size);
   assert.ok(Math.max(...sizes) < PIECE + 400, `largest packet: ${Math.max(...sizes)}`);
@@ -208,7 +229,7 @@ test('what is not a picture within the limits is not shown, whatever it says it 
     ana.session.tell('sticker', { id, size });
     await w.run(200);
     for (let k = 0; k < 60; k++) {
-      const asks = w.told.slice(asked).filter((m) => m.seat === 1 && m.k === 'ask' && m.p.id === id);
+      const asks = w.told.slice(asked).filter((m) => m.place === 1 && m.k === 'ask' && m.p.id === id);
       if (!asks[k]) break;
       ana.session.tell('piece', { id, i: asks[k].p.i, s: data.slice(asks[k].p.i * step, (asks[k].p.i + 1) * step) });
       await w.run(150);
@@ -236,7 +257,7 @@ test('what is not a picture within the limits is not shown, whatever it says it 
   assert.equal(w.count('ask', 1), asks);
 
   await claim('fine', b64(small().bytes));
-  assert.deepEqual(ben.got(), [{ seat: 0, url: dataUrl(small()), moving: true }], 'and after all that an honest one still arrives');
+  assert.deepEqual(ben.got(), [{ place: 0, url: dataUrl(small()), moving: true }], 'and after all that an honest one still arrives');
 });
 
 test('a sticker is stored as it was read, not as it was sent', async () => {
@@ -244,7 +265,7 @@ test('a sticker is stored as it was read, not as it was sent', async () => {
   w.meet();
   ana.talk.sticker({ id: 'photo', type: 'text/html', bytes: raw, moving: true }); // a page that does not clean its pictures, and lies
   await w.run(1000);
-  assert.deepEqual(ben.got(), [{ seat: 0, url: dataUrl(readPicture(raw)), moving: false }]);
+  assert.deepEqual(ben.got(), [{ place: 0, url: dataUrl(readPicture(raw)), moving: false }]);
   assert.ok(raw.length > readPicture(raw).bytes.length);
 });
 
@@ -276,10 +297,10 @@ test('messages arrive in order, are confirmed, and count as new until they were 
   const w = world(), [ana, ben] = w.pages;
   w.meet();
   ana.talk.say('  Hello\n there  '); ana.talk.say('😛'); ana.talk.say(' \u200b ');
-  assert.deepEqual(ana.talk.log.map((m) => [m.text, m.seat, m.sent]), [['Hello there', 0, false], ['😛', 0, false]]);
+  assert.deepEqual(ana.talk.log.map((m) => [m.text, m.mine, m.sent]), [['Hello there', true, false], ['😛', true, false]]);
   await w.run(1000);
   assert.deepEqual(chat(ben), ['Hello there', '😛']);
-  assert.ok(ben.talk.log.every((m) => m.seat === 0 && m.name === 'Ana'));
+  assert.ok(ben.talk.log.every((m) => m.place === 0 && !m.mine && m.name === 'Ana'));
   assert.ok(ana.talk.log.every((m) => m.sent));
   assert.deepEqual([ben.talk.unread, ben.news, ana.talk.unread, ana.news], [2, 2, 0, 0]);
   ben.talk.read();
@@ -316,7 +337,7 @@ test('a page that closes before the message arrives: it was not sent, and comes 
   assert.deepEqual([chat(w.pages[1]), ana.talk.log[0].sent], [['Lost on the way'], true]);
 
   // Now it arrives, and only the word that it did gets lost: it comes again and is recognised.
-  w.lose = (packet, seat) => seat === 1;
+  w.lose = (packet, from) => from === 1;
   ana.talk.say('Twice'); await w.run(300);
   assert.deepEqual(chat(w.pages[1]), ['Lost on the way', 'Twice']);
   assert.equal(ana.talk.log[1].sent, false);
@@ -339,11 +360,24 @@ test('the conversation survives a refresh of both pages and ends with the room',
   assert.deepEqual(w.pages.map(chat), [['One', 'Two', 'Three'], ['One', 'Two', 'Three']]);
   assert.equal(w.pages[1].talk.unread, 2);
 
-  assert.deepEqual([...w.stores[0].map.keys()], ['mp:chat:0']);
+  assert.deepEqual([...w.stores[0].map.keys()], ['mp:chat:p0']);
   w.pages[0].talk.forget();
   assert.deepEqual([w.pages[0].talk.log, w.pages[0].talk.unread, w.stores[0].map.size], [[], 0, 0]);
   w.reload(1, 'another-room');
   assert.deepEqual([chat(w.pages[1]), w.stores[1].map.size], [[], 0], 'another room does not see it, and nothing stays');
+});
+
+test('"I am Ann": the conversation of this tab goes with her, and is there after a refresh', async () => {
+  const w = world();
+  w.meet();
+  w.pages[0].talk.say('One'); await w.run(500);
+  w.pages[0].session.pid = 'ann'; w.pages[0].fire('identity', 'ann');
+  assert.deepEqual([...w.stores[0].map.keys()], ['mp:chat:ann']);
+  w.pages[0].talk.say('Two'); await w.run(500);
+  w.reload(0); // as it was in this tab until now: another name, another conversation
+  assert.deepEqual(chat(w.pages[0]), []);
+  w.pages[0].talk.close();
+  assert.deepEqual(createTalk({ session: { ...w.pages[0].session, pid: 'ann' }, storage: w.stores[0], clock: () => 0, later: () => 0, cancel() {} }).log.map((m) => m.text), ['One', 'Two']);
 });
 
 test('hostile messages', async () => {
@@ -356,7 +390,7 @@ test('hostile messages', async () => {
   ana.session.tell('chat', { id: 'same', text: 'First' }); ana.session.tell('chat', { id: 'same', text: 'Another with the same name' }); ana.session.tell('chat', { id: 'long', text: 'x'.repeat(100_000), seat: 1, sent: true, name: 'Ben' });
   await w.run(500);
   assert.deepEqual(chat(ben), ['First', 'x'.repeat(TEXT_MAX)]);
-  assert.ok(ben.talk.log.every((m) => m.seat === 0 && m.name === 'Ana'), 'nobody writes in my name');
+  assert.ok(ben.talk.log.every((m) => m.place === 0 && !m.mine && m.name === 'Ana'), 'nobody writes in my name');
   ben.talk.say('Mine');
   ana.session.tell('got', ['something else']); await w.run(20);
   assert.equal(ben.talk.log.at(-1).sent, false);
@@ -374,7 +408,7 @@ test('a flood of messages: the last 200 stay, and it is painted and stored a few
   assert.ok(ben.talk.log.at(-1).text.startsWith('19999 '));
   assert.ok(ben.talk.unread <= 200);
   assert.ok(ben.chats < 250 && written < 250, `${ben.chats} times painted, ${written} times stored`);
-  assert.ok(w.stores[1].map.get('mp:chat:1').length < 150_000);
+  assert.ok(w.stores[1].map.get('mp:chat:p1').length < 150_000);
 });
 
 test('a browser that stores nothing still has a chat', async () => {
@@ -384,12 +418,95 @@ test('a browser that stores nothing still has a chat', async () => {
   ana.talk.say('Hello'); await w.run(500);
   ben.talk.say('Hi'); await w.run(500);
   assert.deepEqual([chat(ana), chat(ben)], [['Hello', 'Hi'], ['Hello', 'Hi']]);
-  w.stores[0] = memory(); w.stores[0].setItem('mp:chat:0', '{"room":"r1","log":"<b>"}');
+  w.stores[0] = memory(); w.stores[0].setItem('mp:chat:p0', '{"room":"r1","log":"<b>"}');
   w.reload(0);
   assert.deepEqual(w.pages[0].talk.log, []);
-  w.stores[0].setItem('mp:chat:0', '{{');
+  w.stores[0].setItem('mp:chat:p0', '{{');
   w.reload(0);
   assert.deepEqual(w.pages[0].talk.log, []);
+});
+
+// ---------------------------------------------------------------- three and four people
+
+test('a room of four: a reaction, a sticker and a message reach everybody, each from the one who sent it', async () => {
+  const w = world({ people: 4 }), big = asSticker('large', gif({ width: 200, height: 200, frames: 4 }));
+  w.meet();
+  w.pages[2].talk.react('😛');
+  w.pages[1].talk.sticker(big);
+  w.pages[3].talk.say('Hello all');
+  await w.run(20_000);
+  for (const p of w.pages) assert.deepEqual(p.seen.filter((e) => e.emoji), [{ place: 2, emoji: '😛' }]);
+  for (const i of [0, 2, 3]) assert.deepEqual(w.pages[i].got().filter((e) => e.url), [{ place: 1, url: dataUrl(big), moving: true }]);
+  const pieces = Math.ceil(toBase64(big.bytes).length / PIECE);
+  assert.equal(w.count('piece', 1), 3 * pieces, 'each of the three fetched it once');
+  for (const p of w.pages) assert.deepEqual(chat(p), ['Hello all']);
+  for (const i of [0, 1, 2]) assert.deepEqual([w.pages[i].talk.log[0].place, w.pages[i].talk.log[0].name, w.pages[i].talk.unread], [3, 'Dia', 1]);
+  assert.deepEqual([w.pages[3].talk.log[0].sent, w.pages[3].talk.log[0].open], [true, []]);
+});
+
+test('two people use the same picture: nobody mixes them up, and one of them cannot fill the place of the other', async () => {
+  const w = world({ people: 3 }), [ana, ben, cem] = w.pages, one = asSticker('same-id', gif({ width: 90, height: 90, frames: 2 })), two = asSticker('same-id', gif({ width: 60, height: 60, frames: 3 }));
+  w.meet();
+  ana.talk.sticker(one); ben.talk.sticker(two);
+  await w.run(5000);
+  assert.deepEqual(cem.got().map((e) => [e.place, e.url]).sort(), [[0, dataUrl(one)], [1, dataUrl(two)]]);
+  for (let i = 0; i < 6; i++) ana.session.tell('sticker', { id: `never-${i}`, size: 400_000 }); // announced, and never sent
+  ben.talk.sticker(small('honest'));
+  await w.run(2000);
+  assert.equal(cem.got().at(-1).url, dataUrl(small()), 'what Ana holds up does not hold up Ben');
+});
+
+test('a message waits for each one alone: who is away gets it later, who has it does not get it twice', async () => {
+  const w = world({ people: 4 }), [ana] = w.pages;
+  w.meet(); await w.run(200);
+  w.away(3); await w.run(200);
+  ana.talk.say('Who is hungry?'); await w.run(1000);
+  assert.deepEqual([1, 2, 3].map((i) => chat(w.pages[i]).length), [1, 1, 0]);
+  assert.deepEqual([ana.talk.log[0].sent, ana.talk.log[0].open], [true, [3]]);
+  const sent = w.count('chat', 0);
+  w.reload(3); w.meet(3); await w.run(1000);
+  assert.deepEqual(chat(w.pages[3]), ['Who is hungry?']);
+  assert.equal(w.count('chat', 0), sent + 1, 'only to the one who had missed it');
+  assert.deepEqual(ana.talk.log[0].open, []);
+});
+
+test('whoever leaves is not waited for, and whoever comes later does not get what was said before', async () => {
+  const w = world({ people: 3 }), [ana, ben] = w.pages;
+  w.meet(0, 1); await w.run(200);
+  w.leave(2);
+  ana.talk.say('Just us two'); await w.run(500);
+  assert.deepEqual([chat(ben), ana.talk.log[0].open], [['Just us two'], []]);
+  w.meet(2); await w.run(1000);
+  assert.deepEqual(chat(w.pages[2]), []);
+  w.away(1); ana.talk.say('Ben?'); await w.run(500);
+  assert.deepEqual([chat(w.pages[2]), ana.talk.log[1].open], [['Ben?'], [1]]);
+  w.leave(1); await w.run(500);
+  assert.deepEqual(ana.talk.log[1].open, []);
+});
+
+test('nobody can confirm or fetch in the name of somebody else', async () => {
+  const w = world({ people: 3 }), [ana, ben, cem] = w.pages;
+  w.meet(); await w.run(200);
+  w.lose = (packet, from, to) => to === 2 && from === 0; // nothing of Ana reaches Cem
+  ana.talk.say('Did you all get that?'); await w.run(500);
+  const { id } = ana.talk.log[0];
+  ben.session.tell('got', [id, id, id]); await w.run(500);
+  assert.deepEqual(ana.talk.log[0].open, [2], 'Ben says it for Ben only');
+  ana.talk.sticker(small()); await w.run(2000);
+  const pieces = w.count('piece', 0);
+  for (let i = 0; i < 100; i++) ben.session.tell('ask', { id: 'small', i: 0 });
+  await w.run(5000);
+  assert.equal(w.count('piece', 0), pieces, 'Ben had his');
+  w.lose = () => false; await w.run(5000);
+  assert.deepEqual([chat(cem), ana.talk.log[0].open, cem.got().length], [['Did you all get that?'], [], 1]);
+});
+
+test('a message from a place that does not exist is nobody', async () => {
+  const w = world(), [ana] = w.pages;
+  w.meet();
+  for (const from of [4, -1, 1.5, '1', null, undefined, 'constructor']) { ana.fire('tell', 'react', '😛', from); ana.fire('tell', 'chat', { id: 'abcd', text: 'x' }, from); ana.fire('tell', 'sticker', { id: 'abcd', size: 90 }, from); ana.fire('tell', 'got', ['abcd'], from); }
+  await w.run(1000);
+  assert.deepEqual([ana.seen, chat(ana)], [[], []]);
 });
 
 test('text is one line without characters that hide or turn it', () => {
@@ -408,5 +525,5 @@ test('a closed talk listens to nothing and keeps what it had', async () => {
   ana.talk.say('Last words'); await w.run(70);
   ben.talk.close();
   assert.equal(ben.listeners(), 0);
-  assert.match(w.stores[1].map.get('mp:chat:1'), /Last words/);
+  assert.match(w.stores[1].map.get('mp:chat:p1'), /Last words/);
 });

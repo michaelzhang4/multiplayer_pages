@@ -1,8 +1,10 @@
-// Co-op minesweeper rules. Pure: no DOM, no clock, no Math.random. Both browsers run this and must agree.
+// Co-op minesweeper rules for two to four. Pure: no DOM, no clock, no Math.random. All browsers run this and must agree.
 //
-// Actions: { type: 'reveal', i, o? }  { type: 'chord', i, o? }  { type: 'flag', i, on: boolean }
-// `o` is the origin (first opened cell, -1 before that) of the board the player was looking at. If both players make the
-// first click at the same moment, one of them was looking at a layout that no longer exists; that click never costs a life.
+// Actions: { type: 'reveal', i, o? }  { type: 'chord', i, o?, cells? }  { type: 'flag', i, on: boolean }
+// Everybody plays at the same time, so a click can land on a board that is no longer the one it was aimed at. That never costs a life:
+// `o` is the origin (first opened cell, -1 before that) of the board the player was looking at. If several players make the first click at the
+// same moment, all but one were looking at a layout that does not exist, and hit no mine.
+// `cells` are the tiles a chord was meant to open. If somebody moves a flag around that number at the same moment, it opens none.
 import { MINE, createField, neighbours } from './board.js';
 
 export { MINE, neighbours };
@@ -15,12 +17,12 @@ export const SIZES = {
 };
 export const LIMITS = { w: [5, 40], h: [5, 30], mines: [1, 400] };
 
-// A cell is exactly one of these. FLAG, OPEN and BOOM have the acting seat (0 or 1) added to them.
+// A cell is HIDDEN or by(FLAG | OPEN | BOOM, seat): 1 to 6 for the first two seats, 7 to 12 for the other two.
 export const HIDDEN = 0, FLAG = 1, OPEN = 3, BOOM = 5;
-export const isFlag = (c) => c === FLAG || c === FLAG + 1;
-export const isOpen = (c) => c === OPEN || c === OPEN + 1;
-export const isBoom = (c) => c >= BOOM;
-export const seatOf = (c) => (c - 1) & 1;
+export const by = (kind, seat) => kind + (seat % 2) + 6 * Math.floor(seat / 2);
+const isA = (kind) => (c) => c > 0 && (c - 1) % 6 >> 1 === (kind - 1) / 2;
+export const isFlag = isA(FLAG), isOpen = isA(OPEN), isBoom = isA(BOOM);
+export const seatOf = (c) => 2 * Math.floor((c - 1) / 6) + ((c - 1) % 2);
 
 const whole = (v, [lo, hi], fallback) => {
   const n = Math.round(Number(v ?? fallback));
@@ -34,8 +36,8 @@ export function boardSize(options = {}) {
   return { w, h, mines: Math.min(whole(options.mines, LIMITS.mines, 40), w * h - 9) };
 }
 
-export function setup({ seed, options, startingSeat = 0 }) {
-  const { w, h, mines } = boardSize(options);
+export function setup({ seed, options, startingSeat = 0, seats = 2 }) {
+  const { w, h, mines } = boardSize(options), each = (value) => new Array(seats).fill(value);
   return {
     seed: String(seed), w, h, mines,
     noGuess: options?.noGuess === true,
@@ -44,7 +46,8 @@ export function setup({ seed, options, startingSeat = 0 }) {
     field: null,                          // MINE or 0..8 per cell, once placed
     cells: new Array(w * h).fill(HIDDEN),
     safeLeft: w * h - mines,
-    alive: [true, true],
+    alive: each(true),
+    away: each(false),                    // the others go on without them
     startedAt: null, endedAt: null,
     last: { n: 0, type: 'setup', seat: startingSeat },
   };
@@ -63,15 +66,15 @@ export function chordTargets(state, i) {
 }
 
 export function reduce(state, action, { seat, now }) {
-  if (isOver(state) || (seat !== 0 && seat !== 1) || !state.alive[seat]) return state;
+  if (isOver(state) || state.alive[seat] !== true) return state;
   if (!action || typeof action !== 'object') return state;
   const { type, i, o } = action;
   if (!Number.isInteger(i) || i < 0 || i >= state.cells.length) return state;
-  const otherBoard = state.field !== null && o !== undefined && o !== state.origin;
-
   if (type === 'flag') return flag(state, i, action.on, seat);
+  const otherBoard = state.field !== null && o !== undefined && o !== state.origin;
   if (type === 'chord') {
-    const targets = otherBoard ? [] : chordTargets(state, i);
+    const targets = otherBoard ? [] : chordTargets(state, i), { cells } = action;
+    if (Array.isArray(cells) && !targets.every((t) => cells.includes(t))) return state;
     return targets.length ? open(state, targets, { type, i, seat, now }) : state;
   }
   if (type === 'reveal') {
@@ -82,11 +85,24 @@ export function reduce(state, action, { seat, now }) {
   return state;
 }
 
+/**
+ * The others go on without somebody, or they are back. Their life and their flags stay, and nobody has to wait for them anyway. Only when nobody
+ * who is there can open a tile any more, the game is lost.
+ */
+export function away(state, seat, gone, { now }) {
+  if (isOver(state) || typeof state.away[seat] !== 'boolean' || state.away[seat] === gone) return state;
+  const next = { ...state, away: state.away.map((v, s) => (s === seat ? gone : v)) };
+  return canGoOn(next.alive, next.away) ? next : { ...next, phase: 'lost', endedAt: now, last: { n: state.last.n + 1, type: 'away', seat } };
+}
+const canGoOn = (alive, away = []) => alive.some((yes, seat) => yes && !away[seat]);
+/** Would the game be over if the others went on without these seats? */
+export const endsWithout = (state, seats) => !isOver(state) && !canGoOn(state.alive, state.alive.map((_, seat) => state.away?.[seat] || seats.includes(seat)));
+
 function flag(state, i, on, seat) {
   const cell = state.cells[i];
   if (!(on === true && cell === HIDDEN) && !(on === false && isFlag(cell))) return state;
   const cells = state.cells.slice();
-  cells[i] = on ? FLAG + seat : HIDDEN;
+  cells[i] = on ? by(FLAG, seat) : HIDDEN;
   return { ...state, cells, last: { n: state.last.n + 1, type: 'flag', seat, i, on } };
 }
 
@@ -94,21 +110,21 @@ function open(state, targets, { type, i, seat, now }) {
   const near = neighbours(state.w, state.h);
   const cells = state.cells.slice(), opened = [], boom = [];
   for (const t of targets) {
-    if (state.field[t] === MINE) { cells[t] = BOOM + seat; boom.push(t); }
+    if (state.field[t] === MINE) { cells[t] = by(BOOM, seat); boom.push(t); }
   }
   // Breadth first, so `opened` runs outwards from the click. Flags are not HIDDEN and therefore stop the flood.
-  const queue = targets.filter((t) => cells[t] === HIDDEN);
-  for (const t of queue) cells[t] = OPEN + seat;
+  const queue = targets.filter((t) => cells[t] === HIDDEN), mine = by(OPEN, seat);
+  for (const t of queue) cells[t] = mine;
   for (let q = 0; q < queue.length; q++) {
     const c = queue[q];
     opened.push(c);
     if (state.field[c] !== 0) continue;
-    for (const j of near[c]) if (cells[j] === HIDDEN) { cells[j] = OPEN + seat; queue.push(j); }
+    for (const j of near[c]) if (cells[j] === HIDDEN) { cells[j] = mine; queue.push(j); }
   }
 
   const safeLeft = state.safeLeft - opened.length;
   const alive = boom.length ? state.alive.map((a, s) => a && s !== seat) : state.alive;
-  const phase = safeLeft === 0 ? 'won' : alive.includes(true) ? 'playing' : 'lost';
+  const phase = safeLeft === 0 ? 'won' : canGoOn(alive, state.away) ? 'playing' : 'lost';
   return {
     ...state, cells, safeLeft, alive, phase,
     endedAt: phase === 'playing' ? null : now,

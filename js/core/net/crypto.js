@@ -20,17 +20,45 @@ export async function deriveSecrets(room) {
   const root = await subtle.importKey('raw', master, 'HKDF', false, ['deriveBits', 'deriveKey']);
   const hkdf = (label) => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: utf8.encode(label) });
   const hex = async (label, bits) => toHex(await subtle.deriveBits(hkdf(label), root, bits));
-  const [key, toHost, toGuest, p2pRoom, p2pPassword] = await Promise.all([
+  const [key, everybody, p2pRoom, p2pPassword, toHost, toGuest] = await Promise.all([
     subtle.deriveKey(hkdf('relay-key'), root, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']),
-    hex('topic-to-host', 160), hex('topic-to-guest', 160), hex('p2p-room', 160), hex('p2p-password', 256),
+    hex('topic-everybody', 160), hex('p2p-room-of-four', 160), hex('p2p-password', 256),
+    hex('topic-to-host', 160), hex('topic-to-guest', 160), // see old.js
   ]);
-  return { key, toHost, toGuest, p2pRoom, p2pPassword };
+  return { key, everybody, p2pRoom, p2pPassword, toHost, toGuest };
 }
 
-/** string -> iv + ciphertext */
-export async function seal(key, str) {
+/** A topic that looks like the others and that nobody can guess. */
+export const randomTopic = () => toHex(crypto.getRandomValues(new Uint8Array(20)));
+
+// The state of a game is mostly the same few words over and over. Packed it is four times smaller, and on mobile data that is time. Not every browser can do it.
+const PACKED = 1, MOST_BYTES = 4_000_000;
+export const canPack = (() => { try { return Boolean(new CompressionStream('deflate-raw') && new DecompressionStream('deflate-raw')); } catch { return false; } })();
+
+async function through(stream, bytes, most = Infinity) {
+  const writer = stream.writable.getWriter(), reader = stream.readable.getReader(), parts = [];
+  writer.write(bytes).catch(() => {}); // what is wrong shows when reading
+  writer.close().catch(() => {});
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > most) { reader.cancel().catch(() => {}); throw new Error('That is too long'); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
+}
+
+/** string -> iv + ciphertext. `packed`: for somebody who can unpack it. Then it starts with the byte 1, and otherwise with "{". */
+export async function seal(key, str, packed = false) {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-  const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, utf8.encode(str)));
+  let plain = utf8.encode(str);
+  if (packed) { const small = await through(new CompressionStream('deflate-raw'), plain); plain = new Uint8Array(1 + small.length); plain[0] = PACKED; plain.set(small, 1); }
+  const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
   const out = new Uint8Array(IV_BYTES + body.length);
   out.set(iv);
   out.set(body, IV_BYTES);
@@ -39,7 +67,8 @@ export async function seal(key, str) {
 
 /** iv + ciphertext -> string. Rejects if it was not sealed with our key. */
 export async function unseal(key, bytes) {
-  return text.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, IV_BYTES) }, key, bytes.subarray(IV_BYTES)));
+  const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, IV_BYTES) }, key, bytes.subarray(IV_BYTES)));
+  return text.decode(plain[0] === PACKED ? await through(new DecompressionStream('deflate-raw'), plain.subarray(1), MOST_BYTES) : plain);
 }
 
 /** The random iv doubles as a packet id: the same packet arrives once per broker. */

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
+import { onlyNamed } from './named.mjs';
 import { gif } from '../fixtures/gif.mjs';
 
 const server = await startServer(0), base = `http://localhost:${server.address().port}/`;
@@ -288,7 +289,7 @@ const checks = {
   },
   async 'a host that sends every kind of wrong battle (Monster Match)'() {
     const r = await room('monsters'), said = [];
-    r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });
+    r.guest.on('console', (m) => { if (m.type() === 'error' && !/^\[monsters\] reduce threw/.test(m.text())) said.push(m.text()); }); // the rules may stumble over such a state, session.js catches that. The drawing may not
     await pickMonsters(r);
     await r.guest.click('[data-testid="history"]'); // the past turns are open and show all of it
     await r.host.evaluate((EVIL) => {
@@ -303,7 +304,7 @@ const checks = {
         (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, ...more })), swaps: 1e9, turns: EVIL, race: [EVIL, 1e9], rest: EVIL, fresh: EVIL, overtime: 1e9, lastMove: { id: EVIL, k: EVIL }, last: { n, type: 'swap', seat: 0, steps: many(steps[2], 40) } }),
         (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, team: [monster, { ...monster, id: '__proto__' }, ...p.team] })), board: EVIL.repeat(9), last: { n, type: 'swap', seat: 0, steps: [] } }), (s, n) => ({ ...s, phase: 'pick', offer: many(EVIL), players: EVIL, last: { n, type: 'pick', id: EVIL, seat: 0, steps: EVIL } }),
         (s, n) => ({ ...s, phase: EVIL, turn: EVIL, board: EVIL, last: { n, type: 'fire', seat: 1, steps: steps.toReversed() } }), () => ({}), () => ({ last: null, players: [], log: {} }), (s) => leaves(s), (s, n) => ({ ...s, arena: EVIL, last: { n, type: 'evolve', seat: 0, steps: steps.map((e) => ({ ...e, arena: true })) } }), (s, n) => ({ ...s, arena: '__proto__', last: { n, type: 'end', seat: 1, steps: [] } }), (s, n) => ({ ...s, phase: 'over', winner: EVIL, last: { n, type: 'fire', seat: 0, steps: [] } })];
-      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'monsters', options: { health: EVIL }, round: 1, startingSeat: 0, v, n: 0, over: false, state });
+      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'monsters', options: { health: EVIL }, round: 1, startingSeat: 0, seats: [0, 1], v, n: 0, over: false, state });
       window.forge = (k, t) => { if (!kinds[k]) return false; send(t, (t === 'view' ? 1e6 : 2e6) + k, kinds[k](structuredClone(good), 1000 + k)); return true; };
       window.goodAgain = () => send('match', 3e6, good);
     }, EVIL);
@@ -333,20 +334,24 @@ const checks = {
     assert.deepEqual(r.errors.host, []);
     await r.close();
   },
-  async 'a guest who lends the host every kind of wrong game (Minesweeper, Hanabi, Monster Match)'() {
+  async 'a partner who remembers every kind of wrong game, and a later one than we do (Minesweeper, Hanabi, Monster Match)'() {
     const within = (what, p) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new Error(`the page hangs: ${what}`)), 15000).unref(); })]);
     for (const game of ['minesweeper', 'hanabi', 'monsters']) {
-      const r = await room(game);
+      const r = await room(game), both = [r.host, r.guest];
       if (game === 'monsters') await pickMonsters(r);
+      assert.ok(await r.host.evaluate(() => window.__mp.session.isHost), 'the first page runs the room');
       const honest = await r.host.evaluate(() => window.__mp.state);
-      await r.host.waitForFunction((n) => { const key = Object.keys(localStorage).find((k) => k.startsWith('mp:room:')); return key && JSON.parse(localStorage.getItem(key)).match?.state.last.n === n; }, honest.last.n); // it is stored
       const move = { minesweeper: { type: 'reveal', i: 40 }, monsters: { type: 'end' }, hanabi: { type: 'clue', kind: 'rank', value: honest.hands?.[1 - honest.turn].find((c) => c.rank)?.rank } }[game];
-      await r.guest.evaluate(async (EVIL) => {
-        const { copyKey, roomKey, scramble } = await import(new URL('js/core/copies.js', document.baseURI)), { transport, session: { room } } = window.__mp, many = (v, n = 400) => Array(n).fill(v);
-        const small = [EVIL, null, -1, 7, 5e4, 1e9, 1e300, 0.5, '__proto__', 'over', true, [], {}, { length: 1e9 }], bad = [...small, many(EVIL), many(1e9)], now = () => JSON.parse(localStorage.getItem(roomKey(room))), good = now();
+      await r.host.evaluate(() => { window.taken = 0; window.__mp.session.on('state', (state, { initial }) => { if (initial) window.taken++; }); }); // it goes on from another copy
+      await r.guest.evaluate(async ([EVIL, n]) => {
+        const { createShelf } = await import(new URL('js/core/copy.js', document.baseURI)), { transport, session } = window.__mp, many = (v, k = 400) => Array(k).fill(v);
+        session.flush();
+        const good = createShelf(localStorage, session.room).read(); // the copy this page keeps by itself
+        if (good.match.state.last.n !== n) throw new Error('the copy is not up to date');
+        const small = [EVIL, null, -1, 7, 5e4, 1e9, 1e300, 0.5, '__proto__', 'over', true, [], {}, { length: 1e9 }], bad = [...small, many(EVIL), many(1e9)];
         const leaves = (v, x) => (Array.isArray(v) ? v.map((y) => leaves(y, x)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, y]) => [k, leaves(y, x)])) : x);
         let seed = 7, k = 0;
-        const random = (n) => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 3266489917) >>> 0; return seed % n; };
+        const random = (max) => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 3266489917) >>> 0; return seed % max; };
         /** One to three places of the honest table are something else now. */
         const spoiled = () => {
           const s = structuredClone(good.match.state), said = [];
@@ -360,33 +365,31 @@ const checks = {
           }
           return [s, said.join(', ')];
         };
-        /** As a page that comes back does it: hello, I have a newer game than you. Then the host asks for it. */
-        window.lend = (state, id, more = {}) => {
-          k = Math.max(k, now().stamp) + 5e6;
-          const copy = { ...good, ...more, stamp: k, match: { ...good.match, id, ver: 9, state } };
-          localStorage.setItem(copyKey(room), JSON.stringify({ stamp: k, at: Date.now(), protocol: good.protocol, off: 0, s: scramble(JSON.stringify(copy), room) }));
-          transport.send({ t: 'hello', v: good.protocol, iid: 'somebody', profile: { name: EVIL, color: EVIL, flag: EVIL }, k });
-        };
-        const wild = { mine: { name: EVIL, color: EVIL, flag: EVIL }, theirs: EVIL, lobby: { game: EVIL, options: { [EVIL]: EVIL } }, nextStart: EVIL, hostMatches: EVIL, guest: { iid: EVIL, n: EVIL }, skew: 1e300 };
-        window.forge = (i) => { const [state, said] = i < small.length ? [leaves(good.match.state, small[i]), `everything = ${JSON.stringify(small[i]).slice(0, 24)}`] : spoiled(); window.lend(state, `wrong${i}`, i % 5 ? {} : wild); return said; };
-        window.goodAgain = () => window.lend(good.match.state, 'goodagain');
-      }, EVIL);
-      let taken = 0;
-      for (let i = 0; i < 22; i++) {
+        /** As if we had been apart, and this side had played on with somebody. */
+        const tell = (state, ver, more = {}, done = good.match.done) => { const at = good.at + ++k * 1e5; transport.send({ t: 'copy', copy: { ...good, clock: session.now(), ...more, at, shared: at, match: { ...good.match, state, ver, done } } }); };
+        const wild = { people: many({ pid: EVIL, name: EVIL, color: EVIL, flag: EVIL, born: EVIL, here: EVIL }), lobby: { at: 1e300, game: EVIL, options: { [EVIL]: EVIL }, start: EVIL }, next: EVIL, count: -1, ended: many(EVIL), clock: 1e300, offset: 1e300 };
+        window.forge = (i) => { const [state, said] = i < small.length ? [leaves(good.match.state, small[i]), `everything = ${JSON.stringify(small[i]).slice(0, 24)}`] : spoiled(); tell(state, 1000 + i, i % 5 ? {} : { ...wild, people: good.people }); return said; };
+        window.nobody = () => tell(good.match.state, 5000, wild);
+        // `done` says that it knows everything we have done until now. Whatever it did not know would be done once more.
+        window.goodAgain = () => { session.flush(); tell(good.match.state, 9000, {}, createShelf(localStorage, session.room).read().match.done); };
+      }, [EVIL, honest.last.n]);
+      for (let i = 0; i < 40; i++) {
         const what = `${game}, ${await r.guest.evaluate((i) => window.forge(i), i)}`;
         await r.host.waitForTimeout(90);
-        taken += await within(what, r.host.evaluate(({ id, move }) => { const { session, api } = window.__mp, here = session.match?.id === id; if (here) api.dispatch(move); return here ? 1 : 0; }, { id: `wrong${i}`, move }));
-        await r.guest.evaluate((move) => { try { window.__mp.api.dispatch(move); } catch { /* it does not even leave the page */ } }, move);
-        assert.deepEqual(await within(what, damage(r.host)), none, what);
+        for (const p of both) await within(what, p.evaluate((move) => { try { window.__mp.api.dispatch(move); } catch { /* it does not even leave the page */ } }, move));
+        for (const p of both) assert.deepEqual(await within(what, damage(p)), none, what);
       }
-      assert.ok(taken > 12, `the host has played on ${taken} of them`);
+      const taken = await r.host.evaluate(() => window.taken);
+      assert.ok(taken > 10, `the host has played on only ${taken} of them`);
+      await r.guest.evaluate(() => window.nobody());
+      await r.host.waitForTimeout(400);
+      for (const p of both) assert.deepEqual([await within('people', damage(p)), await p.evaluate(() => Boolean(window.__mp.session.match))], [none, true], 'a copy without people does not end the match');
+      // An honest one is taken as it is, and the game goes on.
       await r.guest.evaluate(() => window.goodAgain());
-      await within(game, r.host.waitForFunction(() => window.__mp.session.match?.id === 'goodagain' && window.__mp.state));
-      assert.deepEqual(await r.host.evaluate(() => window.__mp.state), honest, 'an honest one is as it was');
-      const both = [r.host, r.guest];
-      await r.guest.waitForFunction(() => window.__mp.session.match?.id === 'goodagain');
+      for (const p of both) await within(game, p.waitForFunction((n) => window.__mp.state?.last?.n === n && window.__mp.session.seat !== null, honest.last.n));
+      assert.deepEqual(await r.host.evaluate(() => window.__mp.state), honest);
       await both[honest.turn ?? 0].evaluate((move) => window.__mp.api.dispatch(move), move);
-      for (const p of both) await p.waitForFunction((n) => window.__mp.state.last.n > n, honest.last.n); // and the game goes on
+      for (const p of both) await p.waitForFunction((n) => window.__mp.state.last.n > n, honest.last.n);
       await r.close();
     }
   },
@@ -422,7 +425,7 @@ const checks = {
     await host.waitForTimeout(800);
     assert.deepEqual([await damage(host), await host.evaluate(() => [window.pictures, window.floated])], [none, [[], []]]);
     await host.click('[data-testid="chat"]');
-    assert.deepEqual(await host.$$eval('[data-testid="chat-message"]', (all) => all.map((n) => [n.dataset.seat, n.querySelector('p').textContent])), [['1', EVIL], ['1', 'x']], 'words are words, and nobody writes in my name');
+    assert.deepEqual(await host.$$eval('[data-testid="chat-message"]', (all) => all.map((n) => [n.dataset.place, n.querySelector('p').textContent])), [['1', EVIL], ['1', 'x']], 'words are words, and nobody writes in my name');
     assert.deepEqual(await damage(host), none);
 
     // A real picture with something behind its end arrives as the picture alone.
@@ -480,7 +483,7 @@ const checks = {
         (s, n) => ({ ...s, table: Array.from({ length: 81 }, (_, c) => c), up: many(1e300, 81), last: { ...take, n, places: [1e9, -1, .5] } }), (s, n) => ({ ...s, last: { ...take, n, seat: EVIL, lead: EVIL, more: 1e9, at: EVIL } }), (s, n) => ({ ...s, last: { ...take, n, lead: 1e300, more: EVIL, places: [20, 19, 18] } }),
         (s, n) => ({ ...s, score: [1e9, EVIL], won: [many(3), EVIL], deck: EVIL, last: { ...take, n, seat: 1 } }), (s, n) => ({ ...s, score: [-5, 27.5], won: [[EVIL, 1, 2], [1, 1, 1]], rest: [1e300, 1e300], last: { n, type: 'miss', seat: 1 } }), (s, n) => ({ ...s, rest: many(EVIL), asked: EVIL, open: { cards: EVIL, until: EVIL }, last: { n, type: '__proto__', seat: EVIL } }),
         (s, n) => ({ ...s, open: EVIL, asked: 1e300, ready: EVIL, winner: EVIL, phase: EVIL, last: EVIL }), (s, n) => ({ ...s, table: { length: 1e9 }, up: { length: 1e9 }, last: { ...take, n } }), (s) => leaves(s), () => EVIL, () => [], () => ({}), () => null];
-      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'lanterns', options: {}, round: 1, startingSeat: 0, v, n: 0, over: false, state });
+      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'lanterns', options: {}, round: 1, startingSeat: 0, seats: [0, 1], v, n: 0, over: false, state, full: state });
       window.forge = (k, t) => { if (!kinds[k]) return false; send(t, (t === 'view' ? 1e6 : 2e6) + k, kinds[k](structuredClone(good), 1000 + k)); return true; };
       window.goodAgain = () => send('match', 3e6, good);
       window.theEnd = () => send('view', 4e6, { ...good, phase: 'over', winner: EVIL, score: [3, EVIL], last: { ...take, n: 5000 } });
@@ -522,7 +525,7 @@ const checks = {
         (s, n) => ({ ...s, score: [1e9, EVIL], won: [EVIL, -7], goal: EVIL, round: 1e300, last: { ...s.last, n } }), (s, n) => ({ ...s, left: many(1e9), away: EVIL, turn: EVIL, last: { ...s.last, n } }), (s, n) => ({ ...s, turn: 1, ask: { seat: 1, card: 20, to: many(1) }, last: { ...s.last, n } }),
         (s, n) => ({ ...s, ask: { seat: 1, card: EVIL, to: [EVIL] }, last: { ...s.last, n } }), (s, n) => ({ ...s, last: { n, type: '__proto__', seat: EVIL, at: 1e300, steps: many(step, 9000) } }), (s, n) => ({ ...s, last: { n, type: EVIL, seat: 1, at: now, steps: [leaves(step), { k: EVIL }, { k: '__proto__' }, { ...step, seat: 9 }, { ...step, as: 'constructor' }, EVIL, null] } }),
         (s, n) => ({ ...s, phase: 'pause', turn: null, won: many(EVIL), last: { n, type: 'card', seat: 0, at: now, steps: [{ k: 'end', won: EVIL, seven: 7 }, { k: 'shuffle', left: EVIL }, { k: 'give', by: 5, seat: 1, card: 5 }, { k: 'round', round: EVIL, first: EVIL }, { k: 'back', seat: 0 }, { k: 'leave', seat: 1 }] } })];
-      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'seven', options: {}, round: 1, startingSeat: 0, v, n: 0, over: false, state });
+      const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'seven', options: {}, round: 1, startingSeat: 0, seats: [0, 1], v, n: 0, over: false, state, full: state });
       window.forge = (k, t) => { if (!kinds[k]) return false; send(t, (t === 'view' ? 1e6 : 2e6) + k, kinds[k](structuredClone(good), 1000 + k)); return true; };
       window.goodAgain = () => send('match', 3e6, good);
       window.theEnd = () => send('view', 4e6, { ...good, phase: 'over', turn: null, ask: null, winner: 0, score: [204, EVIL], last: { n: 5000, type: 'card', seat: 0, at: now, steps: [{ k: 'win', seat: 0 }] } });
@@ -589,7 +592,7 @@ const checks = {
         return { ...s, probe: said.join(', ') };
       };
       const whole = [...names.map((n) => leaves(run[n])), ...names.map((n) => ({ phase: run[n].phase })), ...names.map((n) => ({ ...run[n], teams: [], route: EVIL, foes: null, log: many({ id: '1.5', type: 'buy', u: 's0', did: many({ to: EVIL }) }) })), {}, [], EVIL, 5];
-      const send = (t, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'packmates', options: { level: EVIL }, round: 1, startingSeat: 0, v: 1e6 + k, n: 0, over: false, state });
+      const send = (t, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'packmates', options: { level: EVIL }, round: 1, startingSeat: 0, seats: [0, 1], v: 1e6 + k, n: 0, over: false, state, full: state });
       /** As something that has just happened, which is told, and as a snapshot, which is shown at once. */
       window.forge = async (times) => { for (let i = 0; i < times; i++, k++) { send(k % 5 ? 'view' : 'match', k < whole.length ? whole[k] : spoiled()); await new Promise((ok) => setTimeout(ok, 25)); } return k; };
       window.goodAgain = () => { k++; send('match', mine); };
@@ -680,7 +683,7 @@ async function junk(game) {
     const values = [EVIL, null, -1, 1e308, [], {}, 'x'.repeat(50000), [[EVIL]], { type: EVIL, i: EVIL, kind: EVIL, value: EVIL, card: EVIL },
       { type: 'clue', kind: '__proto__', value: 'polluted' }, { type: 'reveal', i: 1e9 }, { type: 'flag', i: '1', on: EVIL }];
     const keys = ['p', 'a', 'action', 'profile', 'y', 'i', 'id', 'n', 'v', 'm', 'game', 'options', 'yes', 'match', 'state', 'players', 'seq'];
-    for (const type of ['side', 'ask', 'answer', 'cancel', 'profile', 'sync', 'act', 'want', 'hi', 'hello', 'copy', 'lend', 'lent', 'room', 'fail', 'match', 'do', 'view', 'ack', EVIL, '__proto__'])
+    for (const type of ['side', 'ask', 'answer', 'cancel', 'profile', 'sync', 'act', 'want', 'hi', 'hello', 'version', 'host', 'iam', 'pull', 'copy', 'lead', 'ping', 'pong', 'whole', 'full', 'choose', 'room', 'fail', 'match', 'do', 'view', 'ack', EVIL, '__proto__'])
       for (const v of values) t.send(Object.fromEntries([['t', type], ...keys.map((k) => [k, v])]));
     for (const k of ['react', 'sticker', 'ask', 'piece', 'chat', 'got', EVIL, '__proto__', 'constructor', 5, null]) for (const v of values) for (const p of [v, [v], { id: v, i: v, s: v, size: v, text: v }, { id: 'abcdef', i: 0, s: v, size: 9, text: v }]) t.send({ t: 'tell', k, p });
     for (const y of ['ov', 'ov.cursor']) for (const v of values) for (const k of ['add', 'begin', 'start', 'cursor', 'ping', 'clear', 'undo', 'erase', 'keep', 'hello', EVIL])
@@ -695,9 +698,7 @@ async function junk(game) {
   await r.close();
 }
 
-const wanted = process.argv.slice(2);
-for (const [name, run] of Object.entries(checks)) {
-  if (wanted.length && !wanted.some((f) => name.includes(f))) continue;
+for (const [name, run] of onlyNamed(Object.entries(checks), process.argv.slice(2))) {
   try { await run(); console.log(`PASS  ${name}`); } catch (err) { failed++; console.log(`FAIL  ${name}\n      ${String(err.stack ?? err).split('\n').slice(0, 14).join('\n      ')}`); }
 }
 await browser.close();

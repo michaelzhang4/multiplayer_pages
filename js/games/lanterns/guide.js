@@ -65,7 +65,7 @@ const MORE = [third(NONE[0], NONE[4]), third(NONE[7], NONE[11]), third(NONE[2], 
 export default [
   {
     title: 'Find trios first',
-    text: 'Three cards that belong together are a trio. Click all three before your partner does, and they are yours.',
+    text: 'Three cards that belong together are a trio. Click all three before anybody else does, and they are yours.',
     art: () => scene(FIRST.map((id, i) => put(id, 28 + (i % 3) * 146, 28 + Math.floor(i / 3) * 112, 132, { by: i % 2 ? '' : COLOR[0] })).join('') + pointer(264, 208)),
   },
   {
@@ -90,15 +90,15 @@ export default [
   },
   {
     title: 'No turns',
-    text: 'You both click whenever you want, and neither sees what the other has picked. The earlier third click gets the trio.',
-    art: () => scene('<path d="M240 20V250" stroke="#fff" opacity=".1" stroke-width="2"/>' + ['You', 'Partner'].map((name, seat) => {
+    text: 'Everybody clicks whenever they want, and nobody sees what the others have picked. The earliest third click gets the trio.',
+    art: () => scene('<path d="M240 20V250" stroke="#fff" opacity=".1" stroke-width="2"/>' + ['You', 'Ben'].map((name, seat) => {
       const x = 22 + seat * 236;
       return tag(x + 100, 30, name, COLOR[seat]) + RACE.map((id, i) => put(id, x + (i % 2) * 104, 58 + Math.floor(i / 2) * 82, 96, { by: (seat ? i === 1 || i === 2 : i < 3) ? COLOR[seat] : '' })).join('');
     }).join('') + pointer(76, 174) + pointer(312, 92) + tick(122, 242, .9) + label(144, 249, 'First', { anchor: 'start' })),
   },
   {
     title: 'A wrong three',
-    text: 'Three cards that do not match stay where they are, and you cannot click for 3 seconds. Your partner can.',
+    text: 'Three cards that do not match stay where they are, and you cannot click for 3 seconds. Everybody else can.',
     art: () => scene(cards('2 star gold dark', '2 star blue dark', '1 star rose dark').map((id, i) => put(id, 30 + i * 144, 40, 132, { by: '#ff6f61' }) + cross(96 + i * 144, 40, .8)).join('')
       + '<rect x="30" y="176" width="420" height="12" rx="6" fill="#0d1018"/><rect x="30" y="176" width="262" height="12" rx="6" fill="#ff8a5c"/>' + `<g transform="translate(292 176) scale(1.700)"><path d="M.4-8.200C4.600-3 6-.4 6 3a6 6 0 0 1-12 0C-6 .6-4.800-1-3-2.800-2.600-1.400-2-.6-1.200-.4-1.800-3-1.200-6 .4-8.200Z" fill="#ffc65c"/></g>` + label(240, 232, '3 seconds', { size: 24 })),
   },
@@ -109,7 +109,7 @@ export default [
   },
   {
     title: 'Most trios win',
-    text: 'The game ends when the deck is used up and no trio is left. Every trio counts one, and the same number is a draw.',
-    art: () => scene([[14, 'You'], [11, 'Partner']].map(([n, name], seat) => tag(66, 52 + seat * 122, name, COLOR[seat]) + label(66, 104 + seat * 122, n, { size: 42 }) + cord(124, 462, 34 + seat * 122, n, COLOR[seat])).join('')),
+    text: 'The game ends when the deck is used up and no trio is left. Every trio counts one, and a tie for first is shared.',
+    art: () => scene([[14, 'You'], [11, 'Ben']].map(([n, name], seat) => tag(66, 52 + seat * 122, name, COLOR[seat]) + label(66, 104 + seat * 122, n, { size: 42 }) + cord(124, 462, 34 + seat * 122, n, COLOR[seat])).join('')),
   },
 ];

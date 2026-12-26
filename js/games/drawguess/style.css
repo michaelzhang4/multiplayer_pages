@@ -174,6 +174,7 @@
 /* ---------------------------------------------------------------- the wall */
 .g-drawguess .dg-frame { --by: var(--p0); --them: var(--p1); position: absolute; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; width: var(--f); padding: calc(var(--f) * .09) 0 0; border: 0; background: none; color: var(--text); cursor: pointer; pointer-events: auto; isolation: isolate; transition: left .9s cubic-bezier(.4, 0, .1, 1), top .9s cubic-bezier(.4, 0, .1, 1), width .9s cubic-bezier(.4, 0, .1, 1); }
 .g-drawguess .dg-frame[data-by="1"] { --by: var(--p1); --them: var(--p0); }
+.g-drawguess .dg-frame[data-by="2"] { --by: var(--p2); } .g-drawguess .dg-frame[data-by="3"] { --by: var(--p3); }
 .g-drawguess .dg-frame:disabled { cursor: default; }
 .g-drawguess .is-still .dg-frame { transition: none; }
 .g-drawguess .dg-wall.is-away { display: none; }
@@ -281,6 +282,36 @@
   .g-drawguess[data-tight="1"][data-shape="wide"] .dg-colours { grid-template-columns: repeat(14, 22px); gap: 4px; } .g-drawguess[data-tight="1"][data-shape="wide"] .dg-colour { width: 22px; height: 22px; }
   .g-drawguess[data-tight="1"][data-shape="wide"] .dg-tools { gap: 7px; } .g-drawguess[data-tight="1"][data-shape="wide"] :is(.dg-sizes, .dg-dos) { gap: 2px; } .g-drawguess[data-tight="1"][data-shape="wide"] :is(.dg-size, .dg-do) { width: 30px; }
 }
+
+/* ---------------------------------------------------------------- three or four: who wrote that, who found it, who wants to give up */
+.g-drawguess.is-many .dg-tape { background: repeating-linear-gradient(100deg, color-mix(in srgb, var(--pen) 92%, transparent) 0 9px, color-mix(in srgb, var(--pen) 70%, white) 9px 14px); }
+.g-drawguess.is-many .dg-tape + .dg-tape { background: radial-gradient(circle, color-mix(in srgb, var(--pen) 60%, white) 26%, transparent 30%) 0 0 / 11px 11px, color-mix(in srgb, var(--pen) 92%, transparent); }
+.g-drawguess.is-many .dg-pen { --by: var(--pen); }
+.g-drawguess.is-many .dg-bubble { flex-basis: 156px; }
+.g-drawguess .dg-flag { display: inline-block; box-sizing: border-box; width: 23px; height: 23px; margin: -3px 5px -2px -8px; padding: 2px; border-radius: 7px; background: #171a26; vertical-align: -5px; }
+.g-drawguess .dg-name { display: inline-block; max-width: 92px; margin-right: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: -.27em; font-size: 13px; font-weight: 620; opacity: .8; }
+.g-drawguess.is-many .dg-act { position: relative; }
+.g-drawguess .dg-act[aria-pressed="true"] { border-color: #f5f0e6; background: #4a5788; box-shadow: inset 0 2px 6px rgb(0 0 0 / .4); }
+.g-drawguess .dg-votes { position: absolute; right: -6px; top: -8px; min-width: 27px; padding: 3px 5px; border-radius: 99px; background: #f5f0e6; color: #171a26; font: 800 12.5px/1 var(--font-display); text-align: center; font-variant-numeric: tabular-nums; }
+.g-drawguess .dg-wish { display: flex; align-items: center; gap: 7px; max-width: 100%; width: max-content; padding: 6px 13px 7px 8px; border: 1px solid #6573a6; border-radius: 12px; background: #2a3149; color: var(--text); font-size: 15px; line-height: 1.16; }
+.g-drawguess .dg-wish[hidden] { display: none; }
+.g-drawguess .dg-wish span { width: 23px; height: 23px; flex: none; } .g-drawguess .dg-wish b { min-width: 0; font-weight: 620; overflow-wrap: anywhere; }
+.g-drawguess .dg-found { display: none; align-items: center; justify-content: center; gap: 5px; max-width: var(--room); height: 16px; margin-top: 3px; font: 620 12.5px/16px var(--font-body); }
+.g-drawguess .has-plates [data-state="lit"] .dg-found { display: flex; }
+.g-drawguess .dg-found-lamp { width: 15px; height: 15px; flex: none; } .g-drawguess .dg-found-lamp .dg-glass { fill: #ffd67e; }
+.g-drawguess .dg-who-is { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.g-drawguess .dg-who-is span { width: 16px; height: 16px; flex: none; } .g-drawguess .dg-who-is b { min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-drawguess .is-narrow .dg-found .dg-who-is + .dg-who-is b, .g-drawguess .is-narrow .dg-found .dg-who-is:has(+ .dg-who-is) b { display: none; } /* two of them in a small frame: only their flags */
+.g-drawguess .is-badged [data-state="lit"] .dg-found:not(:empty) { display: flex; flex-direction: column; position: absolute; z-index: 3; left: calc(100% - 11px); top: calc(var(--f) * .75 + 4px); translate: 0 -100%; gap: 1px; height: auto; margin: 0; padding: 1px; border-radius: 6px; background: #171a26; box-shadow: 0 1px 5px rgb(0 0 0 / .7); }
+.g-drawguess .is-badged :is(.dg-found-lamp, .dg-who-is b) { display: none; }
+.g-drawguess .dg-credits { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; color: var(--muted); font: 560 16px/1.3 var(--font-body); }
+.g-drawguess .dg-credits > span { display: inline-flex; align-items: center; gap: 6px; } .g-drawguess .dg-credits .dg-who-is { max-width: 200px; color: var(--text); } .g-drawguess .dg-large-text .dg-credits b { font: 660 16px/1.3 var(--font-body); letter-spacing: 0; }
+.g-drawguess .dg-credits .dg-who-is span { width: 21px; height: 21px; }
+.g-drawguess[data-shape="tall"] .dg-name { font-size: 12px; max-width: 76px; margin-right: 6px; } .g-drawguess[data-shape="tall"] .dg-flag { width: 21px; height: 21px; margin-left: -6px; }
+.g-drawguess[data-shape="tall"] .dg-wish { padding: 4px 11px 5px 7px; font-size: 14px; }
+.g-drawguess[data-tight="1"] .dg-wish { flex: none; padding: 2px 10px 3px 6px; font-size: 14px; white-space: nowrap; } .g-drawguess[data-tight="1"] .dg-wish span { width: 20px; height: 20px; }
+.g-drawguess[data-tight="1"][data-shape="wide"] .dg-wish { white-space: normal; }
+.g-drawguess[data-tight="1"] .dg-bubble b { min-width: 0; }
 
 @media (hover: hover) {
   .g-drawguess .dg-card:hover { translate: 0 -7px; rotate: -1.2deg; box-shadow: 0 3px 0 #cdbd9a, 0 16px 22px rgb(0 0 0 / .4), 0 0 26px rgb(255 198 92 / .5); }
