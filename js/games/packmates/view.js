@@ -29,6 +29,7 @@ import { createWatch } from './watch.js';
 
 const WAKE_MS = 300;  // my buttons wake up this long after the page has changed: a click aimed at the moment before must not count
 const LONG_WAKE = 700; // after a fight, so that the second half of a double click on "Skip" takes nothing
+const COMING_MS = 800; // so long a button that has just appeared takes nothing: somebody may still be pressing what stood there before
 const FINALE = 700;    // so long at least the end of a fight stands there before anything lies over it
 const SHOWN = 'mp.packmates.shown'; // in this tab: which fight it has shown, and whether to its end
 const CLIMB = ['match', 'honey', 'forge', 'evolve'];
@@ -69,7 +70,22 @@ export function mount(root, api) {
   const scene = createScene({ pace, prefix, onPress: (u, ev) => hand.press(u, ev), room: () => stage.getBoundingClientRect() });
   const drawn = { sound: (name) => api.sound(name), draw: (id, form) => creature(id, form, `${prefix}m${++copies}`), load: loadCreature };
   const moments = createMoments({ box: stage, pace: createPace(still), ...drawn }), album = createAlbum(drawn);
-  const button = (cls, testid, onclick, ...inside) => el('button', { type: 'button', class: `pm-btn ${cls}`, 'data-testid': testid, onclick }, ...inside);
+
+  const coming = new Map(); // a button that has just appeared -> what brings it here
+  let begun = null;         // the button on which the finger has gone down
+  /** A button of the bar. A press counts on the one on which it has begun, and on nothing that is only coming. */
+  const button = (cls, testid, onclick, ...inside) => {
+    const node = el('button', { type: 'button', class: `pm-btn ${cls}`, 'data-testid': testid, onpointerdown: () => { if (!coming.has(node)) begun = node; }, onclick: (ev) => { if (coming.has(node) || (ev.detail && begun !== node)) ev.stopPropagation(); else onclick(ev); } }, ...inside);
+    return node;
+  };
+  /** Somebody may still be pressing what stood there a moment ago. So one sees that this one is only coming, and until it is here it takes nothing. */
+  function come(node, ms = COMING_MS) {
+    clearTimeout(coming.get(node));
+    node.setAttribute('aria-disabled', 'true'); node.classList.remove('is-coming'); node.style.setProperty('--come', `${ms / pace.test}ms`); node.classList.add('is-coming');
+    coming.set(node, setTimeout(here, ms / pace.test, node));
+  }
+  function here(node) { clearTimeout(coming.get(node)); coming.delete(node); node.classList.remove('is-coming'); node.removeAttribute('aria-disabled'); }
+  function appear(node, on, ms) { if (node.hidden === !on) return; node.hidden = !on; if (on) come(node, ms); else here(node); }
 
   function makeLane(seat) {
     const side = sideOf(seat), pets = el('div', { class: 'pm-pets' }), foes = el('div', { class: 'pm-foes' }), relics = el('div', { class: 'pm-relics' }), name = el('span', {}), trick = el('p', { class: 'pm-trick' });
@@ -95,7 +111,7 @@ export function mount(root, api) {
   const top = el('header', { class: 'pm-top' }, el('div', { class: 'pm-route' }, floorName, count9, stops.map((s) => s.node)), rules, hearts);
 
   const news = el('p', { class: 'pm-news', role: 'status', 'data-testid': 'news' }), rollText = el('span', { class: 'pm-price' });
-  const rollButton = button('', 'roll', (ev) => { if (taken(ev) && hand.rolls(ev)) { const roll = { type: 'roll', n: state.teams[me].shop.n }; if (!act(roll, true)) no(rollButton, why(roll)); } }, el('i', { html: SIGNS.roll }), 'Roll', rollText);
+  const rollButton = button('is-roll', 'roll', (ev) => { if (taken(ev)) { const roll = { type: 'roll', n: state.teams[me].shop.n }; if (!act(roll, true)) no(rollButton, why(roll)); } }, el('i', { html: SIGNS.roll }), 'Roll', rollText);
   const sellButton = button('is-sell', 'sell', (ev) => { ev.stopPropagation(); hand.pressSell(ev); }), pinButton = button('is-pin', 'pin', (ev) => { ev.stopPropagation(); hand.pressPin(ev); }, el('i', { html: SIGNS.pin }), el('span', {}, 'Pin'));
   const readyButton = button('is-main', 'ready', (ev) => { if (taken(ev)) act({ type: 'ready', on: !state.teams[me].ready, morning: state.morning, ...(half() && { half: true }) }); }, el('i', { html: SIGNS.tick }), el('span', {}, 'Ready'));
   const nextButton = button('is-main', 'next', (ev) => { if (taken(ev, 'after')) leave(); }, 'Next morning');
@@ -106,8 +122,8 @@ export function mount(root, api) {
   fastButton.setAttribute('aria-label', 'Double speed');
   const skipButton = button('', 'skip', (ev) => { if (taken(ev, 'fight')) fightView.wantSkip(); }, el('i', { html: SIGNS.skip }), 'Skip', skipTicks); // it ends as soon as both want that
   const askButton = button('is-ask', '', (ev) => { ev.stopPropagation(); hand.pressAsk(ev); }); // "Please" or "Swap"
-  sellButton.hidden = pinButton.hidden = askButton.hidden = true;
-  const bar = el('footer', { class: 'pm-bar' }, markets[me].purse, rollButton, pinButton, sellButton, askButton, news, fastButton, skipButton, againButton, readyButton, nextButton);
+  for (const b of [sellButton, pinButton, askButton, againButton, readyButton, nextButton]) b.hidden = true;
+  const bar = el('footer', { class: 'pm-bar' }, markets[me].purse, rollButton, pinButton, sellButton, askButton, skipButton, fastButton, news, againButton, readyButton, nextButton); // on one side what belongs to a fight that goes on, on the other side what ends something
 
   const land = createLand({ pace, id: prefix });
   const bigBox = el('div', { class: 'pm-big' }), bigTrick = el('p', { class: 'pm-trick is-big' }), washed = el('div', { class: 'pm-beach__thing' }), beach = el('div', { class: 'pm-beach', 'data-testid': 'beach' }, el('i', { html: TABLE.sand }), washed);
@@ -426,8 +442,9 @@ export function mount(root, api) {
   const canRoll = () => camp() && !(state.teams[me].ready && !wrap.classList.contains('is-wide'));
   function paintBar() {
     const open = camp(), t = state.teams[me], free = t.relics.some((r) => r.id === 'dice' && !r.used), over = state.phase === 'over', after = mode === 'after' && !over, name = nameFor(other);
-    if (!open) sellButton.hidden = pinButton.hidden = askButton.hidden = true;
-    for (const [node, on] of [[markets[me].purse, open], [rollButton, canRoll() && sellButton.hidden && pinButton.hidden && askButton.hidden], [readyButton, live()], [fastButton, mode === 'fight'], [skipButton, mode === 'fight'], [againButton, after], [nextButton, after && !battle.won]]) node.hidden = !on;
+    if (!open) for (const b of [sellButton, pinButton, askButton]) appear(b, false);
+    for (const [node, on] of [[markets[me].purse, open], [rollButton, canRoll()], [fastButton, mode === 'fight'], [skipButton, mode === 'fight']]) node.hidden = !on;
+    for (const [node, on] of [[readyButton, live()], [againButton, after], [nextButton, after && !battle.won]]) appear(node, on);
     if (rollText.dataset.free !== String(free)) { rollText.dataset.free = free; render(rollText, free ? 'free' : [el('i', { html: SIGNS.coin }), ROLL]); }
     rollButton.setAttribute('aria-disabled', String(!free && t.gold < ROLL));
     readyButton.setAttribute('aria-pressed', String(t.ready)); readyButton.classList.toggle('is-on', t.ready); readyButton.classList.toggle('is-early', live() && tempted()); write(readyButton.lastChild, half() ? 'Go on' : 'Ready');
@@ -570,7 +587,7 @@ export function mount(root, api) {
     pace.run(node.querySelector('.pm-one__stand') ?? node, [0, -7, 6, -5, 4, -2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 340 });
     if (words) rise(node, words, 'is-no');
   }
-  const hand = createHand({ api, me, other, stage, wrap, scene, tips, pace, lanes, markets, pops, sellButton, rollButton, pinButton, askButton, refusal: why, no, state: () => state, camp, live, lineOf, foesAt: (seat) => foesNow().boards[seat], pets: petsNow, find, usable, after, act, taken, canRoll, awake: () => awake, busy: () => moments.busy, tell: (...x) => watch.tell(...x) });
+  const hand = createHand({ api, me, other, stage, wrap, scene, tips, pace, lanes, markets, pops, sellButton, rollButton, pinButton, askButton, refusal: why, no, state: () => state, camp, live, lineOf, foesAt: (seat) => foesNow().boards[seat], pets: petsNow, find, usable, after, act, taken, come, appear, awake: () => awake, busy: () => moments.busy, tell: (...x) => watch.tell(...x) });
   const watch = createWatch({ api, other, stage, scene, lanes, markets, find, lineOf, live });
 
   // ---------------------------------------------------------------- the fight
@@ -584,7 +601,7 @@ export function mount(root, api) {
   function refocus() {
     const now = document.activeElement;
     if (now !== document.body && now !== placed && !(stage.contains(now) && !now.getClientRects().length)) return;
-    placed = [offer.node, markets[me].node, bar].flatMap((n) => [...n.querySelectorAll('.pm-pick, .pm-one, .pm-btn')]).find((n) => n.getClientRects().length && !n.closest('[hidden]')) ?? null;
+    placed = mode === 'fight' ? fastButton : [offer.node, markets[me].node, bar].flatMap((n) => [...n.querySelectorAll('.pm-pick, .pm-one, .pm-btn')]).find((n) => n.getClientRects().length && !n.closest('[hidden]')) ?? null;
     placed?.focus({ preventScroll: true });
   }
 
@@ -751,8 +768,8 @@ export function mount(root, api) {
 
   // ---------------------------------------------------------------- lifecycle
 
-  wrap.addEventListener('pointerdown', () => { pressed = awake; keys = false; }, true);
-  wrap.addEventListener('keydown', () => { keys = true; }, true);
+  wrap.addEventListener('pointerdown', () => { pressed = awake; begun = null; keys = false; }, true);
+  wrap.addEventListener('keydown', (ev) => { keys = true; if (ev.repeat && ev.key === 'Enter') ev.preventDefault(); }, true); // a key that is held down presses once, and not whatever comes next as well
   wrap.addEventListener('click', () => { if (starring && awake && pressed) { starring(); moments.clear(); } }); // whoever has seen enough stars
   const offPlayers = api.onPlayers(() => { if (state && mode === 'now') paint(0); });
   function reshape() {
@@ -804,6 +821,7 @@ export function mount(root, api) {
     destroy() {
       runs++;
       clearTimeout(alarm);
+      [...coming.keys()].forEach(here);
       pace.stop();
       moments.stop();
       album.stop();

@@ -6,20 +6,20 @@ import { el, render } from '../../core/dom.js';
 import { SIGNS } from './art/things.js';
 import { MORE_SIGNS } from './art/more.js';
 import { ROOM, canMatch } from './logic.js';
-import { CHILI, FOODS, evening, helpings, isStrong } from './roster.js';
+import { CHILI, FOODS, evening, formOf, helpings, isStrong } from './roster.js';
 import { duel, paintDuel } from './versus.js';
 
 const DRAG_PX = 8;    // a finger that moves further than this drags
 const REACH_PX = 46;  // a drop this close to a place still counts
 const SURVEY_MS = 400; // so long the places are taken to be where they were: measuring them with every movement is too much for a phone
-const FRESH_MS = 350; // "Roll" comes back to where "Sell" and "Pin" were: the second half of a double click on them must not roll
+const SOON_MS = 400;  // "Sell", "Pin" and "Please" have just come beside "Roll": so long they take nothing. A question needs as long to be read
 
 /** What a gain looks like in a small text: +2/+1, or +2 with a sign if only one of the two goes up. */
 export const gainText = (atk, hp) => (atk && hp ? `+${atk}/+${hp}` : `+${atk || hp}`);
 export const gainSign = (atk, hp) => (atk && hp ? '' : atk ? 'attack' : 'health');
 
 /**
- * @param {object} v   what view.js shares: the parts of the page, and what is going on: { state, live, camp, lineOf, foesAt, find, usable, after, act, taken, canRoll, awake, busy }.
+ * @param {object} v   what view.js shares: the parts of the page, and what is going on: { state, live, camp, lineOf, foesAt, find, usable, after, act, taken, come, appear, awake, busy }.
  *   tell(u, action, dragged): my partner sees what I hold, and what would come of it if I let go now. refusal(action): why the rules do not take it, one sentence.
  *   no(node, sentence): that shakes, and the sentence stands at it
  */
@@ -28,7 +28,7 @@ export function createHand(v) {
   let chosen = null, how = 'tap', targets = [], aimed = null, coinSeat = me; // how it is held: 'tap', 'drag' or 'keys'
   let asks = null;                  // what "Please" or "Swap" would do
   let drag = null, dropped = false; // what is under my finger or mouse, and whether the next click only ends a drag
-  let rollBack = 0;                 // when "Roll" came back
+  let asked = null;                 // somebody who has evolved, and I want to sell them: that takes a second press
 
   // ---------------------------------------------------------------- what it could do, and what that would bring
 
@@ -140,11 +140,9 @@ export function createHand(v) {
     how = by;
     for (const x of targets) { x.node.classList.remove('is-target', 'is-aimed', 'is-under'); delete x.node.dataset.aim; if (x.node.classList.contains('pm-spot')) x.node.tabIndex = -1; else if (x.node.classList.contains('pm-lane')) x.node.removeAttribute('tabindex'); }
     if (chosen && chosen !== u) { scene.get(chosen)?.node.classList.remove('is-chosen'); for (const m of markets) m.purse.classList.remove('is-chosen'); }
-    const away = rollButton.hidden;
+    if (u !== asked) asked = null;
     chosen = u; aimed = null; targets = [];
     if (drag) drag.seen = -Infinity;
-    sellButton.hidden = pinButton.hidden = askButton.hidden = true; rollButton.hidden = !v.canRoll();
-    if (away && !chosen && !rollButton.hidden) rollBack = performance.now();
     render(markets[me].sale);
     const f = u && u !== 'coin' ? v.find(u) : null, theirs = v.camp() && (u === 'coin' ? coinSeat === other : f?.seat === other && f.place !== 'foe' && !v.usable(f)), wild = f?.place === 'foe';
     if (u && u !== 'coin' && !f) chosen = null;
@@ -154,15 +152,17 @@ export function createHand(v) {
     wrap.classList.toggle('is-choosing', !!chosen && !theirs && !wild);
     wrap.dataset.chosen = chosen ? (u === 'coin' ? 'coin' : f.place) : '';
     if (v.live()) marks(chosen ? about(f) : {});
+    if (!chosen || theirs) for (const b of [sellButton, pinButton]) v.appear(b, false);
     if (!chosen) return clearGifts();
     (u === 'coin' ? markets[coinSeat].purse : scene.get(u).node).classList.add('is-chosen');
     if (theirs) return;
     targets = placesFor(u, by);
     for (const x of targets) { x.node.classList.add('is-target'); x.node.dataset.aim = x.kind; if (x.node.matches('.pm-spot, .pm-lane')) x.node.tabIndex = 0; }
     if (f?.place === 'food') showFood(u); else clearGifts();
-    const sold = targets.find((x) => x.kind === 'sell'), sale = sold && [`Sell for ${v.after(sold.action).teams[me].gold - v.state().teams[me].gold}`, el('i', { class: 'pm-coin', html: SIGNS.coin })], pins = !dragged && f?.pins;
-    render(dragged ? markets[me].sale : sellButton, sale);
-    sellButton.hidden = !sale || dragged || !!asks; pinButton.hidden = !pins; rollButton.hidden = !v.canRoll() || !sellButton.hidden || !!pins || !!asks;
+    const sold = targets.find((x) => x.kind === 'sell'), pins = !dragged && !!f?.pins;
+    if (sold) render(dragged ? markets[me].sale : sellButton, [el('span', {}, 'Sell'), el('span', {}, `for ${v.after(sold.action).teams[me].gold - v.state().teams[me].gold}`, el('i', { class: 'pm-coin', html: SIGNS.coin }), !dragged && asked === u && '?')]);
+    sellButton.classList.toggle('is-sure', asked === u);
+    v.appear(sellButton, !!sold && !dragged && !asks, SOON_MS); v.appear(pinButton, pins, SOON_MS);
     if (pins) { pinButton.lastChild.textContent = f.x.pinned ? 'Unpin' : 'Pin'; pinButton.setAttribute('aria-pressed', String(!!f.x.pinned)); }
   }
   /** What I can say to my partner about somebody I look at: "Please" if it is theirs, and "Swap" where one of us has offered one pet for another. */
@@ -174,11 +174,10 @@ export function createHand(v) {
     return theirs ? { action: { type: 'please', u }, what: 'please', side: 'mine', on: teams[me].wish === u } : null;
   }
   function paintAsk() {
-    askButton.hidden = !asks;
+    v.appear(askButton, !!asks, SOON_MS);
     if (!asks) return;
     const { what, side, on } = asks;
-    rollButton.hidden = true;
-    if (askButton.dataset.testid !== what) { askButton.dataset.testid = what; render(askButton, el('i', { html: what === 'swap' ? MORE_SIGNS.swap : SIGNS.wish }), el('span', {}, what === 'swap' ? 'Swap' : 'Please')); }
+    if (askButton.dataset.testid !== what) { v.come(askButton, SOON_MS); askButton.dataset.testid = what; render(askButton, el('i', { html: what === 'swap' ? MORE_SIGNS.swap : SIGNS.wish }), el('span', {}, what === 'swap' ? 'Swap' : 'Please')); }
     askButton.dataset.side = side;
     askButton.setAttribute('aria-pressed', String(on)); askButton.classList.toggle('is-on', on);
   }
@@ -243,7 +242,14 @@ export function createHand(v) {
     const x = chosen && v.taken(ev) && targetAt(ev.currentTarget.classList.contains('pm-spot') ? ev.currentTarget : ev.target);
     if (x) perform(x, !ev.detail); else if (chosen) choose(null);
   }
-  function pressSell(ev) { const x = targets.find((t) => t.node === sellButton); if (x && v.taken(ev)) perform(x, !ev.detail); }
+  /** Somebody who has evolved cannot be bought back. So the first press only asks, on the same button. */
+  const grown = (u) => formOf(v.find(u)?.x.steps ?? 0) > 1;
+  function ask(u) { asked = u; choose(u, how); v.come(sellButton, SOON_MS); }
+  function pressSell(ev) {
+    const x = targets.find((t) => t.node === sellButton);
+    if (!x || !v.taken(ev)) return;
+    if (grown(chosen) && asked !== chosen) ask(chosen); else perform(x, !ev.detail);
+  }
   function pressPin(ev) {
     const u = chosen;
     if (!u || !v.taken(ev)) return;
@@ -334,9 +340,11 @@ export function createHand(v) {
     ended();
     const why = !x && ev.type === 'pointerup' && v.refusal(meant(u, at));
     const away = () => { bring.remove(); grip.hidden = true; node.classList.remove('is-dragged', 'is-over'); coin?.remove(); };
-    if (x) perform(x, false, away); else { away(); choose(null); }
+    const unsure = x?.kind === 'sell' && grown(u);
+    if (x && !unsure) perform(x, false, away); else { away(); choose(null); }
     if (node.style.translate) { const from = node.style.translate; node.style.translate = ''; pace.run(node, [{ translate: from }, { translate: '0 0' }], { duration: 220, easing: 'ease-out' }); } // it did not go anywhere: back
     if (why) v.no(nodeOf(u), why);
+    if (unsure) { how = 'tap'; ask(u); }
   };
   /** A press beside the whole game lets go as well. */
   const onAway = (ev) => { if (chosen && !drag && !stage.contains(ev.target)) { choose(null); tips.close(); } };
@@ -392,8 +400,6 @@ export function createHand(v) {
 
   return {
     choose, press, pressPlace, pressSell, pressPin, pressAsk, letGo,
-    /** Whether this press was meant for "Roll". */
-    rolls: (ev) => !ev.detail || performance.now() - rollBack > FRESH_MS / pace.test,
     get chosen() { return chosen; },
     /** Whether something is in the hand of somebody who plays with the keyboard. */
     get byKeys() { return !!chosen && how === 'keys'; },

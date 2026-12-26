@@ -1499,6 +1499,10 @@ test('view hides nothing, because there is nothing to hide', () => { const s = s
 
 // ---------------------------------------------------------------- the words
 
+test('an egg says which form is in it', () => {
+  const [id] = IDS, says = (steps) => about.eggCard({ id, steps }).lines.join(' ');
+  assert.deepEqual([undefined, 0, STEPS[1], STEPS[2], MAX].map(says), ['A pet, for nothing.', 'A pet, for nothing.', 'A pet in its second form, for nothing.', 'A pet in its last form, for nothing.', 'A pet in its last form, for nothing.']);
+});
 test('every pet says one short sentence, the same in every form with other numbers', () => {
   const short = (text, most, what) => { assert.ok(text.split(/\s+/).length <= most, `${what}: ${text}`); assert.doesNotMatch(text, /undefined|NaN|null|!|\u2013|\u2014/); };
   for (const id of IDS) {
@@ -1507,7 +1511,7 @@ test('every pet says one short sentence, the same in every form with other numbe
     assert.equal(new Set(texts).size, 3, 'and one sees that it grows');
     assert.equal(new Set([1, 2, 3].map((f) => about.nameOf(id, f))).size, 3);
     for (let steps = 0; steps <= MAX; steps++) for (const o of [{}, { shop: true }, { half: true }]) { const card = about.petCard(pet(id, 1, 1, { steps, chili: 1, nut: 2, as: 'leaf', sent: true }), 'you', o); assert.ok(card.title === about.nameOf(id, formOf(steps)) && card.lines.every((x) => typeof x === 'string' && x.length > 5 && !/undefined|NaN/.test(x))); }
-    assert.ok(!JSON.stringify(about.eggCard({ id, steps: 0 })).includes(about.nameOf(id)), 'an egg does not say who is in it');
+    for (const [steps, form] of forms) assert.ok(!JSON.stringify(about.eggCard({ id, steps })).includes(about.nameOf(id, form)), 'an egg does not say who is in it');
   }
   for (const id of FOOD_IDS) { short(about.foodLine(id, 1), 10, id); assert.equal(about.foodCard(id).title, about.FOOD[id][0]); }
   for (const id of RELIC_IDS) {

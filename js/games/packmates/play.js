@@ -32,7 +32,7 @@ const pc = (v) => `${(v * 100).toFixed(2)}%`;
 const posed = (k) => `translate(${pc(k.x)}, ${pc(k.y)}) rotate(${k.r.toFixed(2)}deg) scale(${k.sx.toFixed(3)}, ${k.sy.toFixed(3)})`;
 const cast = (k) => `translate(${pc(k.x / 0.72)}) scale(${clamp(1 + k.y * 0.9, 0.35, 1.2).toFixed(3)})`; // the shadow stays on the ground
 
-/** How many hits a nutshell from half-time takes: a gourmet gets more out of it. */
+/** How many hits a nutshell from half-time takes. */
 const nuts = (battle, f) => { const pet = battle.lines.flat().find((p) => p.u === f.to); return pet ? snack(f.id, pet, battle.day).nut : 0; };
 const petOf = (p, seat) => ({ u: p.u, id: p.id, kind: 'pet', form: formOf(p.steps), type: PETS[p.id].type, as: p.as ?? null, seat, atk: p.atk, hp: p.hp, most: p.hp, nut: p.nut ?? 0, shell: 0 });
 /** The truth, as the log tells it. */

@@ -205,8 +205,9 @@ export function petCard(pet, friend, { shop = false, half = false } = {}) {
   return { title: nameOf(pet.id, form), type: PETS[pet.id].type, tier: PETS[pet.id].tier, note: tierName(pet.id), atk: pet.atk, hp: pet.hp, lines };
 }
 const CAME = 'It has come over today. It can go back tomorrow.';
+const IN_EGG = ['A pet, for nothing.', 'A pet in its second form, for nothing.', 'A pet in its last form, for nothing.'];
 /** Who is in it stays a secret until somebody takes it. */
-export const eggCard = (item) => ({ title: 'Egg', type: PETS[item.id].type, tier: PETS[item.id].tier, note: tierName(item.id), lines: [formOf(item.steps ?? 0) > 1 ? 'A pet in its second form, for nothing.' : 'A pet, for nothing.'] });
+export const eggCard = (item) => ({ title: 'Egg', type: PETS[item.id].type, tier: PETS[item.id].tier, note: tierName(item.id), lines: [IN_EGG[formOf(item.steps ?? 0) - 1]] });
 /** `cost`: what it costs right here. Nothing for a treat, and for what lies on the beach. `floor`: 0 to 2, only for the apple. */
 export const foodCard = (id, cost = FOODS[id].cost, floor = 0) => ({ title: FOOD[id][0], note: cost ? many(cost, 'coin') : '', lines: [foodLine(id, floor)] });
 export const relicCard = (relic, friend, owner) => ({

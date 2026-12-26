@@ -124,6 +124,7 @@ async function compare(g, s) {
   }
 }
 
+const isGrown = (s, u) => formOf(s.teams.flatMap((t) => [...t.line, ...t.shop.eggs]).find((p) => p.u === u).steps ?? 0) > 1;
 const linesOf = (s) => (s.phase === 'half' ? s.half.lines : s.teams.map((t) => t.line));
 /** With the mouse from one thing onto another. */
 async function drag(page, from, to) {
@@ -145,7 +146,8 @@ async function perform(g, s, seat, a) {
   const line = a.seat === undefined ? [] : linesOf(s)[a.seat], onto = a.type === 'feed' ? a.to : a.type === 'offer' ? a.for : a.onto ?? line[a.at]?.u;
   if (onto && a.type !== 'swap') return drag(page, named(a.u), named(onto));
   await click(page, named(a.u));
-  if (['sell', 'pin', 'please', 'swap'].includes(a.type)) return click(page, a.type);
+  if (a.type === 'sell') { await click(page, 'sell'); return isGrown(s, a.u) ? click(page, 'sell') : null; } // whoever has evolved is sold with a second press
+  if (['pin', 'please', 'swap'].includes(a.type)) return click(page, a.type);
   return page.mouse.click(...await ring(page, `spot-${side(a.seat)}-${line.length}`));
 }
 let again = 0; // how often a click had to be repeated
@@ -428,6 +430,7 @@ const parts = {
     await next({ type: 'move', u: first.u, ...(canMatch(last, first) ? { onto: last.u } : { seat: 0, at: end }) });
     const gone = line().at(-1);
     await hand.drag(await here(`pet-mine-${line().length - 1}`), await here('shop-mine'));
+    if (isGrown(s, gone.u)) { await me.waitForSelector(`${at('sell')}.is-sure:not(.is-coming)`); assert.equal(await me.locator(at('sell')).textContent(), 'Sellfor 3?'); await hand.tap(await here('sell')); }
     await next({ type: 'sell', u: gone.u });
     // Whoever looks at one after the other moves nothing: neither pets, nor food, nor a relic
     const card = () => me.evaluate((r) => document.querySelector(`${r} .pm-tip:not([hidden]) b`)?.textContent ?? '', ROOT), chosen = () => me.evaluate((r) => document.querySelector(`${r} .is-chosen`)?.dataset.u ?? '', ROOT), still = JSON.stringify(s);
@@ -509,7 +512,7 @@ const parts = {
     let s = await put(g, morning((n) => n < ROOM));
     await compare(g, s);
     await me.bringToFront();
-    const focus = (id) => me.locator(at(id)).focus(), focused = () => me.evaluate(() => { const { u, testid } = document.activeElement.dataset; return u ?? testid ?? document.activeElement.tagName; });
+    const here = (id) => me.waitForSelector(`${at(id)}:not(.is-coming)`), focus = (id) => me.locator(at(id)).focus(), focused = () => me.evaluate(() => { const { u, testid } = document.activeElement.dataset; return u ?? testid ?? document.activeElement.tagName; });
     const next = async (a) => { const n = reduce(s, a, { seat: 0, now: 0 }); assert.notEqual(n, s, JSON.stringify(a)); assert.deepEqual(await both(g, n.last.n), n, JSON.stringify(a)); s = n; };
     await me.evaluate(() => document.activeElement.blur());
     await key('ArrowDown');
@@ -546,9 +549,9 @@ const parts = {
     // A coin, a pin, a sale
     if (s.teams[0].gold) { await focus('gold-mine'); await key('Enter', 'ArrowUp'); assert.equal(await focused(), 'lane-theirs'); await key('Enter'); await next({ type: 'coin', morning: s.morning }); await key('Escape'); }
     const other = s.teams[0].shop.pets.find(Boolean);
-    if (other) { await focus(`shop-mine-${s.teams[0].shop.pets.indexOf(other)}`); await key('Enter'); await focus('pin'); await key('Enter'); await next({ type: 'pin', u: other.u }); assert.equal(await focused(), other.u); }
+    if (other) { await focus(`shop-mine-${s.teams[0].shop.pets.indexOf(other)}`); await key('Enter'); await here('pin'); await focus('pin'); await key('Enter'); await next({ type: 'pin', u: other.u }); assert.equal(await focused(), other.u); }
     const sold = s.teams[0].line.at(-1);
-    await focus(`pet-mine-${s.teams[0].line.length - 1}`); await key('Enter'); await focus('sell'); await key('Enter'); await next({ type: 'sell', u: sold.u });
+    await focus(`pet-mine-${s.teams[0].line.length - 1}`); await key('Enter'); await here('sell'); await focus('sell'); await key('Enter'); if (isGrown(s, sold.u)) { await here('sell'); await key('Enter'); } await next({ type: 'sell', u: sold.u });
     // Without room over there Enter offers mine for theirs
     s = await put(g, morning((n) => n === ROOM));
     await me.bringToFront();
@@ -575,7 +578,7 @@ const parts = {
   'a late click does nothing else': async (t) => {
     const g = await pair(t, { width: 1280, height: 800, speed: 1 }), run = record(5, 'camp:3', 'bought:3', 'spoils:3'), [me, friend] = g.seats, many = async ([x, y], ms) => { for (const end = Date.now() + ms; Date.now() < end; await pause(45)) await me.mouse.click(x, y); };
     await both(g);
-    const latest = (s) => s.log.at(-1).id, mine = (s, since) => s.log.filter((e) => e.seat === 0 && e.id > since).map((e) => e.type); // what I have done since then
+    const latest = (s) => s.log.at(-1).id, mine = (s, since) => s.log.slice(s.log.findIndex((e) => e.id === since) + 1).filter((e) => e.seat === 0).map((e) => e.type); // what I have done since then
     // My friend is ready. I press the button, and press again
     let s = await put(g, run['bought:3']);
     s = await act(g, s, 1, { type: 'ready', on: true, morning: s.morning });
@@ -604,14 +607,34 @@ const parts = {
     await many(card, 1200);
     s = await both(g, s.last.n + 1);
     assert.deepEqual(mine(s, taken), [], 'the table has gone, and nothing on the page behind it was pressed');
-    // Sell: then the button to roll is in the same place
-    s = await put(g, run['bought:3']);
+    // Sell has a place of its own, and "Roll" stays. Whoever has evolved is not gone with a double click: the first press asks
+    s = await put(g, moment((x) => x.phase === 'camp' && x.teams[0].line.some((p) => isGrown(x, p.u)) && x.teams[0].line.filter((p) => !isGrown(x, p.u)).length > 1, 5));
     await shows(me, 'camp');
-    await click(me, `pet-mine-${s.teams[0].line.length - 1}`);
+    const seatOf = (grown) => `pet-mine-${s.teams[0].line.findIndex((p) => isGrown(s, p.u) === grown)}`, bar = async () => [...await middle(me, 'roll'), ...await middle(me, 'ready')].map(Math.round), rest = await bar();
+    await me.mouse.dblclick(...await middle(me, seatOf(false)));
+    assert.deepEqual(mine(await stateOf(me), latest(s)), [], 'the other half of a double click on a pet sells nobody');
+    await me.keyboard.press('Escape');
+    await click(me, seatOf(false));
+    await me.waitForSelector(`${at('sell')}:not(.is-coming)`);
+    assert.deepEqual(await bar(), rest, 'everything else in the bar stays where it is');
     await me.mouse.dblclick(...await middle(me, 'sell'));
-    s = await both(g, s.last.n + 1);
+    let sold = await both(g, s.last.n + 1);
     await pause(300);
-    assert.equal((await stateOf(me)).log.at(-1).type, 'sell');
+    assert.deepEqual(mine(await stateOf(me), latest(s)), ['sell']);
+    s = sold;
+    await click(me, seatOf(true));
+    await me.waitForSelector(`${at('sell')}:not(.is-coming)`);
+    await me.mouse.dblclick(...await middle(me, 'sell'));
+    await pause(300);
+    assert.deepEqual([mine(await stateOf(me), latest(s)), (await me.locator(at('sell')).textContent()).endsWith('?')], [[], true]);
+    await click(me, 'sell');
+    sold = await both(g, s.last.n + 1);
+    assert.deepEqual(mine(sold, latest(s)), ['sell']);
+    // A press that has begun somewhere else does not count
+    await pause(1000);
+    await me.evaluate((q) => { document.querySelector(q).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); }, at('ready'));
+    await pause(150);
+    assert.equal((await stateOf(me)).last.n, sold.last.n);
     // What I press is bought by my friend before I let go
     s = await put(g, moment((x) => x.phase === 'camp' && x.day === 3 && x.teams[1].line.length < ROOM && x.teams[1].gold > 5 && x.teams[1].shop.pets.some(Boolean), 5));
     await shows(me, 'camp');
@@ -623,6 +646,47 @@ const parts = {
     const after = await both(g, s.last.n + 1);
     assert.deepEqual(mine(after, latest(s)), []);
     await compare(g, after);
+  },
+
+  'we both hammer Skip while a fight ends': async (t) => {
+    const run = record(1, 'bought:0', 'bought:1', 'bought:2');
+    for (const size of [{ width: 390, height: 844, touch: true }, { width: 1280, height: 720 }, { width: 844, height: 390, touch: true }]) {
+      const g = await pair(t, { ...size, speed: 1 }), [me] = g.seats;
+      await both(g);
+      for (const [phase, state] of [['half', run['bought:2']], ['lost', weak(run['bought:1'], 3)], ['spoils', run['bought:0']]]) {
+        const name = `${phase}, ${size.width}x${size.height}`, spots = [];
+        let s = await put(g, state);
+        for (const [seat, page] of g.seats.entries()) { await shows(page, 'camp'); const a = { type: 'ready', on: true, morning: s.morning }; s = reduce(s, a, { seat, now: 0 }); await page.evaluate((x) => window.__mp.api.dispatch(x), a); }
+        await both(g, s.last.n);
+        for (const page of g.seats) { await page.bringToFront(); await page.waitForSelector(`${ROOT}[data-mode="fight"]`, { timeout: 8000 }); spots.push(await middle(page, 'skip')); }
+        for (let end = 0, last = Date.now() + 60000; !end || Date.now() < end;) {
+          assert.ok(Date.now() < last, `${name}: it ends`);
+          for (const [i, page] of g.seats.entries()) { await page.bringToFront(); await page.mouse.click(...spots[i]); }
+          if (!end && (await Promise.all(g.seats.map((p) => p.locator(ROOT).getAttribute('data-mode')))).every((m) => m !== 'fight')) end = Date.now() + 1800;
+        }
+        assert.deepEqual(await both(g), s, `${name}: nobody has pressed what came there`);
+        for (const page of g.seats) await shows(page, phase);
+        if (phase !== 'lost') continue;
+        // Whoever has a finger just where the new button comes has to wait as well, and then it takes one press
+        await click(me, 'again');
+        await me.waitForSelector(`${ROOT}[data-mode="fight"][data-awake="true"]`);
+        const hasty = me.evaluate((r) => new Promise((ok) => {
+          const root = document.querySelector(r), b = root.querySelector('[data-testid="next"]'), send = (type, Kind) => b.dispatchEvent(new Kind(type, { bubbles: true, detail: 1 }));
+          let presses = 0, since = 0;
+          const timer = setInterval(() => {
+            if (b.hidden) return;
+            since ||= performance.now();
+            if (performance.now() - since > 650) { clearInterval(timer); ok([presses > 4, root.dataset.mode, b.classList.contains('is-coming')]); return; }
+            presses++; send('pointerdown', PointerEvent); send('pointerup', PointerEvent); send('click', MouseEvent);
+          }, 40);
+        }), ROOT);
+        await click(me, 'skip');
+        assert.deepEqual(await hasty, [true, 'after', true], name);
+        await click(me, 'next');
+        await shows(me, 'camp');
+      }
+      await g.close?.();
+    }
   },
 
   'what my friend is doing, and waiting for them': async (t) => {
@@ -771,6 +835,13 @@ const parts = {
         await settled(page);
         wrong.push(...(await page.evaluate(misfits, ROOT)).map((x) => `${w}x${h}, ${name}: ${x}`));
         await snap(page, `fits-${w}x${h}-${name.replace(':', '-')}`);
+        if (name === 'full') for (const id of ['shop-mine-0', 'pet-theirs-0', 'pet-mine-0']) { // with the button that belongs to it: "Pin", "Swap", "Sell"
+          await click(page, id);
+          await page.waitForSelector(`${ROOT} .pm-bar > :is(.is-sell, .is-pin, .is-ask):not([hidden], .is-coming)`);
+          wrong.push(...(await page.evaluate(misfits, ROOT)).map((x) => `${w}x${h}, ${name}, ${id}: ${x}`));
+          await snap(page, `fits-${w}x${h}-${id}`);
+          await page.keyboard.press('Escape');
+        }
         if (name !== 'bought:4') continue;
         await page.locator('[data-testid="chat"]').click();
         await settled(page);

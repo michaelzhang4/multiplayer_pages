@@ -218,7 +218,7 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
       });
     }
   }
-  function arrange() { measure(); mark(); for (const [unit, at] of plan()) put(unit, at); if (guest) { put(guest, place('foes', me, 0, 1, guest)); if (guest.shadow.classList.contains('is-dent')) dent(guest); } for (const b of boards) for (const x of b.benches) x.style.top = px((b.seat === me ? m.h : 0) + m.shelf + m.wait * 1.05); }
+  function arrange() { measure(); mark(); if (guest) { put(guest, place('foes', me, 0, 1, guest)); if (guest.shadow.classList.contains('is-dent')) dent(guest); } for (const [unit, at] of plan()) put(unit, at); for (const b of boards) for (const x of b.benches) x.style.top = px((b.seat === me ? m.h : 0) + m.shelf + m.wait * 1.05); }
 
   /** Where somebody stands, not where it has jumped to for the moment: the middle of its body, its feet, its width. */
   function spot(unit) {
@@ -236,10 +236,11 @@ export function createArena({ stage, pace, me, nameFor, onUnit, prefix }) {
     const beside = !m.tall && guest?.at, left = beside ? guest.at.x - guest.size * 0.5 : W, y0 = m.shelf + 4, y1 = Math.max(y0 + m.h * 0.3, Math.min(top(all), m.tall && guest?.at ? guest.at.y - guest.size : H));
     return { x: left / 2, aim: (y0 + y1) / 2, y0, y1, wide: left * 0.94 };
   }
-  /** The ground gives way under somebody large: a dent, and whatever sinks into it below its edge is not seen any more. */
+  /** The ground gives way under somebody large: a dent, and whatever sinks into it below its edge is not seen any more. Whoever has floated sits now, and only breathes. */
   function dent(unit) {
     const s = unit.size, x = s * 0.5, y = s * 0.93, a = s * 0.47, b = s * 0.075, far = s * 2;
     unit.shadow.classList.add('is-dent');
+    unit.idle.classList.remove('is-afloat');
     unit.node.querySelector('.pmb-ground').style.clipPath = `path("M${-far} ${-far}H${far * 2}V${y.toFixed(1)}H${(x + a).toFixed(1)}A${a.toFixed(1)} ${b.toFixed(1)} 0 0 1 ${(x - a).toFixed(1)} ${y.toFixed(1)}H${-far}Z")`;
   }
   /** Beaten, but it stays: it does not belong to the fight any more. */
