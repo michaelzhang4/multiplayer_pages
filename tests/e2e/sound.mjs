@@ -6,7 +6,7 @@ import { startServer } from '../../dev/serve.mjs';
 // Decibels in the loudest tenth of a second. Music and videos sit around -16.
 const BIG = new Set(['burstRed', 'burstYellow', 'burstGreen', 'burstBlue', 'boom', 'win', 'lose', 'cheer', 'evolve', 'bloom', 'thump', 'touchdown', 'sting', 'bass', 'ping', 'ding1', 'ding2', 'ding3', 'ding4', 'ding5',
   'grown', 'gather', 'glory', 'arriveSea', 'arriveVolcano', 'arriveSky', 'roar', 'trophy', 'wham', 'thunder', 'quake', 'heartbeat', 'bust', 'liftoff']);
-const SMALL = new Set(['burstWhite', 'error', 'swap', 'coin', 'jelly', 'passer', 'morse', 'toggle', 'clink', 'crack', 'egg', 'quack', 'twinkle', 'snore', 'knot']);
+const SMALL = new Set(['burstWhite', 'error', 'swap', 'coin', 'jelly', 'passer', 'morse', 'toggle', 'clink', 'crack', 'egg', 'quack', 'twinkle', 'snore', 'knot', 'spice', 'grind', 'cloth', 'camp']);
 const QUIET = new Set(['click', 'flag', 'unflag', 'pop', 'card']); // heard all the time, everywhere
 const target = (name) => (BIG.has(name) ? -19 : QUIET.has(name) ? -30 : SMALL.has(name) || /^(gem|puff|creak)\d/.test(name) ? -25 : -22);
 const SLACK = 4, PEAK = -.4;

@@ -7,6 +7,8 @@ import { botAction, slowAction } from './hanabi-bot.mjs';
 import { botMove } from '../unit/metals-bot.mjs';
 import { createCrew } from '../unit/landing-bot.mjs';
 import { decide } from '../../dev/monsters-balance.mjs';
+import { presses, think } from '../../dev/caravan-bots.mjs';
+import { createRng } from '../../js/core/rng.js';
 import { findTrio } from '../../js/games/lanterns/logic.js';
 import { canStay, points } from '../../js/games/seven/logic.js';
 import { canMatch } from '../../js/games/packmates/logic.js';
@@ -574,7 +576,7 @@ const scenarios = {
     while (s.phase !== 'over') {
       const seat = s.phase === 'pause' ? clicks % 2 : s.ask?.seat ?? s.turn, me = g.both[seat];
       const wish = s.phase === 'pause' ? 'next' : s.ask ? `give-${s.ask.to.find((x) => x !== seat) ?? seat}` : canStay(s, seat) && points(s.hands[seat]) >= 25 ? 'stay' : 'more';
-      await me.until((id) => document.querySelector(`.g-seven [data-testid="${id}"]`)?.getAttribute('aria-disabled') === 'false', wish);
+      await me.until((id) => { const button = document.querySelector(`.g-seven [data-testid="${id}"]`); return button?.checkVisibility() && button.getAttribute('aria-disabled') === 'false'; }, wish); // not only enabled: it may still be hidden from the turn before
       await sleep(330); // a click right after a card was meant for the moment before it, and does not count
       await me.click(wish);
       s = await table(s.last.n + 1);
@@ -592,6 +594,46 @@ const scenarios = {
     await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.round === 1 && window.__mp.state.phase !== 'over')));
     s = await table();
     assert.deepEqual([s.goal, s.score, s.first], [100, [0, 0], 1 - first], 'from the beginning, and the other player starts');
+  },
+
+  async 'main path: a short Spice Caravan with real clicks and a reload on each side, and a second one'(t) {
+    const g = await twoPlayers(t), rng = createRng('flow'), minds = ['steady', 'sprinter'];
+    for (const p of g.both) await p.page.emulateMedia({ reducedMotion: 'reduce' }); // nothing flies, so nothing has to be waited for
+    await g.guest.click('game-caravan');
+    await g.guest.click('opt-game-short');
+    for (const p of g.both) await p.until(() => ['game-caravan', 'opt-game-short'].every((id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute('aria-pressed') === 'true'));
+    await startGame(g, 'caravan', g.guest);
+    const shared = (s) => JSON.stringify([s.players, s.row, s.orders, s.coins, s.turn]);
+    const table = async (atLeast = 0, timeout = 20000) => {
+      for (const end = Date.now() + timeout; ; await sleep(25)) {
+        const [a, b] = await Promise.all(g.both.map((p) => p.state().catch(() => null))); // while a page loads, there is nothing to look at
+        if (a?.row && b?.row && a.last.n >= atLeast && a.last.n === b.last.n && shared(a) === shared(b)) return b;
+        if (Date.now() > end) assert.fail(`the seats never agreed on event ${atLeast}: ${a?.last?.n} and ${b?.last?.n}`);
+      }
+    };
+    let s = await table(), moves = 0;
+    const { turn: first } = s;
+    assert.deepEqual([s.goal, s.players.length], [3, 2]);
+    while (!s.over) {
+      const seat = s.turn, me = g.both[seat];
+      await me.until(() => document.querySelector('.g-caravan')?.dataset.turn === 'me');
+      await sleep(330); // a click right after the move of the other was meant for the moment before it, and does not count
+      for (const id of presses(s, seat, think(s, seat, minds[seat], rng))) { await me.click(id); await sleep(30); }
+      s = await table(s.last.n + 1);
+      moves++;
+      if (moves === 5 || moves === 14) {
+        await g.both[moves === 5 ? 1 : 0].page.reload();
+        const now = await table(s.last.n, 40000); // a slow relay can take half a minute
+        assert.equal(shared(now), shared(s), 'the same table after a reload');
+      }
+    }
+    t.note(`${s.over.scores.map((x) => x.sum).join(' to ')} after ${moves} moves`);
+    assert.ok(moves > 14 && s.players[s.finale].done.length === 3);
+    for (const [seat, p] of g.both.entries()) { await p.see('result'); assert.equal(/^You win/.test(await p.text('result')), s.over.winner === seat); }
+    await g.host.click('play-again');
+    await Promise.all(g.both.map((p) => p.until(() => window.__mp.state?.last?.n === 0 && !window.__mp.state.over)));
+    s = await table();
+    assert.deepEqual([s.goal, s.turn], [3, 1 - first], 'from the beginning, and the other player starts');
   },
 
   async 'main path: Packmates up to the second land with real clicks and a reload on each side'(t) {

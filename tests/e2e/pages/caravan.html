@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spice Caravan test bench</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../../css/tokens.css">
+<link rel="stylesheet" href="../../../css/app.css">
+<link rel="stylesheet" href="../../../js/games/caravan/style.css">
+<!-- The table without a room: every seat has a view of its own, and the real rules stand between them.
+     ?seats=2..4  how many play     &show=0,2  whose screens are on the page (all of them without it)     &box=360x592  size of each (the window without it)
+     &seed= &game=short &start=1 &lag=60 -->
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #0b0d12; }
+  main { display: flex; gap: 8px; height: 100%; }
+  main > .game-root { position: relative; inset: auto; flex: 1; min-width: 0; height: 100%; }
+</style>
+<main></main>
+<script type="module">
+  import game from '../../../js/games/caravan/index.js';
+  import { sound } from '../../../js/core/sound.js';
+  import { resultPanel } from '../../../js/core/ui.js';
+  const q = new URLSearchParams(location.search), seats = Number(q.get('seats') ?? 2), lag = Number(q.get('lag') ?? 0), box = q.get('box')?.split('x');
+  const show = q.has('show') ? q.get('show').split(',').map(Number) : Array.from({ length: seats }, (_, i) => i);
+  const colors = ['#ff7a66', '#41cdbb', '#6db3ff', '#b4d95a'], names = (q.get('names') ?? 'Ana,Ben,Cem,Maximiliana').split(',');
+  const players = Array.from({ length: seats }, (_, seat) => ({ seat, name: names[seat], color: colors[seat], flag: 'star', connected: true }));
+  players.forEach((p) => document.documentElement.style.setProperty(`--p${p.seat}`, p.color));
+  let state = game.logic.setup({ seed: q.get('seed') ?? '1', options: { game: q.get('game') ?? 'full' }, startingSeat: Number(q.get('start') ?? 0), seats });
+  const log = [], sounds = [], results = [], marks = [], playersFns = new Set(), views = {};
+  const tell = (initial = false) => { for (const seat of show) views[seat].update(JSON.parse(JSON.stringify(game.logic.view(state, seat))), { initial, pending: false }); };
+  const act = (seat, action) => {
+    const next = game.logic.reduce(state, action, { seat, now: 0 });
+    log.push({ seat, action, ok: next !== state });
+    if (next !== state) { state = next; tell(); }
+  };
+  for (const seat of show) {
+    const root = document.createElement('div');
+    root.className = 'game-root';
+    if (box) Object.assign(root.style, { flex: 'none', width: `${box[0]}px`, height: `${box[1]}px` });
+    root.style.setProperty('--me', colors[seat]);
+    document.querySelector('main').append(root);
+    root.addEventListener('mp:seat', (e) => marks.push({ view: seat, ...e.detail }));
+    let panel = null;
+    views[seat] = game.mount(root, {
+      seat, players, lobby() {}, rematch() {}, toast() {}, send() {}, on: () => () => {},
+      dispatch: (action) => { const wire = JSON.parse(JSON.stringify(action)); if (lag) setTimeout(() => act(seat, wire), lag); else act(seat, wire); },
+      onPlayers(fn) { playersFns.add(fn); return () => playersFns.delete(fn); },
+      sound(name) { sounds.push({ seat, name }); if (name && q.has('loud')) sound.play(name); },
+      result(r) { results.push({ seat, ...r }); panel ??= resultPanel(root, { onAgain() {}, onNext() {}, onChange() {} }); panel.set(r); },
+    });
+  }
+  tell(true);
+  window.bench = {
+    views, log, sounds, results, marks, players, act, game,
+    get state() { return state; },
+    /** Puts a position on the table: as if everybody had just come in, or as the next thing that happens. */
+    load(next, initial = true) { state = next; tell(initial); },
+    raw(seat, any, info = {}) { views[seat].update(any, info); },
+    away(seat, gone) { state = game.logic.away(state, seat, gone, { now: 0 }); tell(); },
+    renamed: () => playersFns.forEach((f) => f(players)),
+  };
+</script>
+</html>

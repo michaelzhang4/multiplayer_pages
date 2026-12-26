@@ -87,6 +87,41 @@ const checks = {
     await r.close();
   },
   async 'a guest that sends junk of every kind (Metal Market)'() { await junk('metals'); },
+  async 'a host that poisons every card, spice, order and list it sends (Spice Caravan)'() {
+    const r = await room('caravan');
+    await r.host.evaluate((EVIL) => {
+      const t = window.__mp.transport, real = t.send.bind(t);
+      const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
+      const many = [1e9, EVIL, -1, 1e300], trade = { type: 'play', seat: 0, card: '4>33', times: 1e9, ups: Array(500).fill(EVIL), drop: many, got: many }, buy = { type: 'buy', seat: 1, card: '+4', slot: 1e9, pay: Array(500).fill(EVIL), drop: many, got: many };
+      const sold = { type: 'deliver', seat: 0, order: '1234', slot: EVIL, coin: EVIL }, someone = { spices: Array(500).fill(1e9), cards: Array(5000).fill({ id: '+4', used: EVIL }), done: Array(5000).fill({ id: '1234', coin: EVIL }), did: { ...trade, seat: EVIL } };
+      const kinds = [
+        (v, n) => ({ ...leaves(v), last: { ...leaves(v.last), n } }), (v) => leaves(v), () => ({}), () => ({ last: null, row: null, orders: {}, players: null, coins: EVIL }),
+        (v, n) => ({ ...v, row: Array(5000).fill({ id: '4>33', on: many }), orders: Array(5000).fill('1234'), coins: many, deck: EVIL, tags: 1e300, last: { ...trade, n } }),
+        (v, n) => ({ ...v, row: [{ id: EVIL, on: EVIL }, { id: '__proto__' }, null, EVIL, 7], orders: [EVIL, '__proto__', null, {}, 7], last: { ...buy, n } }),
+        (v, n) => ({ ...v, players: Array(5000).fill(someone), turn: EVIL, goal: 1e300, last: { ...sold, n } }), (v, n) => ({ ...v, players: [someone, { did: EVIL }], away: EVIL, finale: EVIL, first: EVIL, last: { ...sold, seat: EVIL, n } }),
+        (v, n) => ({ ...v, last: { n, type: '__proto__', seat: EVIL } }), (v, n) => ({ ...v, last: { ...trade, card: '__proto__', n } }), (v, n) => ({ ...v, undo: EVIL, last: { ...sold, order: 'constructor', n } }),
+        (v, n) => ({ ...v, players: [someone, someone], over: { winner: EVIL, ranking: Array(5000).fill(EVIL), scores: EVIL }, last: { ...sold, n } }),
+      ];
+      t.send = (m, o) => { if (m?.t === 'view') window.honest = m; return real(m, o); };
+      window.forge = (k) => { const { honest } = window, make = kinds[k]; if (make) real({ ...honest, v: honest.v + k + 1, state: make(honest.state, honest.state.last.n + k + 1) }); return !!make; };
+    }, EVIL);
+    // One honest move, then every kind of poison in its envelope, while the guest reads the full text of something.
+    const [seat, n] = await r.host.evaluate(() => [window.__mp.state.turn, window.__mp.state.last.n]);
+    await [r.host, r.guest][seat].evaluate((n) => window.__mp.api.dispatch({ type: 'play', card: '+11', n }), n);
+    await r.host.waitForFunction(() => window.honest, null, { timeout: 8000 });
+    for (let k = 0; await r.host.evaluate((k) => window.forge(k), k); k++) {
+      await r.guest.locator(k % 2 ? '[data-testid="player-0"]' : '[data-testid="player-1"]').hover({ force: true, timeout: 3000 }).catch(() => {});
+      await r.guest.waitForTimeout(500);
+      assert.deepEqual(await damage(r.guest), none);
+    }
+    assert.equal(await r.guest.evaluate(() => window.__mp.state.over?.winner), EVIL, 'the poison really arrived');
+    await r.guest.waitForTimeout(3500); // spices fly, and the scores open
+    assert.deepEqual(await damage(r.guest), none);
+    assert.ok(await r.guest.evaluate(() => { const all = document.querySelectorAll('.g-caravan *').length; return all > 100 && all < 6000; }), 'the table is still there, and no list was endless');
+    assert.deepEqual(r.errors.guest, []);
+    await r.close();
+  },
+  async 'a guest that sends junk of every kind (Spice Caravan)'() { await junk('caravan'); },
   async 'a host that sends every kind of wrong table (Word Spies)'() {
     const r = await room('wordspies'), said = [];
     r.guest.on('console', (m) => { if (m.type() === 'error') said.push(m.text()); });

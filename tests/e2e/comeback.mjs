@@ -54,6 +54,23 @@ const MIDDLE = {
     return async () => assert.deepEqual(await raised(), ['hand-1'], 'the metal is still raised');
   },
 
+  async caravan({ pages, host, guest }) {
+    if ((await stateOf(host)).turn === 0) { await act(host, { type: 'play', card: '+11', n: 0 }); await reached(pages, 1); }
+    const s = await stateOf(guest), load = () => guest.evaluate(() => [0, 1, 2, 3].map((k) => document.querySelectorAll(`.g-caravan .cv-mine .cv-piece[data-kind="${k}"]`).length));
+    await guest.waitForTimeout(900);
+    await id(guest, 'card-1').click();
+    await id(guest, 'pick-0').click();
+    const half = [s.players[1].spices[0] - 1, s.players[1].spices[1] + 1, 0, 0];
+    assert.deepEqual(await load(), half);
+    return async () => {
+      assert.deepEqual(await load(), half, 'one spice is raised, and I may raise another');
+      await id(guest, 'pick-1').click();
+      await reached(pages, s.last.n + 1);
+      const { last } = await stateOf(guest);
+      assert.deepEqual([last.type, last.seat, last.card, last.ups], ['play', 1, '^2', [0, 1]]);
+    };
+  },
+
   async landing({ pages, guest }) {
     for (const page of pages) await act(page, { type: 'roll' });
     await reached(pages, 2);

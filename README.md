@@ -15,6 +15,7 @@ Games so far:
 - **Lantern Rush**: spot three lantern cards that belong together before your partner does.
 - **Packmates**: raise two teams of little creatures side by side, trade pets and relics, and win nine fights together, through the sea, the volcano and the sky. Three hearts for both.
 - **Seven or Bust**: one more card, or stay? The same number twice and your balloon bursts.
+- **Spice Caravan**: collect traders who turn mustard into chilli, bay and cloves, and deliver what the night market orders.
 
 Beside every game: reactions with any emoji or your own stickers, and a small chat.
 
