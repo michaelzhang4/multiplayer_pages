@@ -235,7 +235,7 @@ export const EFFECTS = {
     run: (c) => { if (!oneMore(c)) c.status(c.me, 'again', 1); }, idle: oneMore,
   },
   next: { words: ({ next }) => `next attack +${next} per hit`, full: ({ next }, a) => [`Every hit of ${a.your} next attack deals ${next} more damage, whichever monster makes it.`, a.waiting > 0 && `Together with what is waiting already: ${a.waiting + next}.`], run: (c, { next }) => c.status(c.me, 'next', c.me.next + next) },
-  rage: { words: ({ rage }) => `+${rage} per hit`, full: ({ rage }, a) => [`From now on every hit of ${a.your} monsters deals ${rage} more damage.`], since: ({ rage }, a) => `every hit of ${a.your} monsters deals ${rage} more damage`, run: (c, { rage }) => c.status(c.me, 'rage', c.me.rage + rage) },
+  rage: { words: ({ rage }) => `+${rage} per hit`, each: ({ rage }) => `+${rage} more per hit`, full: ({ rage }, a) => [`From now on every hit of ${a.your} monsters deals ${rage} more damage.`], since: ({ rage }, a) => `every hit of ${a.your} monsters deals ${rage} more damage`, run: (c, { rage }) => c.status(c.me, 'rage', c.me.rage + rage) },
   fill: { words: () => 'fully charged', full: () => ['Tops up this monster\'s charge until it can pay for either of its moves.'], did: () => 'topped up its charge until it could pay for either of its moves', run: (c) => c.fill() },
   charge: { words: ({ charge }) => `${charge} charge each`, full: ({ charge }, a) => [`Each of ${a.your} monsters gets ${charge} charge, always where it lacks the most.`], run: (c, { charge }) => c.charge(charge) },
   /** Lasting: from now on the quick move strikes this often. See `effectsOf` in roster.js. */
