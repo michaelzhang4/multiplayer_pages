@@ -1,5 +1,5 @@
-// Fusling → Boomconda → Kaboomslang
-export default { name: 'Kaboomslang', final: (u) => `<svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg"><defs>
+// Fusling → Boomconda → Bombaclat
+export default { name: 'Bombaclat', final: (u) => `<svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg"><defs>
 <radialGradient id="${u}-hd" gradientUnits="userSpaceOnUse" cx="120.5" cy="112" r="88"><stop offset=".4" stop-color="#ffe27a"/><stop offset=".66" stop-color="#ffa53c"/><stop offset=".95" stop-color="#f0572f"/></radialGradient>
 <radialGradient id="${u}-gl"><stop offset="0" stop-color="#fff0b0" stop-opacity="0.95"/><stop offset=".4" stop-color="#ffb23a" stop-opacity="0.55"/><stop offset="1" stop-color="#ff6a2a" stop-opacity="0"/></radialGradient>
 <radialGradient id="${u}-th" gradientUnits="userSpaceOnUse" cx="146" cy="98" r="52"><stop offset="0" stop-color="#ffe88a"/><stop offset=".35" stop-color="#ff8a2e"/><stop offset=".8" stop-color="#8a1440"/><stop offset="1" stop-color="#5c0f38"/></radialGradient>

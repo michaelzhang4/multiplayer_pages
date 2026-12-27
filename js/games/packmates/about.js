@@ -9,7 +9,7 @@ const NAMES = {
   finlet: ['Finlet', 'Sharkour', 'Tidalodon'], foalm: ['Foalm', 'Surgallop', 'Maelsteed'], lapup: ['Lapup', 'Surfur', 'Howltide'],
   sporling: ['Sporling', 'Truffighter', 'Mushogun'], rosebuddy: ['Rosebuddy', 'Florampage', 'Citadahlia'], squoak: ['Squoak', 'Oakrobat', 'Oakdrasil'],
   snipkin: ['Snipkin', 'Clawdel', 'Crabelot'], beatkin: ['Beatkin', 'Grooveti', 'Decibeast'], twigator: ['Twigator', 'Loggerjaw', 'Evergator'],
-  fusling: ['Fusling', 'Dynadder', 'Kaboomslang'], embercrow: ['Embercrow', 'Rookindle', 'Ravenova'],
+  fusling: ['Fusling', 'Dynadder', 'Bombaclat'], embercrow: ['Embercrow', 'Rookindle', 'Ravenova'],
   nuggoink: ['Nuggoink', 'Boarnanza', 'Midaswine'], berribat: ['Berribat', 'Fangrove', 'Noctorchard'], bulbug: ['Bulbug', 'Wattabug', 'Lampyrion'], dambino: ['Dambino', 'Dambition', 'Damageddon'],
   inkpip: ['Inkpip', 'Tentadet', 'Octomiral'], snaplet: ['Snaplet', 'Chomposy', 'Gargantulip'], kilnling: ['Kilnling', 'Stovine', 'Crucibull'],
   nebkit: ['Nebkit', 'Prowlaris', 'Constellion'], voltray: ['Voltray', 'Mantamp', 'Tempestray'],

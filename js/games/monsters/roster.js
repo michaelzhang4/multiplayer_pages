@@ -57,7 +57,7 @@ export const ROSTER = {
     every: [{ clear: 'random', n: 3 }],
   },
   fusling: {
-    names: ['Fusling', 'Dynadder', 'Kaboomslang'],
+    names: ['Fusling', 'Dynadder', 'Bombaclat'],
     moves: [
       { name: 'Fizz Bite', cost: { F: 2, E: 2 }, does: [{ hit: 5, times: 2 }], fx: 'bite' },
       { name: 'Kaboom', cost: { F: 5, E: 5 }, does: [{ hit: 36 }, { self: 8 }], fx: 'bomb' },
