@@ -26,24 +26,30 @@ const now = (a, value) => (a.owner ? `: ${value(a)} now` : '');
 /** The square of 3×3 cells around a cell, moved in from the edge so that all of it is on the board. */
 const around = (at) => { const fit = (x, most) => Math.max(0, Math.min(most - 3, x - 1)), left = fit(at % W, W), top = fit(Math.floor(at / W), H); return Array.from({ length: 9 }, (_, i) => (top + Math.floor(i / 3)) * W + left + (i % 3)); };
 const EVERYWHERE = Array.from({ length: W * H }, (_, i) => i);
+/** One of so many columns or rows, anywhere but not `own`. */
+const another = (own, most, r) => { const x = r(most - 1); return x < own ? x : x + 1; };
 /**
  * Which gems a move or an arena takes off the board. They count for whoever takes them. `r(n)` is a random whole number below n, `taken` is for
  * afterwards. `place` is the cell of the match that has set off the arena; moves have none.
  */
 const PATTERNS = {
   column: { words: () => 'collects a column', taken: () => 'a random column', full: () => `Takes a random column off the board: ${H} gems.`, cells: ({ r }) => { const x = r(W); return Array.from({ length: H }, (_, y) => y * W + x); } },
-  /** From the arena: the column of the match, and those beside it. */
+  /** From the arena: the column of the match, and another one anywhere. */
   columns: {
-    words: ({ n }) => (n === 1 ? 'collects the column' : `collects ${n} columns`), full: ({ n }) => (n === 1 ? 'You collect the whole column of the match.' : `You collect ${n} whole columns: that of the match and the one beside it.`),
-    cells: ({ place }, { n }) => { const x = Math.min(place % W, W - n); return EVERYWHERE.filter((i) => i % W >= x && i % W < x + n); },
+    words: ({ n }) => (n === 1 ? 'collects the column' : `collects ${n} columns`), full: ({ n }) => (n === 1 ? 'You collect the whole column of the match.' : `You collect ${n} whole columns: that of the match and a random one.`),
+    cells: ({ r, place }, { n }) => { const own = place % W, other = n === 1 ? own : another(own, W, r); return EVERYWHERE.filter((i) => i % W === own || i % W === other); },
   },
   bottom: { words: () => 'collects the bottom row', taken: () => 'the bottom row', full: () => `Takes the bottom row off the board: ${W} gems.`, cells: () => Array.from({ length: W }, (_, x) => (H - 1) * W + x) },
-  /** For a move anywhere, for the arena where the match was. */
+  /** For a move anywhere and next to each other, for the arena where the match was, and another one anywhere. */
   rows: {
     words: ({ n }, { placed }) => (n === 1 ? `collects ${placed ? 'the' : 'a'} row` : `collects ${n} rows`), taken: ({ n }) => (n === 1 ? 'a random row' : `${n} rows`),
-    full: ({ n }, { placed }) => (placed ? (n === 1 ? 'You collect the whole row of the match.' : `You collect ${n} whole rows: that of the match and the one beside it.`)
+    full: ({ n }, { placed }) => (placed ? (n === 1 ? 'You collect the whole row of the match.' : `You collect ${n} whole rows: that of the match and a random one.`)
       : n === 1 ? `Takes a random row off the board: ${W} gems.` : `Takes ${n} rows next to each other off the board: ${n * W} gems.`),
-    cells: ({ r, place }, { n }) => { const y = place === undefined ? r(H + 1 - n) : Math.min(Math.floor(place / W), H - n); return Array.from({ length: n * W }, (_, i) => y * W + i); },
+    cells({ r, place }, { n }) {
+      if (place === undefined) { const y = r(H + 1 - n); return Array.from({ length: n * W }, (_, i) => y * W + i); }
+      const own = Math.floor(place / W), other = n === 1 ? own : another(own, H, r);
+      return EVERYWHERE.filter((i) => [own, other].includes(Math.floor(i / W)));
+    },
   },
   /** From the arena: the gems around the match, and as many somewhere else, where the two share as few as possible. */
   blast: {

@@ -284,11 +284,11 @@ const row = (top) => [top, 'FLECWLE', ...QUIET.match(/.{7}/g).slice(2)].join('')
 /** The same swap makes a match of so many gems in the top row, from its left end on. */
 const LINES = { 3: row('WFFLECB'), 4: row('WFFFECB'), 5: row('WFFFFCB'), 6: row('WFFFFFB') };
 const range = (n, f = (i) => i) => Array.from({ length: n }, (_, i) => f(i)), byNumber = (list) => [...list].sort((x, y) => x - y);
-const cellsOf = (e) => byNumber(e.groups.flatMap(([, at]) => at)), beside = (at, n, most) => Math.min(at, most - n);
-/** The cells an arena collects for a match at that place, straight from what the players are told. The second explosion is somewhere else: `rest`. */
+const cellsOf = (e) => byNumber(e.groups.flatMap(([, at]) => at)), LINE = { springs: (i) => i % W, castle: (i) => Math.floor(i / W) };
+/** The cells an arena collects for a match at that place, straight from what the players are told. For five or more there is as much again somewhere else: `rest`. */
 const AREA = {
-  springs: (at, n) => range(CELLS).filter((i) => i % W >= beside(at % W, n, W) && i % W < beside(at % W, n, W) + n),
-  castle: (at, n) => range(CELLS).filter((i) => { const y = Math.floor(i / W), from = beside(Math.floor(at / W), n, H); return y >= from && y < from + n; }),
+  springs: (at) => range(CELLS).filter((i) => LINE.springs(i) === LINE.springs(at)),
+  castle: (at) => range(CELLS).filter((i) => LINE.castle(i) === LINE.castle(at)),
   lava: (at) => { const x = Math.max(0, Math.min(W - 3, (at % W) - 1)), y = Math.max(0, Math.min(H - 3, Math.floor(at / W) - 1)); return range(9, (i) => (y + Math.floor(i / 3)) * W + x + (i % 3)); },
 };
 /** What the arena did after step `i`, which has set it off: exactly what it is there for, on the board that was there, and marked as its own. */
@@ -305,10 +305,11 @@ function proveArena(before, s, i) {
     for (const c of e.cells) assert.ok(![to, '*'].includes(board[c].toUpperCase()), `${said}: only gems that were something else`);
     return gem;
   }
-  const got = cellsOf(e), area = AREA[s.arena](at, n), rest = got.filter((c) => !area.includes(c));
+  const got = cellsOf(e), area = AREA[s.arena](at), rest = got.filter((c) => !area.includes(c));
   assert.deepEqual([e.t, e.by], ['clear', { springs: 'columns', lava: 'blast', castle: 'rows' }[s.arena]], said);
   assert.ok(area.every((c) => got.includes(c)), said);
-  if (s.arena !== 'lava' || n === 1) assert.deepEqual(rest, [], said);
+  if (n === 1) assert.deepEqual(rest, [], said);
+  else if (s.arena !== 'lava') assert.deepEqual([rest.length, new Set(rest.map(LINE[s.arena])).size], [area.length, 1], `${said}: another whole one`);
   else { // the second one is a square of its own, and shares as few gems with the first one as the board allows: at most the one in the corner
     const squares = [...new Set(range(CELLS, (i) => String(AREA.lava(i))))].map((x) => x.split(',').map(Number)), shared = (x) => x.filter((c) => area.includes(c)).length, least = Math.min(...squares.map(shared));
     assert.ok(least <= 1 && squares.some((x) => shared(x) === least && rest.every((c) => x.includes(c)) && x.every((c) => got.includes(c))), said);
@@ -329,6 +330,20 @@ test('a match of four sets off the arena, and a larger one twice as much of it, 
     assert.equal(s.last.steps.filter((e) => e.arena).length, 1, `${what}: once, and that is all of it`);
     assert.deepEqual([s.players[0].hp, s.players[0].shield, s.players[1]], [before.players[0].hp, 0, before.players[1]], `${what}: nothing happens to anybody's health`);
     assert.equal(matches(decode(s.board)).length, 0);
+  }
+});
+
+test('the second column and the second row are anywhere, but never the same one twice', () => {
+  for (const [at, most] of [['springs', W], ['castle', H]]) for (const top of [5, 6]) {
+    const seen = Array(most).fill(0);
+    for (let i = 0; i < 400; i++) {
+      const s = act(arena(['cinderpaw', 'finlet'], ['coilbit', 'nebkit'], { arena: at, board: LINES[top], seed: `second ${i}` }), { type: 'swap', a: 0, b: 7 }), e = s.last.steps.find((x) => x.arena), own = LINE[at](s.last.steps.find((x) => x.t === 'power').at);
+      for (const line of new Set(cellsOf(e).map(LINE[at]))) if (line !== own) seen[line]++;
+      assert.equal(own, 0);
+    }
+    assert.equal(seen[0], 0);
+    assert.equal(sum(seen), 400, 'one more each time');
+    for (const n of seen.slice(1)) assert.ok(Math.abs(n - 400 / (most - 1)) < 4.5 * Math.sqrt(400 / (most - 1)), `${at}: each of them about as often: ${seen}`);
   }
 });
 
@@ -706,9 +721,9 @@ test('the cards of a monster say at any time what both evolutions bring or broug
 
 test('the card of the arena says what a match of four and a larger one bring there, in the same words everywhere', () => {
   const SAID = {
-    springs: ['You collect the whole column of the match.', 'You collect 2 whole columns: that of the match and the one beside it.'],
+    springs: ['You collect the whole column of the match.', 'You collect 2 whole columns: that of the match and a random one.'],
     lava: ['You collect the 3×3 gems around the match.', 'You collect the 3×3 gems around the match, and 3×3 more somewhere else.'],
-    castle: ['You collect the whole row of the match.', 'You collect 2 whole rows: that of the match and the one beside it.'],
+    castle: ['You collect the whole row of the match.', 'You collect 2 whole rows: that of the match and a random one.'],
     crystals: ['Each of your monsters gets 2 charge, always where it lacks the most.', 'Each of your monsters gets 4 charge, always where it lacks the most.'],
     aurora: ['Turns 1 random gem into a rainbow gem, which matches with any colour.', 'Turns 2 random gems into rainbow gems, which match with any colour.'],
     swamp: ['Turns 3 random gems into the kind you matched.', 'Turns 6 random gems into the kind you matched.'],

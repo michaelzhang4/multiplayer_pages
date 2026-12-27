@@ -1,6 +1,6 @@
 // What every arena does with the board, as pictures: a jet of water, a ball out of a cannon and so on. The rules have decided long before which gems
 // it is about; this only shows how they go. All of them begin while the gems of the match are still falling (`omen`) and come true the moment those
-// lie still (`strike`), so that nobody waits for them. For five gems or more everything is larger. Drawn like the monsters: dark contours, flat colours.
+// lie still (`strike`), so that nobody waits for them. For five gems or more everything is larger, or comes twice. Drawn like the monsters: dark contours, flat colours.
 import { TONES } from './art.js';
 import { H, W } from './board.js';
 
@@ -8,6 +8,9 @@ const TAU = Math.PI * 2;
 const col = (i) => i % W, row = (i) => Math.floor(i / W);
 /** The first and the last column or row of some cells. */
 const span = (cells, of) => { const all = cells.map(of); return [Math.min(...all), Math.max(...all)]; };
+/** Which columns or rows these cells are, that of the match first. For five gems or more there is a second one anywhere, and it comes so many ms later. */
+const linesOf = (cells, of, place) => [...new Set(cells.map(of))].sort((a, b) => (b === of(place)) - (a === of(place)));
+const SECOND = 140;
 /** An outline through these points: straight, or closed and soft. */
 const line = (points) => { const p = new Path2D(); points.forEach((q, i) => p[i ? 'lineTo' : 'moveTo'](...q)); return p; };
 function soft(points) {
@@ -41,45 +44,51 @@ export function createPowers({ fx, tiles, quake, sound }) {
 
   return {
     /** Water shoots up through the column and takes the gems along. */
-    springs({ s, box, X, cells, large }) {
-      const [a, b] = span(cells, col), x = (X(a) + X(b)) / 2, half = ((b - a + 1) * s) / 2, w = half - s * 0.07, foot = box.y + box.h, over = s * (large ? 0.75 : 0.45), UP = 180, DOWN = 320, WATER = ['#ffffff', '#a8fff0', '#5fe3d3'];
-      const rise = (k) => k ** 1.7, sink = (k) => k ** 1.6, foam = Array.from({ length: large ? 8 : 5 }, (_, i) => [(2 * i) / (large ? 7 : 4) - 1, 0.2 + 0.07 * ((i * 3) % 4) / 3]); // the gems that follow fall as the water sinks
+    springs({ s, box, X, place, cells, large }) {
+      const w = s * 0.43, foot = box.y + box.h, over = s * (large ? 0.65 : 0.45), UP = 180, DOWN = 320, WATER = ['#ffffff', '#a8fff0', '#5fe3d3'], jets = linesOf(cells, col, place), lag = (x) => Math.max(0, jets.indexOf(x)) * SECOND;
+      const rise = (k) => k ** 1.7, sink = (k) => k ** 1.6, foam = Array.from({ length: 5 }, (_, i) => [i / 2 - 1, 0.2 + 0.07 * ((i * 3) % 4) / 3]); // the gems that follow fall as the water sinks
       return {
         omen(ms) {
-          scene(ms + 60, (g, k) => {
-            const top = foot - box.h * out(k * 1.3), beam = g.createLinearGradient(0, foot, 0, top - 1);
-            beam.addColorStop(0, '#a8fff088'); beam.addColorStop(0.5, '#a8fff030'); beam.addColorStop(1, '#a8fff000');
-            g.globalAlpha = Math.min(1, k * 2); g.fillStyle = beam; g.fillRect(x - half, top, 2 * half, foot - top);
-            glow(x, foot, half * (1 + 0.8 * k), '#5fe3d3', 0.75 * k);
-            const h = s * 0.42 * k * (1 + 0.12 * Math.sin(k * 30));
-            g.globalAlpha = 1; ink(g, soft([[x - w * 1.1, foot + 4], [x - w * 0.7, foot - h * 0.5], [x, foot - h * 1.5], [x + w * 0.7, foot - h * 0.5], [x + w * 1.1, foot + 4]]), '#8ff0e2', 3);
-          });
-          burst(x, foot, { n: large ? 18 : 10, colors: WATER, speed: [s * 0.8, s * 3.4], angle: [-2.1, -1], spread: half * 0.8, size: [s * 0.05, s * 0.11], hollow: true, life: [260, ms], gravity: s * 3, delay: 60 });
+          for (const jet of jets) {
+            const x = X(jet), delay = lag(jet);
+            scene(ms + 60, (g, k) => {
+              const top = foot - box.h * out(k * 1.3), beam = g.createLinearGradient(0, foot, 0, top - 1);
+              beam.addColorStop(0, '#a8fff088'); beam.addColorStop(0.5, '#a8fff030'); beam.addColorStop(1, '#a8fff000');
+              g.globalAlpha = Math.min(1, k * 2); g.fillStyle = beam; g.fillRect(x - s / 2, top, s, foot - top);
+              glow(x, foot, s * (0.5 + 0.4 * k), '#5fe3d3', 0.75 * k);
+              const h = s * 0.42 * k * (1 + 0.12 * Math.sin(k * 30));
+              g.globalAlpha = 1; ink(g, soft([[x - w * 1.1, foot + 4], [x - w * 0.7, foot - h * 0.5], [x, foot - h * 1.5], [x + w * 0.7, foot - h * 0.5], [x + w * 1.1, foot + 4]]), '#8ff0e2', 3);
+            }, delay);
+            burst(x, foot, { n: 10, colors: WATER, speed: [s * 0.8, s * 3.4], angle: [-2.1, -1], spread: s * 0.4, size: [s * 0.05, s * 0.11], hollow: true, life: [260, ms], gravity: s * 3, delay: delay + 60 });
+          }
         },
         strike() {
-          sound('splash');
-          if (large) quake(4, UP * 0.7);
-          scene(UP + DOWN, (g, k, t) => {
-            const up = t < UP, q = up ? rise(t / UP) : sink((t - UP) / DOWN), head = up ? lerp(foot, box.y - over, q) : lerp(box.y - over, foot, q), h = foot - head, open = Math.min(1, Math.max(0, (box.y + s * 0.5 - head) / (s * 0.8))), thick = Math.max(2.5, s * 0.05);
-            if (h < 2) return;
-            const less = up ? 1 : 1 - q ** 2, wide = (y) => w * (0.55 + 0.29 * less + 0.05 * Math.sin(y * 0.05 + t * 0.045)), // it gets narrower on its way down, and the foam less
-             side = (z) => [0, 0.25, 0.5, 0.75, 1].map((v) => { const y = foot - h * v * 0.96; return [x + z * wide(y) * (v ? 1 + (v > 0.7 ? 0.25 * open : 0) : 1.12), y]; });
-            const body = soft([...side(-1), ...side(1).reverse()]);
-            ink(g, body, '#35bdb1', thick);
-            lump(g, foam.map(([z, r], i) => disc(s * r * (1 + 0.35 * open) * less, x + z * w * (0.86 + 0.5 * open), head + s * (0.1 * Math.sin(t * 0.05 + i * 2) + 0.16 * z * z * open))), '#e9fffb', thick);
-            g.save(); g.clip(body); // light in the middle, and white streaks that shoot up
-            g.fillStyle = '#9df6e9'; g.fillRect(x - w * 0.62, head, w * 1.24, h);
-            g.strokeStyle = '#fff'; g.lineCap = 'round'; g.setLineDash([s * 0.7, s * 0.5]); g.lineDashOffset = t * s * 0.022;
-            for (const [z, m] of [[-0.36, 0.13], [0.06, 0.2], [0.42, 0.1]]) { g.lineWidth = w * m; g.stroke(line([[x + w * z, foot + s], [x + w * z, head]])); }
-            g.restore();
-          });
-          burst(x, box.y - over * 0.4, { n: large ? 34 : 18, colors: WATER, shape: ['drop', 'dot'], speed: [s * 3, s * (large ? 12 : 9)], angle: [-2.75, -0.4], size: [s * 0.06, s * 0.15], spread: w, gravity: s * 30, drag: 0.5, life: [400, 760], delay: UP * 0.85 });
-          burst(x, foot, { n: large ? 16 : 9, colors: WATER, speed: [s * 2, s * 6], angle: [-3, -0.14], size: [s * 0.06, s * 0.15], spread: w, gravity: s * 14, life: [260, 460] });
-          light(x, box.y, half * 3, '#8df3e6', 380, UP * 0.8, 0.6);
-          tiles.nudge(Array.from({ length: H }, (_, y) => [[y * W + a - 1, -0.1], [y * W + b + 1, 0.1]].filter(([i]) => row(i) === y).map(([i, dx]) => [i, dx, 0, (H - 1 - y) * 22])).flat());
+          for (const jet of jets) {
+            const x = X(jet), delay = lag(jet);
+            sound('splash', delay);
+            if (large) quake(4, delay + UP * 0.7);
+            scene(UP + DOWN, (g, k, t) => {
+              const up = t < UP, q = up ? rise(t / UP) : sink((t - UP) / DOWN), head = up ? lerp(foot, box.y - over, q) : lerp(box.y - over, foot, q), h = foot - head, open = Math.min(1, Math.max(0, (box.y + s * 0.5 - head) / (s * 0.8))), thick = Math.max(2.5, s * 0.05);
+              if (h < 2) return;
+              const less = up ? 1 : 1 - q ** 2, wide = (y) => w * (0.55 + 0.29 * less + 0.05 * Math.sin(y * 0.05 + t * 0.045)), // it gets narrower on its way down, and the foam less
+               side = (z) => [0, 0.25, 0.5, 0.75, 1].map((v) => { const y = foot - h * v * 0.96; return [x + z * wide(y) * (v ? 1 + (v > 0.7 ? 0.25 * open : 0) : 1.12), y]; });
+              const body = soft([...side(-1), ...side(1).reverse()]);
+              ink(g, body, '#35bdb1', thick);
+              lump(g, foam.map(([z, r], i) => disc(s * r * (1 + 0.35 * open) * less, x + z * w * (0.86 + 0.5 * open), head + s * (0.1 * Math.sin(t * 0.05 + i * 2) + 0.16 * z * z * open))), '#e9fffb', thick);
+              g.save(); g.clip(body); // light in the middle, and white streaks that shoot up
+              g.fillStyle = '#9df6e9'; g.fillRect(x - w * 0.62, head, w * 1.24, h);
+              g.strokeStyle = '#fff'; g.lineCap = 'round'; g.setLineDash([s * 0.7, s * 0.5]); g.lineDashOffset = t * s * 0.022;
+              for (const [z, m] of [[-0.36, 0.13], [0.06, 0.2], [0.42, 0.1]]) { g.lineWidth = w * m; g.stroke(line([[x + w * z, foot + s], [x + w * z, head]])); }
+              g.restore();
+            }, delay);
+            burst(x, box.y - over * 0.4, { n: large ? 22 : 18, colors: WATER, shape: ['drop', 'dot'], speed: [s * 3, s * (large ? 11 : 9)], angle: [-2.75, -0.4], size: [s * 0.06, s * 0.15], spread: w, gravity: s * 30, drag: 0.5, life: [400, 760], delay: delay + UP * 0.85 });
+            burst(x, foot, { n: 9, colors: WATER, speed: [s * 2, s * 6], angle: [-3, -0.14], size: [s * 0.06, s * 0.15], spread: w, gravity: s * 14, life: [260, 460], delay });
+            light(x, box.y, s * 1.5, '#8df3e6', 380, delay + UP * 0.8, 0.6);
+            tiles.nudge(Array.from({ length: H }, (_, y) => [[jet - 1, -0.1], [jet + 1, 0.1]].filter(([c]) => c >= 0 && c < W && !jets.includes(c)).map(([c, dx]) => [y * W + c, dx, 0, delay + (H - 1 - y) * 22])).flat());
+          }
           return {
-            how: (i) => ({ ms: UP, way: [0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => ({ y: -(H + 0.9) * rise(k), turn: (row(i) % 2 ? 1 : -1) * 22 * k, size: 1 + 0.08 * Math.min(1, k * 4), offset: k })) }),
-            late: () => UP * 0.9, out: (i) => ({ x: X(col(i)) + ((row(i) % 3) - 1) * s * 0.5, y: box.y - over * 0.6, late: UP + row(i) * 8 }),
+            how: (i) => ({ delay: lag(col(i)), ms: UP, way: [0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => ({ y: -(H + 0.9) * rise(k), turn: (row(i) % 2 ? 1 : -1) * 22 * k, size: 1 + 0.08 * Math.min(1, k * 4), offset: k })) }),
+            late: (x) => lag(x) + UP * 0.9, out: (i) => ({ x: X(col(i)) + ((row(i) % 3) - 1) * s * 0.5, y: box.y - over * 0.6, late: lag(col(i)) + UP + row(i) * 8 }),
           };
         },
       };
@@ -127,42 +136,51 @@ export function createPowers({ fx, tiles, quake, sound }) {
       };
     },
 
-    /** A cannon looks over the frame, and its ball knocks the whole row off the board. For two rows it is a ball as large as both. */
-    castle({ s, box, X, Y, cells, large, dir }) {
-      const [a, b] = span(cells, row), y = (Y(a) + Y(b)) / 2, r = ((b - a + 1) * s) / 2 - s * 0.08, near = dir > 0 ? box.x : box.x + box.w, far = near + dir * box.w, ROLL = large ? 330 : 270, IRON = ['#33406b', '#5a6da3', '#dfe9ff'], SMOKE = ['#dfe6f5', '#b9c6e6', '#8f9fc8'], thick = Math.max(3, s * 0.06);
-      const from = near - dir * r * 0.4, to = far - dir * r * 0.55, when = (i) => (Math.max(0, Math.abs(X(col(i)) - from) - r * 0.7) / Math.abs(to - from)) * ROLL;
+    /** A cannon looks over the frame, and its ball knocks the whole row off the board. For two rows there are two of them. */
+    castle({ s, box, X, Y, place, cells, large, dir }) {
+      const r = s * 0.42, near = dir > 0 ? box.x : box.x + box.w, far = near + dir * box.w, ROLL = 270, IRON = ['#33406b', '#5a6da3', '#dfe9ff'], SMOKE = ['#dfe6f5', '#b9c6e6', '#8f9fc8'], thick = Math.max(3, s * 0.06);
+      const from = near - dir * r * 0.4, to = far - dir * r * 0.55, shots = linesOf(cells, row, place), lag = (y) => shots.indexOf(y) * SECOND, over = (x) => (Math.max(0, Math.abs(X(x) - from) - r * 0.7) / Math.abs(to - from)) * ROLL, when = (i) => lag(row(i)) + over(col(i));
       const barrel = new Path2D(), lip = new Path2D();
       barrel.moveTo(r * 0.4, -r * 0.68); barrel.lineTo(-r * 0.9, -r * 0.84); barrel.arc(-r * 0.9, 0, r * 0.84, -TAU / 4, TAU / 4, true); barrel.lineTo(r * 0.4, r * 0.68); barrel.closePath();
       (lip.roundRect ?? lip.rect).call(lip, r * 0.22, -r * 0.95, r * 0.46, r * 1.9, r * 0.2); // Safari has the first one since 16
-      const cannon = (g, k, back) => { // k: how far it looks out
+      const cannon = (g, y, k, back) => { // k: how far it looks out
         g.globalAlpha *= Math.min(1, k * 4); g.translate(near - dir * (r * 1.7 * (1 - k) + r * 0.35 + back), y); g.scale(dir, 1);
         ink(g, disc(r * 0.24, -r * 1.82, 0), IRON[1], thick); ink(g, barrel, IRON[0], thick);
         g.save(); g.clip(barrel); g.fillStyle = IRON[1]; g.fillRect(-r * 2, -r * 0.54, r * 2.4, r * 0.34); g.fillStyle = '#ffce73'; g.fillRect(-r * 0.86, -r, r * 0.2, 2 * r); g.restore();
         ink(g, lip, IRON[1], thick);
         ink(g, disc(r * 0.6, -r * 0.78, r * 0.72), '#9a6a43', thick); g.strokeStyle = '#5a3a28'; g.lineWidth = r * 0.12; for (const a of [0.4, 1.45, 2.5]) g.stroke(line([1, -1].map((z) => [-r * 0.78 + Math.cos(a) * z * r * 0.56, r * 0.72 + Math.sin(a) * z * r * 0.56]))); // a wheel
       };
-      const flash = (x, size, delay = 0) => scene(170, (g, k) => { g.globalAlpha = 1 - k ** 2; g.translate(x, y); g.scale(1 + k * 0.4, 1 + k * 0.4); const p = spiky(9, size); ink(g, p, '#ffb13d', thick); g.scale(0.55, 0.55); g.fillStyle = '#fffbe0'; g.fill(p); }, delay);
+      const flash = (x, y, size, delay) => scene(170, (g, k) => { g.globalAlpha = 1 - k ** 2; g.translate(x, y); g.scale(1 + k * 0.4, 1 + k * 0.4); const p = spiky(9, size); ink(g, p, '#ffb13d', thick); g.scale(0.55, 0.55); g.fillStyle = '#fffbe0'; g.fill(p); }, delay);
       return {
-        omen(ms) { scene(ms, (g, k) => cannon(g, out(k * 2.2), 0)); burst(near + dir * r * 0.5, y, { n: 5, colors: ['#ffb13d', '#fffbe0'], shape: 'star', speed: [s * 0.5, s * 2.4], size: [s * 0.05, s * 0.1], life: [160, 260], delay: ms * 0.55 }); },
+        omen(ms) {
+          for (const shot of shots) {
+            const y = Y(shot), delay = lag(shot);
+            scene(ms, (g, k) => cannon(g, y, out(k * 2.2), 0), delay);
+            burst(near + dir * r * 0.5, y, { n: 5, colors: ['#ffb13d', '#fffbe0'], shape: 'star', speed: [s * 0.5, s * 2.4], size: [s * 0.05, s * 0.1], life: [160, 260], delay: delay + ms * 0.55 });
+          }
+        },
         strike() {
-          sound('thump'); sound('crunch', ROLL);
-          if (large) quake(5);
-          scene(260, (g, k) => { g.globalAlpha = Math.min(1, 3 * (1 - k)); cannon(g, 1 - 0.9 * k ** 2, r * 0.8 * Math.sin(Math.min(1, k * 2.4) * Math.PI)); });
-          flash(near + dir * r * 0.6, r * 1.3);
-          burst(near + dir * r * 0.4, y, { n: large ? 14 : 8, colors: SMOKE, speed: [s, s * 5], angle: dir > 0 ? [-0.9, 0.9] : [Math.PI - 0.9, Math.PI + 0.9], size: [s * 0.12, s * 0.28], grow: 1.5, line: false, alpha: 0.5, drag: 4, life: [260, 460] });
-          throwIt({ x: from, y }, { x: to, y }, ROLL, (g, k) => {
-            g.strokeStyle = '#fff'; g.lineCap = 'round'; g.lineWidth = Math.max(2, s * 0.05); g.globalAlpha = 0.6;
-            for (const [z, long] of [[-0.62, 1.7], [-0.1, 2.6], [0.5, 2.1]]) g.stroke(line([[-dir * r * 1.05, z * r], [-dir * (r * 1.05 + s * long * Math.min(1, k * 4)), z * r]])); // so fast that the air shows it
-            g.globalAlpha = 1; ink(g, disc(r), IRON[0], thick); g.save(); g.clip(disc(r)); g.fillStyle = IRON[1]; g.fill(disc(r * 0.86, -r * 0.22, -r * 0.26)); g.restore();
-            g.rotate(-0.7); g.fillStyle = IRON[2]; g.beginPath(); g.ellipse(0, -r * 0.55, r * 0.26, r * 0.17, 0, 0, TAU); g.fill();
-          }, { lift: 0, trail: (x) => burst(x - dir * r * 0.8, y, { n: large ? 2 : 1, colors: SMOKE, speed: [0, s * 0.8], size: [s * 0.1, s * 0.2], spread: r * 0.7, grow: 1.6, line: false, alpha: 0.35, life: [200, 380] }) });
-          flash(to, r * 1.15, ROLL);
-          burst(to, y, { n: large ? 20 : 11, colors: [...IRON, '#8a93ad'], shape: ['rock', 'dot'], speed: [s * 2, s * 8], angle: dir > 0 ? [Math.PI - 1.2, Math.PI + 1.2] : [-1.2, 1.2], size: [s * 0.07, s * 0.17], spread: r * 0.8, gravity: s * 18, life: [260, 520], delay: ROLL - 10 });
-          tiles.bump(dir * s * (large ? 0.12 : 0.07), ROLL);
+          for (const shot of shots) {
+            const y = Y(shot), delay = lag(shot);
+            sound('thump', delay); sound('crunch', delay + ROLL);
+            if (large) quake(4, delay);
+            scene(260, (g, k) => { g.globalAlpha = Math.min(1, 3 * (1 - k)); cannon(g, y, 1 - 0.9 * k ** 2, r * 0.8 * Math.sin(Math.min(1, k * 2.4) * Math.PI)); }, delay);
+            flash(near + dir * r * 0.6, y, r * 1.3, delay);
+            burst(near + dir * r * 0.4, y, { n: 8, colors: SMOKE, speed: [s, s * 5], angle: dir > 0 ? [-0.9, 0.9] : [Math.PI - 0.9, Math.PI + 0.9], size: [s * 0.12, s * 0.28], grow: 1.5, line: false, alpha: 0.5, drag: 4, life: [260, 460], delay });
+            throwIt({ x: from, y }, { x: to, y }, ROLL, (g, k) => {
+              g.strokeStyle = '#fff'; g.lineCap = 'round'; g.lineWidth = Math.max(2, s * 0.05); g.globalAlpha = 0.6;
+              for (const [z, long] of [[-0.62, 1.7], [-0.1, 2.6], [0.5, 2.1]]) g.stroke(line([[-dir * r * 1.05, z * r], [-dir * (r * 1.05 + s * long * Math.min(1, k * 4)), z * r]])); // so fast that the air shows it
+              g.globalAlpha = 1; ink(g, disc(r), IRON[0], thick); g.save(); g.clip(disc(r)); g.fillStyle = IRON[1]; g.fill(disc(r * 0.86, -r * 0.22, -r * 0.26)); g.restore();
+              g.rotate(-0.7); g.fillStyle = IRON[2]; g.beginPath(); g.ellipse(0, -r * 0.55, r * 0.26, r * 0.17, 0, 0, TAU); g.fill();
+            }, { delay, lift: 0, trail: (x) => burst(x - dir * r * 0.8, y, { n: 1, colors: SMOKE, speed: [0, s * 0.8], size: [s * 0.1, s * 0.2], spread: r * 0.7, grow: 1.6, line: false, alpha: 0.35, life: [200, 380] }) });
+            flash(to, y, r * 1.15, delay + ROLL);
+            burst(to, y, { n: large ? 14 : 11, colors: [...IRON, '#8a93ad'], shape: ['rock', 'dot'], speed: [s * 2, s * 8], angle: dir > 0 ? [Math.PI - 1.2, Math.PI + 1.2] : [-1.2, 1.2], size: [s * 0.07, s * 0.17], spread: r * 0.8, gravity: s * 18, life: [260, 520], delay: delay + ROLL - 10 });
+            tiles.bump(dir * s * (large ? 0.09 : 0.07), delay + ROLL);
+          }
           tiles.nudge(cells.flatMap((i) => [[i - W, dir * 0.05, -0.1], [i + W, dir * 0.05, 0.1]].filter(([j]) => j >= 0 && j < W * H && !cells.includes(j)).map((n) => [...n, when(i)])));
           return {
-            how(i) { const up = row(i) === a && b > a ? -1 : b > a ? 1 : col(i) % 2 ? -1 : 1; return { delay: when(i), ms: 300, way: [{}, { x: dir * 0.75, y: 0.4 * up, turn: dir * 130, size: 1.12, offset: 0.35 }, { x: dir * 1.7, y: 0.95 * up + 0.2, turn: dir * 330, size: 0.5, opacity: 0 }] }; },
-            late: (x) => when(x) + 70, out: (i) => ({ x: X(col(i)) + dir * s * 0.8, y: Y(row(i)), late: when(i) + 80 }),
+            how(i) { const up = col(i) % 2 ? -1 : 1; return { delay: when(i), ms: 300, way: [{}, { x: dir * 0.75, y: 0.4 * up, turn: dir * 130, size: 1.12, offset: 0.35 }, { x: dir * 1.7, y: 0.95 * up + 0.2, turn: dir * 330, size: 0.5, opacity: 0 }] }; },
+            late: (x) => lag(shots.at(-1)) + over(x) + 70, out: (i) => ({ x: X(col(i)) + dir * s * 0.8, y: Y(row(i)), late: when(i) + 80 }),
           };
         },
       };

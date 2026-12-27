@@ -229,13 +229,16 @@ function choose(n, test) {
 /** The square of 3×3 cells around every cell, and for each of them all the squares that share the fewest cells with it. */
 const AROUND = Array.from({ length: CELLS }, (_, i) => { const x = Math.max(0, Math.min(W - 3, (i % W) - 1)), y = Math.max(0, Math.min(H - 3, Math.floor(i / W) - 1)); return Array.from({ length: 9 }, (_, k) => (y + Math.floor(k / 3)) * W + x + (k % 3)); });
 const FAR = AROUND.map((first) => { const shared = AROUND.map((square) => square.filter((i) => first.includes(i)).length), least = Math.min(...shared); return AROUND.filter((_, i) => shared[i] === least); });
+/** One of so many columns or rows, but not `own`. */
+const another = (own, most) => { const x = some(most - 1); return x < own ? x : x + 1; };
 const anyGem = () => true, unfrozen = (c) => c < ICE && c !== RAINBOW;
 function clear(e) {
   if (e.clear === 'column') { const x = some(W); for (let y = 0; y < H; y++) hit[y * W + x] = 128; }
   else if (e.clear === 'bottom') for (let x = 0; x < W; x++) hit[CELLS - W + x] = 128;
-  else if (e.clear === 'columns') { const x = Math.min(place % W, W - e.n); for (let i = 0; i < CELLS; i++) if (i % W >= x && i % W < x + e.n) hit[i] = 128; }
+  else if (e.clear === 'columns') { const own = place % W, other = e.n > 1 ? another(own, W) : own; for (let y = 0; y < H; y++) hit[y * W + own] = hit[y * W + other] = 128; }
   else if (e.clear === 'blast') { for (const i of AROUND[place]) hit[i] = 128; if (e.n > 1) for (const i of FAR[place][some(FAR[place].length)]) hit[i] = 128; }
-  else if (e.clear === 'rows') { const y = place < 0 ? some(H + 1 - e.n) : Math.min(Math.floor(place / W), H - e.n); for (let i = 0; i < e.n * W; i++) hit[y * W + i] = 128; }
+  else if (e.clear === 'rows' && place < 0) { const y = some(H + 1 - e.n); for (let i = 0; i < e.n * W; i++) hit[y * W + i] = 128; }
+  else if (e.clear === 'rows') { const own = Math.floor(place / W), other = e.n > 1 ? another(own, H) : own; for (let x = 0; x < W; x++) hit[own * W + x] = hit[other * W + x] = 128; }
   else if (e.clear === 'random') { const n = choose(e.n, anyGem); for (let i = 0; i < n; i++) hit[from[i]] = 128; }
   else if (e.clear === 'colour') { const g = COLOURS.indexOf(e.gem); for (let i = 0; i < CELLS; i++) if ((S[i] & 7) === g) hit[i] = 128; }
   else if (e.clear === 'area') { // the square with the most gems of use

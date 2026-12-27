@@ -319,7 +319,7 @@ function arenaLayout() {
 const parts = {
   /** Every kind of click there is, 150 ms apart, both sides reloading in the middle, and a second match. */
   async 'a whole match with the mouse'(t) {
-    const g = await harness(t, { query: '&seed=16&lag=150&opts={"health":"short"}', speed: 40 }), choose = bot(5), count = {};
+    const g = await harness(t, { query: '&seed=19&lag=150&opts={"health":"short"}', speed: 40 }), choose = bot(5), count = {}; // a battle that is long enough for both reloads
     let s = await both(g), reloads = 0;
     const first = s.offer;
     await snap(g.page, 'picking');

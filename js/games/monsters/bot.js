@@ -149,7 +149,7 @@ function turn(s, me, foe, random) {
 
 /** How long a page shows a step, in ms: at least what play.js takes for it, or nobody could follow. `next` is the step after it. What an arena does begins while the gems of the match still fall, so it takes less. */
 const SHOWN = {
-  swap: (e, next) => (next?.t === 'clear' ? 800 : 1150), clear: ({ by, arena }) => (arena ? 950 : by === 'match' ? 760 : 1100), paint: ({ cells, arena }) => (arena ? 650 : 420 + 45 * cells.length), ice: 700, thaw: 60, renew: 900,
+  swap: (e, next) => (next?.t === 'clear' ? 800 : 1150), clear: ({ by, arena }) => (arena ? 1050 : by === 'match' ? 760 : 1100), paint: ({ cells, arena }) => (arena ? 650 : 420 + 45 * cells.length), ice: 700, thaw: 60, renew: 900,
   fire: ({ k }) => (k ? 1800 : 1050), echo: 1200, hit: (e, next) => (next?.t === 'hit' ? 240 : 560),
   heal: 400, max: 400, shield: 600, steal: 720, drain: 500, fade: 500, status: 640, swaps: (e, next) => (next?.t === 'power' ? 0 : 500), charge: ({ arena }) => (arena ? 350 : 750), fill: 900,
   evolve: ({ form }) => 2550 + 1200 * form, every: 400, power: 0, turn: 650,
