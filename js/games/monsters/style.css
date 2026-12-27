@@ -56,28 +56,29 @@
 .g-monsters .mm-art { position: relative; display: block; width: 100%; height: 100%; }
 .g-monsters .is-theirs .mm-art > svg { transform: scaleX(-1); }
 .g-monsters .mm-art > svg { transform-origin: 50% 100%; scale: var(--tall, 1); pointer-events: none; } /* the young one is the smallest, see art.js. What is empty of a drawing may lie over the moves above it */
-.g-monsters .mm-art [data-part] { animation: 3.4s ease-in-out infinite alternate; }
-.g-monsters .mm-art [data-part="body"] { animation-name: mm-breathe; }
-.g-monsters .mm-art [data-part="head"] { animation-name: mm-nod; animation-duration: 2.9s; }
-.g-monsters .mm-art [data-part="tail"] { animation-name: mm-wag; animation-duration: 1.7s; }
-.g-monsters .mm-art [data-part="arm"], .g-monsters .mm-art [data-part="jaw"] { animation-name: mm-arm; animation-duration: 2.3s; }
-.g-monsters .mm-art [data-part="wing"] { animation-name: mm-wing; animation-duration: 1.5s; }
-.g-monsters .mm-art [data-part="wing-far"] { animation-name: mm-wing-far; animation-duration: 1.5s; }
-.g-monsters .mm-art [data-part="fx"] { animation-name: mm-flicker; animation-duration: 1.1s; }
-.g-monsters .mm-art [data-part="eyes"] { animation: mm-blink 4.6s linear infinite; }
-/* Nobody moves in step: not the monsters next to each other, and not the three heads of one. */
-.g-monsters .mm-art [data-part] { --own: 0s; animation-delay: calc(var(--late, 0s) - var(--own)); }
-.g-monsters .mm-mon:nth-child(2) { --late: -1.3s; } .g-monsters .is-theirs .mm-mon { --late: -2.4s; } .g-monsters .is-theirs .mm-mon:nth-child(2) { --late: -.7s; }
-.g-monsters .mm-art [data-part="head"] ~ [data-part="head"], .g-monsters .mm-art [data-part="arm"] ~ [data-part="arm"], .g-monsters .mm-art [data-part="fx"] ~ [data-part="fx"], .g-monsters .mm-art [data-part="body"] [data-part="arm"], .g-monsters .mm-art [data-part="body"] [data-part="tail"] { --own: 1.1s; }
-.g-monsters .mm-art [data-part="head"] ~ [data-part="head"] ~ [data-part="head"] { --own: 2.3s; animation-duration: 2.3s; }
-@keyframes mm-breathe { from { transform: scale(1, 1); } to { transform: scale(.988, 1.022); } }
-@keyframes mm-nod { from { transform: rotate(-.8deg); } to { transform: rotate(1.4deg) translateY(1px); } }
-@keyframes mm-wag { from { transform: rotate(-4deg); } to { transform: rotate(5deg); } }
-@keyframes mm-arm { from { transform: rotate(-2deg); } to { transform: rotate(2.5deg); } }
-@keyframes mm-wing { from { transform: rotate(-3deg) scaleY(1); } to { transform: rotate(4deg) scaleY(.96); } }
-@keyframes mm-wing-far { from { transform: rotate(3deg); } to { transform: rotate(-4deg); } }
-@keyframes mm-flicker { from { transform: scale(1); opacity: 1; } to { transform: scale(1.05, 1.08); opacity: .78; } }
-@keyframes mm-blink { 0%, 95.5%, 100% { transform: scaleY(1); } 97.7% { transform: scaleY(.08); } }
+/* One at a time stirs for a moment and comes back to how it is drawn (stir.js); whoever evolves never stops. On a layer of its own, so that nothing around it is drawn anew. */
+.g-monsters .mm-art.is-stirring { will-change: transform; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part] { --own: 0s; animation: 2.4s ease-in-out var(--own); }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="body"] { animation-name: mm-breathe; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="head"] { animation-name: mm-nod; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="tail"] { animation-name: mm-wag; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) :is([data-part="arm"], [data-part="jaw"]) { animation-name: mm-arm; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="wing"] { animation-name: mm-wing; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="wing-far"] { animation-name: mm-wing-far; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="fx"] { animation-name: mm-flicker; }
+.g-monsters :is(.mm-art.is-stirring, .mm-bloom .mm-art) [data-part="eyes"] { animation-name: mm-blink; }
+.g-monsters .mm-bloom .mm-art [data-part] { animation-iteration-count: infinite; }
+/* The three heads of one do not move in step. */
+.g-monsters .mm-art [data-part="head"] ~ [data-part="head"], .g-monsters .mm-art [data-part="arm"] ~ [data-part="arm"], .g-monsters .mm-art [data-part="fx"] ~ [data-part="fx"], .g-monsters .mm-art [data-part="body"] [data-part="arm"], .g-monsters .mm-art [data-part="body"] [data-part="tail"] { --own: .14s; }
+.g-monsters .mm-art [data-part="head"] ~ [data-part="head"] ~ [data-part="head"] { --own: .28s; }
+@keyframes mm-breathe { 50% { transform: scale(.988, 1.022); } }
+@keyframes mm-nod { 28% { transform: rotate(-.8deg); } 68% { transform: rotate(1.4deg) translateY(1px); } }
+@keyframes mm-wag { 26% { transform: rotate(-4deg); } 64% { transform: rotate(5deg); } }
+@keyframes mm-arm { 28% { transform: rotate(-2deg); } 66% { transform: rotate(2.5deg); } }
+@keyframes mm-wing { 18%, 60% { transform: rotate(-3deg) scaleY(1); } 38%, 80% { transform: rotate(4deg) scaleY(.96); } }
+@keyframes mm-wing-far { 18%, 60% { transform: rotate(3deg); } 38%, 80% { transform: rotate(-4deg); } }
+@keyframes mm-flicker { 24%, 72% { transform: scale(1.05, 1.08); opacity: .78; } 48% { transform: none; opacity: 1; } }
+@keyframes mm-blink { 42%, 51% { transform: scaleY(1); } 46.5% { transform: scaleY(.08); } }
 
 /* ---------------------------------------------------------------- choosing */
 .g-monsters .mm-pick { position: absolute; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 6px; padding: 6px 8px 8px; background: rgb(12 11 34 / .5); }
@@ -100,7 +101,7 @@
 .g-monsters .mm-card__stage::before { content: ''; position: absolute; inset: auto -10% 0; height: 17%; background: linear-gradient(color-mix(in srgb, var(--tone-dark) 80%, #fff), var(--tone-dark) 50%); border-top: 3px solid color-mix(in srgb, var(--tone-dark) 74%, var(--ink)); }
 .g-monsters .mm-card__stage::after { content: ''; position: absolute; left: 14%; right: 14%; bottom: 3.5%; height: 9%; border-radius: 50%; background: rgb(14 8 36 / .42); }
 .g-monsters .mm-card__stage .mm-art { position: absolute; inset: 0 0 2.5%; z-index: 1; }
-.g-monsters .mm-card__stage .mm-art.is-shadow { inset: auto -14% 13%; width: 128%; height: 100%; z-index: 0; opacity: .3; } .g-monsters .mm-art.is-shadow > svg { filter: brightness(0); } .g-monsters .mm-art.is-shadow [data-part] { animation: none; }
+.g-monsters .mm-card__stage .mm-art.is-shadow { inset: auto -14% 13%; width: 128%; height: 100%; z-index: 0; opacity: .3; } .g-monsters .mm-art.is-shadow > svg { filter: brightness(0); }
 .g-monsters .mm-card__name { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 750 16px/1.1 var(--font-display); white-space: nowrap; }
 .g-monsters .mm-gems-of { display: inline-flex; gap: 1px; } .g-monsters .mm-gems-of i { width: 17px; height: 17px; }
 .g-monsters .mm-card__text { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-content: center; align-items: baseline; }
@@ -190,7 +191,7 @@
 .g-monsters .is-theirs .mm-mon .mm-pile:only-child { margin-left: auto; }
 .g-monsters .mm-pile { position: relative; flex: none; width: calc(var(--wide, 0) * 1em); height: 1em; }
 .g-monsters .mm-pile > i { position: absolute; left: 0; bottom: 0; width: 1em; height: 1em; transition: transform .24s ease-out; } .g-monsters .mm-pile > i.is-coming { visibility: hidden; }
-.g-monsters .mm-pile > i.is-over { animation: mm-fade 1s ease-in-out infinite alternate; opacity: .5; } .g-monsters .mm-pile > i.is-over svg { scale: .8; } /* it will be gone when the turn ends */
+.g-monsters .mm-pile > i.is-over { animation: mm-fade 1s ease-in-out 6 alternate; opacity: .5; } .g-monsters .mm-pile > i.is-over svg { scale: .8; } /* it will be gone when the turn ends */
 @keyframes mm-fade { from { opacity: .72; } to { opacity: .28; } }
 .g-monsters .mm-pile__n { position: absolute; z-index: 30; right: -.3em; bottom: -.16em; font: 800 max(12px, .74em)/1 var(--font-display); color: #fff; paint-order: stroke fill; -webkit-text-stroke: .32em var(--ink); }
 /* the price of a move, gem by gem. Many of them move closer together, until they overlap */
@@ -208,11 +209,11 @@
 .g-monsters .mm-move__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; font: 700 13px/1.15 var(--font-display); }
 .g-monsters button.mm-move.is-ready { cursor: pointer; background: linear-gradient(color-mix(in srgb, var(--tone) 74%, #fff0), var(--tone-dark)); background-color: var(--tone-dark); box-shadow: inset 0 0 0 2px var(--tone-light), 0 0 0 2px var(--accent), 0 0 16px 1px color-mix(in srgb, var(--tone) 70%, transparent); color: var(--text); }
 .g-monsters button.mm-move.is-ready .mm-move__name { color: inherit; } .g-monsters button.mm-move.is-ready .is-boosted { color: var(--loud); }
-.g-monsters button.mm-move.is-ready::after, .g-monsters .mm-mon__body.is-ready .mm-evolve::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; box-shadow: 0 0 18px 4px color-mix(in srgb, var(--tone, #ff9cc6) 85%, transparent); pointer-events: none; animation: mm-glow 1.7s ease-in-out infinite alternate; }
+.g-monsters button.mm-move.is-ready::after, .g-monsters .mm-mon__body.is-ready .mm-evolve::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; box-shadow: 0 0 18px 4px color-mix(in srgb, var(--tone, #ff9cc6) 85%, transparent); pointer-events: none; animation: mm-glow 1.7s ease-in-out 5 alternate forwards; } /* it pulses for a while and then stays lit */
 @keyframes mm-glow { from { opacity: .45; } to { opacity: .95; } }
 .g-monsters .is-mine .mm-mon__body.is-ready { cursor: pointer; }
-.g-monsters .mm-mon__body.is-ready .mm-art { animation: mm-eager .62s ease-in-out infinite alternate; }
-@keyframes mm-eager { from { transform: translateY(0) scale(1.02, .98); } to { transform: translateY(-4.5%) scale(.99, 1.02); } }
+.g-monsters .mm-mon__body.is-ready .mm-art { animation: mm-eager .62s ease-in-out 8 alternate; } .g-monsters .mm-mon__body.is-ready .mm-art.is-stirring { animation: mm-eager .62s ease-in-out 8 alternate, mm-eager-again .62s ease-in-out 4 alternate; }
+@keyframes mm-eager { from { transform: translateY(0) scale(1.02, .98); } to { transform: translateY(-4.5%) scale(.99, 1.02); } } @keyframes mm-eager-again { from { transform: translateY(0) scale(1.02, .98); } to { transform: translateY(-4.5%) scale(.99, 1.02); } }
 .g-monsters .mm-mon.is-acting { z-index: 5; }
 .g-monsters .mm-mon.is-held .mm-moves { filter: saturate(.35) brightness(1.15); }
 .g-monsters .mm-mon.is-held .mm-moves::after { content: ''; position: absolute; inset: 0; border-radius: 12px; background: linear-gradient(125deg, rgb(214 246 255 / .55), rgb(150 214 255 / .22) 40%, rgb(230 250 255 / .5) 60%, rgb(150 214 255 / .25)); box-shadow: inset 0 0 0 2px #e6faff; pointer-events: none; }
@@ -598,7 +599,7 @@
 @container frame (min-width: 1100px) { .g-monsters .mm-tip { max-width: 360px; } .g-monsters .mm-tip .mm-full { font-size: 15.5px; } .g-monsters .mm-tip .mm-full__head > b { font-size: 19px; } }
 
 /* ---------------------------------------------------------------- the pictures in "How to play" */
-.g-monsters .mm-live [data-part="body"] { animation: mm-breathe 1.7s ease-in-out infinite alternate; }
+.g-monsters .mm-live [data-part="body"] { animation: mm-breathe 3.4s ease-in-out infinite; }
 .g-monsters .mm-live [data-part="eyes"] { animation: mm-blink 4.6s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {

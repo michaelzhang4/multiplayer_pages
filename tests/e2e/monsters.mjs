@@ -1335,6 +1335,34 @@ const parts = {
     await result(g, s);
   },
 
+  /** What never stops moving keeps a phone busy, and hot. While both only think, one monster stirs now and then, and between that nothing moves at all. */
+  async 'while both think, the page rests'(t) {
+    const g = await pair(t, { width: 390, height: 844, touch: true, query: '&seed=2' }), [host] = g.seats;
+    const look = (what, where) => host.evaluate((ms) => new Promise((ok) => {
+      const endless = new Set(), sides = new Set(), end = performance.now() + ms;
+      let most = 0, still = 0;
+      const tick = () => {
+        const moving = document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.target?.closest('.g-monsters')), who = new Set(moving.map((a) => a.effect.target.closest('.mm-art')).filter(Boolean));
+        for (const a of moving) if (a.effect.getTiming().iterations === Infinity) endless.add(a.animationName);
+        for (const n of who) sides.add(n.closest('.mm-side')?.className.match(/is-\w+/)[0] ?? 'card');
+        most = Math.max(most, who.size);
+        still += !moving.length;
+        if (performance.now() < end) requestAnimationFrame(tick); else ok({ endless: [...endless], sides: [...sides], most, rests: still > 20 });
+      };
+      tick();
+    }), 9500).then((seen) => assert.deepEqual(seen, { endless: [], sides: [where], most: 1, rests: true }, what));
+    await host.bringToFront();
+    await look('while choosing', 'card');
+    const mine = [['sporling', { L: 5 }], ['cinderpaw', { F: 6 }, 1]], theirs = [['narlet', { W: 6 }, 1], ['voltray', { E: 5 }]]; // two moves and an evolution are ready, and all of that glows
+    for (const [turn, side] of [[0, 'is-mine'], [1, 'is-theirs']]) {
+      await put(g, battle(mine, theirs, { turn, swaps: 2, arena: 'springs' }, { berries: 3 }, { berries: 1 }));
+      await host.bringToFront();
+      await host.waitForTimeout(turn ? 1500 : 9500); // what is ready pulses for a while, and then stays lit
+      await look(turn ? 'in their turn' : 'in my turn', side);
+    }
+    if (shots) await snap(host, 'rests');
+  },
+
   /** The same battle at every size: nothing overlaps, sticks out, is cut off or too small to hit, and the page never scrolls. */
   async 'every screen size'(t) {
     const g = await pair(t, { width: 1440, height: 900, query: '&seed=21&opts={"health":"long","arena":"castle"}', speed: 60 }), choose = bot(8);

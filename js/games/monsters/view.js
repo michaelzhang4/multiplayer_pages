@@ -14,6 +14,7 @@ import { createStock } from './piles.js';
 import { createPlayer } from './play.js';
 import { lightOf, sceneSVG, wakeSVG } from './scenes.js';
 import { chip, drawn, gifts, moonCard, shieldCard, signCard } from './signs.js';
+import { createStir } from './stir.js';
 import { createTiles } from './tiles.js';
 import { createTips } from './tip.js';
 import { createTray } from './tray.js';
@@ -478,6 +479,7 @@ export function mount(root, api) {
   const onKey = (ev) => { start.replaceChildren(); player.hurry(); if (ev.key !== 'Escape' || ev.defaultPrevented) return; if (tips.isOpen) tips.close(); else if (!look.hidden) look.hidden = true; else if (history.panel.contains(document.activeElement)) history.shut(); };
   document.addEventListener('keydown', onKey);
   const offPlayers = api.onPlayers(() => { if (shown && !busy) paintAll(); });
+  const stir = createStir(wrap, calm);
 
   return {
     update(next, info = {}) {
@@ -495,6 +497,7 @@ export function mount(root, api) {
     destroy() {
       dead = true;
       clearTimeout(alarm);
+      stir.stop();
       pace.stop();
       player.stop();
       sizes.disconnect();
