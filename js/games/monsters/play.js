@@ -2,14 +2,13 @@
 // screen, to the values it carries. With reduced motion the same things happen in place, with time to read them.
 import { el, render } from '../../core/dom.js';
 import { startLine } from './about.js';
-import { ARENAS, swapsToGrow } from './arenas.js';
+import { ARENAS } from './arenas.js';
 import { TONES, gemSVG } from './art.js';
-import { everyTurn, phraseFor, wordsFor } from './effects.js';
-import { EVOLVE_COST } from './logic.js';
-import { RACES, goalOf } from './races.js';
+import { W } from './board.js';
+import { everyTurn, kindOf } from './effects.js';
+import { BERRY_HEALS, EVOLVE_COST, LARGE, grown } from './logic.js';
+import { createPowers } from './powers.js';
 import { LAST_FORM, priceOf, ROSTER } from './roster.js';
-import { awakening, lightOf } from './scenes.js';
-import { drawn, gifts } from './signs.js';
 import { coinPiece } from './tray.js';
 
 const MELEE = new Set(['claws', 'slash', 'bite', 'snap', 'ram', 'lance', 'peck', 'crush']);
@@ -18,16 +17,15 @@ const FAR = new Set(['ram', 'lance']); // these run all the way
 const SOUND = { F: 'flame', W: 'splash', L: 'leaves', E: 'zap', C: 'cosmos' };
 const FLASH_MS = 340; // at most three flashes a second
 const ENOUGH = Symbol('enough'); // somebody has seen enough of an evolution
-const STONE = { main: '#9aa3c4', light: '#b9c1dc', dark: '#7f88ad', glow: '#e9edff' }, MUD = { main: '#8ba653', light: '#d2f08c', dark: '#46592c', glow: '#d2f08c' }, HOT_WATER = { main: '#8ff2e6', light: '#ffffff', dark: '#3fbfb5', glow: '#a8fff0' };
-const STRIKES = { springs: ['drop', HOT_WATER, 'W', 'splash'], lava: ['flame', TONES.F, 'F', 'flame'] }; // with what an arena deals damage. All others throw stones
 const BRINGS = new Set(['hit', 'heal', 'max', 'shield', 'steal', 'drain', 'charge', 'status', 'swaps', 'paint', 'clear']); // the steps after 'every' that belong to it
+const FLOWS = new Set(['clear', 'paint', 'charge']); // these go on while gems, berries or coins of the steps before them are still in the air
 const FAN = [[-0.5, 0.15], [0.5, -0.05], [0, -0.5], [-0.6, -0.6], [0.6, -0.75]]; // where the hits of one move land: from the middle, in body sizes
 
 /** @param {object} v  what view.js shares: the page, the board, `shown` and the functions that paint it */
 export function createPlayer(v) {
-  const { api, me, wrap, tiles, tray, raceBox, prize, lanes, flare, pace, fx, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf } = v;
+  const { api, me, wrap, tiles, tray, power, flare, answer, pace, fx, curtain, pops, start, news, huds, sheet, portrait, nameOf, sideOf } = v;
   const { wait, run } = pace;
-  let flashed = -1e9, giver = raceBox; // `giver`: where on the page the arena gives something from
+  let flashed = -1e9;
   let hurry = null; // ends the evolution that is on stage
 
   // ---------------------------------------------------------------- where things are
@@ -56,7 +54,8 @@ export function createPlayer(v) {
     wait(1100).then(() => node.remove());
   }
   const canFlash = () => { const now = performance.now(); if (now - flashed < FLASH_MS) return false; flashed = now; return true; };
-  const quake = (px) => run(wrap.querySelector('.mm-battle'), [0, -1, 0.8, -0.6, 0.4, -0.2, 0].map((k, i) => ({ translate: `${k * px}px ${(i % 2 ? 0.6 : -0.5) * k * px}px` })), { duration: 360 });
+  const quake = (px, delay = 0) => run(wrap.querySelector('.mm-battle'), [0, -1, 0.8, -0.6, 0.4, -0.2, 0].map((k, i) => ({ translate: `${k * px}px ${(i % 2 ? 0.6 : -0.5) * k * px}px` })), { duration: 360, delay });
+  const powers = createPowers({ fx, tiles, quake, sound: (name, delay = 0) => (delay ? wait(delay).then(() => api.sound(name)) : api.sound(name)) });
 
   function flinch(f, from, strength = 1) {
     const at = spot(f.art), far = Math.hypot(at.x - from.x, at.y - from.y) || 1, dx = ((at.x - from.x) / far) * 16 * strength, dy = ((at.y - from.y) / far) * 10 * strength;
@@ -78,16 +77,53 @@ export function createPlayer(v) {
 
   const flying = (gem, r) => fx.piece(fx.shapeOf(gem), Math.max(5, r * 0.8), toneOf(gem).main, 4);
 
-  /** n more for a heap: each one flies to its own place there and stays. */
+  /** n more for a heap: each one flies to its own place there and stays. `from`: places, and `late` is after how many ms it leaves one. */
   async function deliver(from, heap, n, ms = 380) {
     if (pace.calm || !heap || !n || !from.length) return;
     const { places, land } = heap.expect(n), step = Math.min(22, 420 / places.length);
+    let longest = 0;
     places.forEach((g, i) => {
-      const to = spot(g), delay = i * step;
-      fx.throwIt(from[i % from.length], to, ms, flying(heap.gem, to.r), { delay, lift: 0.18 });
-      wait(ms + delay).then(() => { land(i); run(g, [{ scale: 1.6 }, { scale: 1 }], { duration: 200, easing: 'ease-out' }); });
+      const at = from[i % from.length], to = spot(g), delay = (at.late ?? 0) + i * step, still = g.style.transform;
+      fx.throwIt(at, to, ms, flying(heap.gem, to.r), { delay, lift: 0.18 });
+      wait(ms + delay).then(() => { land(i); run(g, [{ transform: `${still} scale(1.6)` }, { transform: still }], { duration: 200, easing: 'ease-out' }); });
+      longest = Math.max(longest, ms + delay);
     });
-    await wait(ms + places.length * step);
+    await wait(longest + step);
+  }
+  /** n more charge of a colour for a monster. It counts at once, but what lights up with it does so when it is there. */
+  async function load(seat, m, g, n, from, ms) {
+    const mon = v.shown.players[seat].team[m];
+    if (!mon || !(g in mon.charge)) return;
+    mon.charge[g] += n;
+    await deliver(from, fighter(seat, m).stock.heap(g), n, ms);
+    v.paintMonster(seat, m);
+  }
+  /** What gems off the board are worth goes to the monsters and to the berries. `from(gem)`: where on the page they were. */
+  function gather(e, c, from) {
+    const gains = new Map(); // two groups of one colour land on the same heap
+    for (const [m, g, n] of e.gain) gains.set(m + g, (gains.get(m + g) ?? 0) + n);
+    const flights = [...gains].map(([key, n]) => load(c.seat, Number(key[0]), key[1], n, from(key[1])));
+    if (e.berries) flights.push(eat(c.seat, from('B'), e.berries, fed(c)));
+    return flights;
+  }
+
+  /** Health from the berries of this step, if they have brought any: both are shown together. */
+  const fed = (c) => (c.steps[c.i + 1]?.food ? c.steps[++c.i] : null);
+  /** Berries fly to their heap. Once there is nothing left to evolve they fly to the health bar, which grows with each of them. */
+  async function eat(seat, from, n, heal, ms = 380) {
+    const p = v.shown.players[seat], { heart, value } = huds[seat];
+    if (!grown(p)) { p.berries += n; await deliver(from, berriesOf(seat), n, ms); return paintSide(seat); }
+    const to = spot(heart), step = Math.min(34, 420 / n), more = (hp) => { if (heal) { p.hp = Math.max(p.hp, Math.min(heal.hp, hp)); v.paintHud(seat); } };
+    const tell = () => { if (heal) { number(spot(value), `+${heal.n}`, 'is-heal', true); api.sound('mend'); } };
+    if (!pace.calm && from.length) {
+      for (let i = 0; i < n; i++) {
+        const at = from[i % from.length], delay = (at.late ?? 0) + i * step;
+        fx.throwIt(at, to, ms, flying('B', to.r * 1.2), { delay, lift: 0.18 });
+        wait(ms + delay).then(() => { if (!i) tell(); more(p.hp + BERRY_HEALS); pop(heart); });
+      }
+      await wait(ms + (from[0].late ?? 0) + n * step);
+    } else tell();
+    more(Infinity);
   }
   /** What something costs: n from the top of a heap go to whoever swallows them. */
   function pay(heap, n, to, ms = 280) {
@@ -104,6 +140,8 @@ export function createPlayer(v) {
     fx.ring(to.x, to.y, 4, to.r * 1.1, '#ffd469', 240, 5, 240);
   }
 
+  /** Health and berries of a player, and both monsters. */
+  const paintSide = (seat) => { v.paintHud(seat); v.paintMonster(seat, 0); v.paintMonster(seat, 1); };
   const say = (seat, ...text) => render(news, el('i', { class: `mm-dot is-${sideOf(seat)}` }), ...text);
 
   // ---------------------------------------------------------------- big moments
@@ -167,7 +205,6 @@ export function createPlayer(v) {
         title.textContent = names[form];
         run(title, [{ transform: 'scale(.4)', opacity: 0 }, { transform: 'scale(1.1)', opacity: 1, offset: 0.6 }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' });
         api.sound('bloom');
-        if (last) { api.sound(awakening(v.shown.arena).sound); wrap.classList.add('is-waking'); curtain.classList.remove('is-dark'); }
         await beat(180);
         stage.classList.remove('is-white');
         quake(9 * big);
@@ -178,7 +215,6 @@ export function createPlayer(v) {
     hurry = null;
     v.shown.players[seat].team[m].evolved = form;
     v.paintMonster(seat, m);
-    wrap.classList.remove('is-waking');
     if (!pace.calm && !cut) {
       const from = spot(next), to = spot(f.art);
       stage.classList.add('is-leaving');
@@ -193,7 +229,7 @@ export function createPlayer(v) {
 
   // ---------------------------------------------------------------- one function per step
 
-  /** `c`: { seat, mine, foe, next, actor: { m, k, id, evolved, name, gem, tone } | null, steps, i, dealt } */
+  /** `c`: { seat, mine, foe, next, actor: { m, k, id, evolved, name, gem, tone } | null, steps, i, dealt, loose, power }. `loose`: what is still on its way */
   const STEP = {
     async swap(e, c) {
       const paid = c.steps[c.i + 1]?.t === 'clear'; // otherwise it was a move towards something
@@ -207,33 +243,27 @@ export function createPlayer(v) {
     },
 
     async clear(e, c) {
-      const cells = e.groups.flatMap(([, at]) => at), p = v.shown.players[c.seat];
+      if (e.arena) return take(e, c);
+      const cells = e.groups.flatMap(([, at]) => at), from = (gem) => e.groups.flatMap(([g, at]) => (g === gem || g === '*' ? at : [])).map(cellSpot);
       if (e.by !== 'match') await field(e.by, cells, c);
       tiles.mark(cells, 'match');
       await wait(pace.calm ? 420 : c.mine ? 70 : 210);
       api.sound(`gem${Math.min(7, e.chain)}`);
-      const from = (gem) => e.groups.flatMap(([g, at]) => (g === gem || g === '*' ? at : [])).map(cellSpot);
-      for (const [g, at] of e.groups) for (const s of at.map(cellSpot)) fx.burst(s.x, s.y, { n: 4, colors: [toneOf(g).main, toneOf(g).light], shape: 'dot', speed: [s.r * 2, s.r * 7], size: [s.r * 0.08, s.r * 0.2], life: [220, 420], line: false, drag: 4 });
+      shatter(e.groups);
       tiles.burst(cells);
-      const gains = new Map(); // two groups of one colour land on the same heap
-      for (const [m, g, n] of e.gain) gains.set(m + g, (gains.get(m + g) ?? 0) + n);
-      const flights = [...gains].map(async ([key, n]) => {
-        const m = Number(key[0]), g = key[1];
-        await deliver(from(g), fighter(c.seat, m).stock.heap(g), n);
-        p.team[m].charge[g] += n;
-        v.paintMonster(c.seat, m);
-      });
-      if (e.berries) flights.push((async () => {
-        await deliver(from('B'), berriesOf(c.seat), e.berries);
-        p.berries += e.berries;
-        v.paintHud(c.seat); v.paintMonster(c.seat, 0); v.paintMonster(c.seat, 1);
-      })());
+      const flights = gather(e, c, from);
       await wait(pace.calm ? 0 : 110);
-      await Promise.all([tiles.fall(e.board), ...flights]);
+      const ms = tiles.fall(e.board);
+      if (e.by === 'match' && large(e, c, ms)) beside(c, ...flights); else await Promise.all(flights);
+      await wait(ms);
     },
-
-    async paint(e) { api.sound(SOUND[e.gem] ?? 'cosmos'); e.cells.forEach((i, k) => { const s = cellSpot(i); fx.burst(s.x, s.y, { n: 5, colors: [toneOf(e.gem).main, toneOf(e.gem).light], shape: fx.shapeOf(e.gem), speed: [30, 160], size: [3, 7], delay: k * 45 + 120 }); }); await tiles.change(e.cells, e.board); await wait(120); },
-    async ice(e) { api.sound('ice'); e.cells.forEach((i, k) => { const s = cellSpot(i); fx.burst(s.x, s.y, { n: 5, colors: ['#ffffff', '#bfeeff'], shape: 'shard', speed: [30, 150], size: [3, 7], delay: k * 45 + 100 }); }); await tiles.change(e.cells, e.board); await wait(150); },
+    async paint(e, c) {
+      if (e.arena) return turnOver(e, c);
+      api.sound(SOUND[e.gem] ?? 'cosmos');
+      e.cells.forEach((i, k) => { const s = cellSpot(i); fx.burst(s.x, s.y, { n: 5, colors: [toneOf(e.gem).main, toneOf(e.gem).light], shape: fx.shapeOf(e.gem), speed: [30, 160], size: [3, 7], delay: k * 45 + 120 }); });
+      await wait(tiles.change(e.cells, e.board) + 120);
+    },
+    async ice(e) { api.sound('ice'); e.cells.forEach((i, k) => { const s = cellSpot(i); fx.burst(s.x, s.y, { n: 5, colors: ['#ffffff', '#bfeeff'], shape: 'shard', speed: [30, 150], size: [3, 7], delay: k * 45 + 100 }); }); await wait(tiles.change(e.cells, e.board) + 150); },
     async thaw(e) { tiles.paint(e.board); await wait(60); },
     async renew(e) { api.sound('whoosh'); await tiles.whirl(e.board); await wait(150); },
 
@@ -265,7 +295,7 @@ export function createPlayer(v) {
         if (c.hits > 1 || c.steps.slice(c.i + 1).some((x) => x.why === 'move')) { const [x, y] = FAN[(c.hits - 1) % FAN.length]; at.x += x * at.r; at.y += y * at.r; }
       }
       if (e.why === 'burn') { for (const k of [0, 1]) { const b = body(e.seat, k); fx.burst(b.x, b.y + b.r * 0.6, { n: 12, colors: [TONES.F.main, TONES.F.light], shape: 'flame', speed: [b.r * 0.6, b.r * 2.4], angle: [-2.2, -0.9], size: [b.r * 0.08, b.r * 0.18], spread: b.r * 0.6, gravity: -b.r, turn: true }); } api.sound('flame'); await wait(220); }
-      if (e.arena) await rain(e.seat, ...STRIKES[v.shown.arena] ?? ['rock', STONE, '', 'whoosh']); else if (!own) fx.impact(at, toneOf(gem), gem, again ? strong * 0.5 : strong);
+      if (!own) fx.impact(at, toneOf(gem), gem, again ? strong * 0.5 : strong);
       if (e.block) { // the silver goes first
         const s = silver(e.seat);
         number(s, `−${e.block}`, 'is-block', true);
@@ -277,7 +307,7 @@ export function createPlayer(v) {
       p.hp = e.hp; p.shield = e.shield;
       v.paintHud(e.seat);
       if (e.n > e.block || !e.n) number(at, `−${e.n - e.block}`, own ? 'is-own' : 'is-hurt');
-      if (!e.arena) flinch(f, own ? { x: at.x, y: at.y - 60 } : from, strong);
+      flinch(f, own ? { x: at.x, y: at.y - 60 } : from, strong);
       if (e.why === 'move' && c.actor?.k === 1) flinch(fighter(e.seat, 1 - m), from, strong * 0.6);
       api.sound(e.block >= e.n ? 'guard' : e.n > 14 ? 'thump' : 'hit');
       if (e.n > 14) quake(Math.min(14, e.n * 0.4));
@@ -302,18 +332,18 @@ export function createPlayer(v) {
     },
 
     async steal(e, c) {
-      const from = berriesOf(c.foe).take(e.n, (g) => spot(g));
-      const put = (seat, n) => { v.shown.players[seat].berries = n; v.paintHud(seat); [0, 1].forEach((m) => v.paintMonster(seat, m)); };
-      put(c.foe, e.berries[1]);
-      if (e.n) { api.sound('swap'); await deliver(from, berriesOf(c.seat), e.n, 460); }
-      put(c.seat, e.berries[0]);
+      const from = berriesOf(c.foe).take(e.n, (g) => spot(g)), [mine, theirs] = [c.seat, c.foe].map((seat) => v.shown.players[seat]);
+      theirs.berries = e.berries[1];
+      paintSide(c.foe);
+      if (e.n) { api.sound('swap'); await eat(c.seat, from, e.n, fed(c), 460); }
+      mine.berries = e.berries[0];
+      paintSide(c.seat);
       await wait(180);
     },
     async drain(e, c) {
-      const hole = !e.arena && c.actor?.fx === 'horizon' ? body(c.foe, c.actor.m) : null; // it eats what it takes
+      const hole = c.actor?.fx === 'horizon' ? body(c.foe, c.actor.m) : null; // it eats what it takes
       lose(c.foe, e.lost, (heap, n) => {
-        if (e.arena) rise(heap, n);
-        else if (hole) pay(heap, n, hole, 420);
+        if (hole) pay(heap, n, hole, 420);
         else for (const s of heap.take(n, (x) => spot(x))) fx.burst(s.x, s.y, { n: 5, colors: [toneOf(heap.gem).main, toneOf(heap.gem).dark], shape: fx.shapeOf(heap.gem), speed: [40, 220], size: [4, 8], gravity: 500 });
       });
       if (e.lost.length) api.sound('drain');
@@ -326,7 +356,6 @@ export function createPlayer(v) {
     },
     async status(e, c) {
       const p = v.shown.players[e.seat];
-      if (e.arena && e.seat !== c.seat) await (e.key === 'burning' ? rain(e.seat, 'flame', TONES.F, 'F', 'flame') : rain(e.seat, 'drop', MUD, 'W', 'splash'));
       p[e.key] = e.n;
       if (e.key === 'burning') p.burn = c.next.players[e.seat].burn;
       v.paintHud(e.seat);
@@ -337,43 +366,27 @@ export function createPlayer(v) {
       if (e.key === 'held') { api.sound('ice'); for (const m of [0, 1]) { const at = body(e.seat, m); fx.burst(at.x, at.y, { n: 18, colors: ['#ffffff', '#bfeeff', '#8fd6ff'], shape: 'shard', speed: [at.r, at.r * 3], size: [at.r * 0.06, at.r * 0.14] }); fx.light(at.x, at.y, at.r * 1.6, '#bfeeff', 600, 0, 0.7); } } else api.sound('charge');
       await wait(pace.calm ? 600 : 300);
     },
-    /** A coin of its own for each of them, from the match or the monster that earned it. */
-    async swaps(e, c) {
-      const won = c.steps[c.i - 1], from = won?.t === 'clear' && won.by === 'match' ? cellSpot(won.groups.reduce((a, b) => (b[1].length > a[1].length ? b : a))[1].at(1)) : body(c.seat, c.actor?.m ?? 0);
-      v.shown.swaps = e.left;
-      const fresh = tray.set(e.left);
-      v.paintTurn();
-      api.sound('charge');
-      if (pace.calm) return wait(400);
-      fresh.forEach((coin, i) => {
-        const to = spot(coin), delay = i * 110;
-        coin.classList.add('is-coming');
-        fx.throwIt(from, to, 420, coinPiece(to.r, 2), { delay, lift: 0.3 });
-        wait(420 + delay).then(() => { coin.classList.remove('is-coming'); pop(coin); fx.ring(to.x, to.y, to.r * 0.6, to.r * 1.9, '#ffe9a8', 360, 6); });
-      });
-      await wait(260 + fresh.length * 110);
-    },
+    async swaps(e, c) { await coins(e, body(c.seat, c.actor?.m ?? 0)); },
 
     async evolve(e, c) {
       const p = v.shown.players[c.seat];
       c.actor = { m: e.m, k: 1, id: e.id, name: ROSTER[e.id].names[e.form], fx: 'bomb', gem: gemOf(e.id), tone: toneOf(gemOf(e.id)), tones: ROSTER[e.id].gems.map(toneOf) };
       await meal(p, c.seat, e.m);
       await evolve(c.seat, e.m, e.id, e.form);
+      if (grown(p)) { // from now on berries are health, and so are those that are left
+        const n = p.berries, left = berriesOf(c.seat).take(n, (g) => spot(g));
+        p.berries = 0;
+        paintSide(c.seat);
+        pop(huds[c.seat].berries.node);
+        if (n) await eat(c.seat, left, n, fed(c));
+      }
       if (c.steps[c.i + 1]?.t === 'hit') await launch(c);
-    },
-    async redeem(e, c) {
-      c.actor = { m: e.m, k: 0 };
-      say(c.seat, ROSTER[e.id].names[LAST_FORM]);
-      await meal(v.shown.players[c.seat], c.seat, e.m);
-      api.sound('crunch');
-      cheer(fighter(c.seat, e.m));
-      await wait(260);
     },
     /** What last forms bring as a turn begins, or as soon as they are there: both monsters act at once, so nobody waits. Only changes of the board take turns. */
     async every(e, c) {
       const acts = [], { steps } = c, foe = 1 - c.seat;
       let i = c.i, board = Promise.resolve();
-      for (; i < steps.length && (steps[i].t === 'every' || (BRINGS.has(steps[i].t) && steps[i].by !== 'match' && !steps[i].arena)); i++) { if (steps[i].t === 'every') acts.push({ ...steps[i], does: [] }); else acts.at(-1).does.push(i); }
+      for (; i < steps.length && (steps[i].t === 'every' || (BRINGS.has(steps[i].t) && steps[i].by !== 'match' && !steps[i].arena)); i++) { if (steps[i].t === 'every') acts.push({ ...steps[i], does: [] }); else if (!steps[i].food) acts.at(-1).does.push(i); } // health from berries comes along with the berries
       c.i = i - 1;
       say(c.seat, acts.map(({ id }) => ROSTER[id].names[LAST_FORM]).join(', '));
       api.sound('charge');
@@ -390,75 +403,26 @@ export function createPlayer(v) {
         for (const k of does) { const x = { ...own, i: k }; if (steps[k].board) await (board = board.then(() => show(steps[k], x))); else await show(steps[k], x); }
       }));
     },
-    /** The arena lights up and says its name. What it gives comes in the steps after this one. */
-    async reward(e, c) {
-      const { arena } = v.shown, { name, reward } = ARENAS[arena], b = boardBox(), light = lightOf(arena);
-      giver = raceBox;
-      const at = spot(giver);
-      say(c.seat, el('b', {}, `${name} `), wordsFor(reward));
-      api.sound('cosmos');
-      run(flare, [{ opacity: 0 }, { opacity: 0.75, offset: 0.2 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' });
-      pop(giver);
-      fx.ring(at.x, at.y, at.r, at.r * 2.6, light, 420, 5);
-      fx.light(at.x, at.y, at.r * 3, light, 620, 0, 0.7);
-      banner({ x: b.x + b.w / 2, y: b.y + b.h * 0.18 }, [name, gifts(reward, gem)]).classList.add('is-arena');
-      await wait(pace.calm ? 600 : c.mine ? 380 : 560);
-    },
-    /** One step further in the race of the arena. Nobody has to wait for that. */
-    async race(e) { v.shown.race = v.shown.race.with(e.seat, e.n); v.paintRace(); pop(lanes[e.seat]); },
-    /**
-     * Somebody has won it, and the arena itself celebrates: board and monsters step back, and it shows what it can do. Then the prize,
-     * and both start again.
-     */
-    async won(e) {
-      const { arena } = v.shown, { race } = ARENAS[arena], side = sideOf(e.seat), who = `${e.seat === me ? 'You win' : `${nameOf(e.seat)} wins`} the race`, both = (n) => { v.shown.race = v.shown.race.with(e.seat, n); v.paintRace(); };
-      giver = prize;
-      both(race.n);
-      pop(lanes[e.seat]);
-      api.sound('charge');
-      say(e.seat, `${who}: ${phraseFor(race.prize)}`);
-      await wait(pace.calm ? 500 : 360);
-      const title = el('div', { class: `mm-won is-${side}`, 'data-testid': 'won' }, el('b', { class: 'mm-won__who' }, who), el('span', { class: 'mm-won__what' }, el('span', {}, el('i', { html: drawn(RACES[race.by].sign, gem) }), `${goalOf(race)}:`), el('b', {}, phraseFor(race.prize))));
-      const { sound, from: [x, y], sparks } = awakening(arena), w = wrap.clientWidth, h = wrap.clientHeight, s = Math.max(w / 1600, h / 900), scaled = Object.fromEntries(['speed', 'size'].map((k) => [k, sparks[k].map((n) => n * s)]));
-      render(curtain, title);
-      curtain.hidden = false;
-      wrap.style.setProperty('--won', `var(--${side})`);
-      wrap.classList.add('is-waking');
-      api.sound(sound); api.sound('bloom');
-      run(title, [{ scale: 0.6, opacity: 0 }, { scale: 1.06, opacity: 1, offset: 0.55 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
-      for (let i = 0; i < 3; i++) fx.burst(w / 2 + (x - 800) * s, h / 2 + (y - 450) * s, { ...sparks, ...scaled, spread: sparks.spread * s, gravity: (sparks.gravity ?? 0) * s, delay: 80 + i * 260 });
-      await wait(pace.calm ? 1900 : 1500);
-      wake();
-      Object.assign(v.shown, { race: [0, 0], rest: 1 });
-      v.paintRace();
-      await wait(pace.calm ? 0 : 200);
-    },
     async charge(e, c) {
-      const from = spot(giver), { team } = v.shown.players[c.seat];
+      const from = [body(c.seat, c.actor?.m ?? 0)];
       api.sound('charge');
-      await Promise.all(e.gain.map(async ([m, g, n]) => {
-        await deliver([from], fighter(c.seat, m).stock.heap(g), n, 420);
-        if (team[m]) team[m].charge[g] = (team[m].charge[g] ?? 0) + n;
-        v.paintMonster(c.seat, m);
-      }));
+      await Promise.all(e.gain.map(([m, g, n]) => load(c.seat, m, g, n, from, 420)));
       await wait(pace.calm ? 600 : 200);
     },
     async fill(e, c) {
       const mon = v.shown.players[c.seat].team[e.m], f = fighter(c.seat, e.m), at = body(c.seat, e.m), now = Object.entries(e.charge).filter(([g]) => mon && g in mon.charge);
       fx.light(at.x, at.y, at.r * 1.6, toneOf(gemOf(f.id)).glow, 520);
       api.sound('charge');
-      await Promise.all(now.map(([g, n]) => deliver([at], f.stock.heap(g), n - mon.charge[g], 320)));
-      if (mon) Object.assign(mon.charge, Object.fromEntries(now));
+      await Promise.all(now.map(([g, n]) => load(c.seat, e.m, g, n - mon.charge[g], [at], 320)));
       v.paintMonster(c.seat, e.m);
       await wait(pace.calm ? 500 : 160);
     },
 
     async turn(e, c) {
       await wait(c.mine ? 220 : 380);
-      const { turns, fresh, overtime } = c.next, { seat, swaps, race, rest, status } = e;
-      Object.assign(v.shown, { turn: seat, swaps, turns, fresh, overtime, race, rest });
+      const { turns, fresh, overtime } = c.next, { seat, swaps, status } = e;
+      Object.assign(v.shown, { turn: seat, swaps, turns, fresh, overtime });
       Object.assign(c, { seat, foe: 1 - seat, mine: seat === me, actor: null }); // what their last forms do comes after this
-      v.paintRace();
       tray.set(0); // the coins of the next turn are all new
       v.shown.players.forEach((p, k) => { Object.assign(p, status[k]); v.paintHud(k); v.paintMonster(k, 0); v.paintMonster(k, 1); });
       v.paintTurn();
@@ -466,6 +430,85 @@ export function createPlayer(v) {
       await wait(e.seat === me ? 120 : 260);
     },
   };
+
+  // ---------------------------------------------------------------- a large match, and what the arena does with it
+
+  /** Small pieces of gems that go, each after so many ms. */
+  const shatter = (groups, when = () => 0) => { for (const [g, at] of groups) for (const i of at) { const s = cellSpot(i); fx.burst(s.x, s.y, { n: 4, colors: [toneOf(g).main, toneOf(g).light], shape: 'dot', speed: [s.r * 2, s.r * 7], size: [s.r * 0.08, s.r * 0.2], life: [220, 420], line: false, drag: 4, delay: when(i) }); } };
+
+  /** A coin of its own for each new swap, from the match or the monster that earned it. */
+  async function coins(e, from) {
+    v.shown.swaps = e.left;
+    const fresh = tray.set(e.left);
+    v.paintTurn();
+    api.sound('charge');
+    if (pace.calm) return wait(400);
+    fresh.forEach((coin, i) => {
+      const to = spot(coin), delay = i * 110;
+      coin.classList.add('is-coming');
+      fx.throwIt(from, to, 420, coinPiece(to.r, 2), { delay, lift: 0.3 });
+      wait(420 + delay).then(() => { coin.classList.remove('is-coming'); pop(coin); fx.ring(to.x, to.y, to.r * 0.6, to.r * 1.9, '#ffe9a8', 360, 6); });
+    });
+    await wait(260 + fresh.length * 110);
+  }
+
+  /**
+   * What a match brings if it is large, while its gems still fall: a coin for one more swap, and the arena begins. After `ms` they lie still, and what
+   * it does comes true: see powers.js.
+   */
+  function large({ groups }, c, ms) {
+    const { steps } = c, [, most] = groups.reduce((a, b) => (b[1].length > a[1].length ? b : a), ['', []]);
+    c.power = null;
+    if (steps[c.i + 1]?.t !== 'swaps') return false;
+    beside(c, coins(steps[++c.i], cellSpot(most[1] ?? 0)));
+    if (steps[c.i + 1]?.t !== 'power') return true;
+    const { at, size } = steps[++c.i], next = steps[c.i + 1], cells = next?.cells ?? next?.groups?.flatMap(([, own]) => own) ?? [], { arena } = v.shown, box = boardBox(), s = box.w / W, sign = power.children[size > LARGE ? 1 : 0];
+    say(c.seat, el('b', {}, `${ARENAS[arena].name}: `), ARENAS[arena].power.name);
+    sign.classList.add('is-on');
+    run(power, [{ scale: 1 }, { scale: 1.16, offset: 0.3 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
+    wait(1300).then(() => sign.classList.remove('is-on'));
+    if (!next?.arena || next.t !== kindOf(ARENAS[arena].power.four[0]) || !(cells.length || next.t === 'charge')) return true; // nothing to change, or the other page sends something else than this arena does
+    try {
+      c.power = powers[arena]({ s, box, X: (k) => box.x + (k + 0.5) * s, Y: (k) => box.y + (k + 0.5) * s, at: cellSpot(at), place: at, cells, gem: next.gem, large: size > LARGE, dir: c.mine ? 1 : -1, mons: [0, 1].map((m) => body(c.seat, m)) });
+      c.power.omen(ms);
+    } catch (err) { c.power = null; console.error(`[monsters] could not show "${ARENAS[arena].power.name}"`, err); return true; } // it happens all the same
+    const delay = c.power.run ?? ms;
+    run(flare, [{ opacity: 0 }, { opacity: size > LARGE ? 0.9 : 0.6, offset: 0.25 }, { opacity: 0 }], { duration: 800, delay, easing: 'ease-out' });
+    if (size > LARGE) run(answer, [{ opacity: 0, transform: 'translateY(3%)' }, { opacity: 0.9, transform: 'none', offset: 0.2 }, { opacity: 0.9, offset: 0.5 }, { opacity: 0, transform: 'none' }], { duration: 1000, delay, easing: 'ease-out' });
+    if (next.t === 'charge') { c.i++; beside(c, surge(next, c)); } // nothing on the board has to lie still for that
+    return true;
+  }
+
+  /** Shows something beside the next steps, and whatever goes wrong with that does not stop them. */
+  const beside = (c, ...all) => c.loose.push(...all.map((one) => one.catch((err) => console.error('[monsters] could not show all of it', err))));
+
+  /** The arena takes gems. */
+  async function take(e, c) {
+    const cells = e.groups.flatMap(([, at]) => at);
+    if (pace.calm) { tiles.mark(cells, 'match'); await wait(700); }
+    const { how, late, out } = c.power?.strike() ?? {}, when = (i) => how?.(i).delay ?? 0;
+    shatter(e.groups, when);
+    tiles.burst(cells, how);
+    beside(c, ...gather(e, c, (gem) => e.groups.flatMap(([g, at]) => (g === gem || g === '*' ? at : [])).map((i) => (out ? { r: 1, ...out(i) } : cellSpot(i)))));
+    await wait(tiles.fall(e.board, late));
+  }
+  /** The arena makes other gems out of some. */
+  async function turnOver(e, c) {
+    if (pace.calm) { tiles.mark(e.cells, 'match'); await wait(500); }
+    const ms = tiles.change(e.cells, e.board, c.power?.strike().when);
+    if (pace.calm) { tiles.mark(e.cells, 'match'); await wait(500); tiles.mark(e.cells, 'match', false); } else await wait(ms);
+  }
+  /** The arena charges the monsters. */
+  async function surge(e, c) {
+    await wait(pace.calm ? 0 : c.power.run);
+    api.sound('charge');
+    for (const m of [0, 1]) {
+      const own = e.gain.filter(([of]) => of === m), at = body(c.seat, m);
+      if (own.length) number({ x: at.x, y: at.y - at.r * 0.15 }, [`+${own.reduce((sum, [, , n]) => sum + n, 0)}`, own.map(([, g]) => el('i', { html: gem(g) }))], 'is-charge');
+    }
+    await Promise.all(e.gain.map(([m, g, n]) => load(c.seat, m, g, n, [body(c.seat, m)], 260)));
+    await wait(pace.calm ? 700 : 0);
+  }
 
   /** Shows one step, and whatever goes wrong with that does not stop the others. */
   async function show(e, c) {
@@ -496,28 +539,17 @@ export function createPlayer(v) {
   });
 
   /** Board and monsters are back in front of the arena. */
-  function wake() { wrap.classList.remove('is-waking'); curtain.hidden = true; curtain.classList.remove('is-dark'); curtain.replaceChildren(); }
+  function wake() { curtain.hidden = true; curtain.classList.remove('is-dark'); curtain.replaceChildren(); }
 
   const pop = (node) => run(node, [{ scale: 1 }, { scale: 1.45, offset: 0.35 }, { scale: 1 }], { duration: 360, easing: 'ease-out' });
 
-  /** What the arena sends to somebody comes out of the sky, on both monsters. */
-  async function rain(seat, shape, tone, gem, sound) {
-    api.sound(sound);
-    [0, 1].forEach((m) => {
-      const b = body(seat, m), delay = m * 80;
-      fx.throwIt({ x: b.x + b.r * 2.4, y: b.y - b.r * 5 }, b, 340, fx.piece(shape, b.r * 0.34, tone.main, 3), { delay, lift: 0 });
-      wait(340 + delay).then(() => { fx.impact(b, tone, gem, 0.6); flinch(fighter(seat, m), { x: b.x + 60, y: b.y - 90 }, 0.6); });
-    });
-    await wait(340);
-  }
-
-  /** Berries go into a monster, and in most arenas a swap. */
+  /** Berries go into a monster, and a swap. */
   async function meal(p, seat, m) {
-    const to = body(seat, m);
-    if (swapsToGrow(v.shown.arena)) spendCoin(to);
-    pay(berriesOf(seat), EVOLVE_COST, to, 340);
-    p.berries = Math.max(0, p.berries - EVOLVE_COST);
-    v.paintHud(seat); v.paintMonster(seat, 0); v.paintMonster(seat, 1);
+    const to = body(seat, m), price = EVOLVE_COST[p.team[m].evolved];
+    spendCoin(to);
+    pay(berriesOf(seat), price, to, 340);
+    p.berries = Math.max(0, p.berries - price);
+    paintSide(seat);
     await wait(pace.calm ? 0 : 380);
   }
 
@@ -535,7 +567,7 @@ export function createPlayer(v) {
   /** The attack itself, up to its impact. */
   async function launch(c) {
     const { actor, seat, foe, steps, i } = c, f = fighter(seat, actor.m), from = body(seat, actor.m), to = body(foe, actor.m);
-    const cleared = steps.slice(i + 1).find((e) => e.t === 'clear' && e.by !== 'match'), targets = cleared?.groups.flatMap(([, at]) => at).map(cellSpot);
+    const cleared = steps.slice(i + 1).find((e) => e.t === 'clear' && e.by !== 'match' && !e.arena), targets = cleared?.groups.flatMap(([, at]) => at).map(cellSpot);
     if (ON_SELF.has(actor.fx)) cheer(f); else lunge(f, to, actor.fx);
     api.sound({ bite: 'crunch', snap: 'crunch', claws: 'slash', slash: 'slash', thorns: 'slash', wall: 'guard', crush: 'thump', bomb: 'swap', shards: 'ice', lance: 'ice', clock: 'tick', sonic: 'bass', encore: 'bass' }[actor.fx] ?? SOUND[actor.gem] ?? 'cosmos');
     if (!ON_SELF.has(actor.fx) && !pace.calm) await wait(FAR.has(actor.fx) ? 60 : 170);
@@ -554,11 +586,10 @@ export function createPlayer(v) {
 
   const over = (f) => { const at = spot(f.art); return { x: at.x, y: at.y - at.r * 0.95 }; };
   function banner(at, name, tone) {
-    const node = el('b', { class: 'mm-call', style: { left: `${at.x}px`, top: `${at.y}px`, ...(tone && { '--tone': tone.main, '--tone-dark': tone.dark }) } }, name);
+    const node = el('b', { class: 'mm-call', style: { left: `${at.x}px`, top: `${at.y}px`, '--tone': tone.main, '--tone-dark': tone.dark } }, name);
     pops.append(node);
     run(node, [{ transform: 'translate(-50%,-20%) scale(.5)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1.08)', opacity: 1, offset: 0.2 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.8 }, { transform: 'translate(-50%,-90%) scale(1)', opacity: 0 }], { duration: 1000, easing: 'ease-out', fill: 'both' });
     wait(1000).then(() => node.remove());
-    return node;
   }
 
   /** The last blow. */
@@ -607,10 +638,11 @@ export function createPlayer(v) {
     },
 
     async action(next) {
-      const { seat, steps } = next.last, mine = seat === me, c = { seat, foe: 1 - seat, mine, next, actor: null, steps, i: 0 };
+      const { seat, steps } = next.last, mine = seat === me, c = { seat, foe: 1 - seat, mine, next, actor: null, steps, i: 0, loose: [], power: null }, land = () => Promise.all(c.loose.splice(0));
       start.replaceChildren();
       if (!mine) await wait(260);
-      for (c.i = 0; c.i < steps.length; c.i++) await show(steps[c.i], c);
+      for (c.i = 0; c.i < steps.length; c.i++) { if (!FLOWS.has(steps[c.i].t)) await land(); await show(steps[c.i], c); }
+      await land();
       if (!mine) await wait(160);
     },
     /** A touch or a key ends an evolution that is on stage. */

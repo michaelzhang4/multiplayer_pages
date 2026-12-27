@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import { startServer } from '../../dev/serve.mjs';
 import { onlyNamed } from './named.mjs';
 import { gif } from '../fixtures/gif.mjs';
+import { ARENA_IDS } from '../../js/games/monsters/arenas.js';
 
 const server = await startServer(0), base = `http://localhost:${server.address().port}/`;
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -304,22 +305,26 @@ const checks = {
     r.guest.on('console', (m) => { if (m.type() === 'error' && !/^\[monsters\] reduce threw/.test(m.text())) said.push(m.text()); }); // the rules may stumble over such a state, session.js catches that. The drawing may not
     await pickMonsters(r);
     await r.guest.click('[data-testid="history"]'); // the past turns are open and show all of it
-    await r.host.evaluate((EVIL) => {
+    await r.host.evaluate(([EVIL, ARENAS]) => {
       const { transport, state: good, session } = window.__mp, many = (v, n = 500) => Array(n).fill(v), id = good.players[0].team[0].id;
       const leaves = (v) => (Array.isArray(v) ? v.map(leaves) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x)])) : EVIL);
-      const all = Object.fromEntries(['a', 'b', 'board', 'by', 'chain', 'berries', 'groups', 'gain', 'gem', 'cells', 'm', 'k', 'id', 'evolved', 'charge', 'seat', 'n', 'block', 'hp', 'max', 'shield', 'why', 'lost', 'key', 'left', 'swaps', 'again', 'arena'].map((k) => [k, EVIL]));
-      const steps = ['swap', 'clear', 'paint', 'ice', 'thaw', 'renew', 'fire', 'echo', 'hit', 'heal', 'max', 'shield', 'steal', 'drain', 'status', 'swaps', 'evolve', 'redeem', 'reward', 'every', 'charge', 'fill', 'fade', 'race', 'won', 'turn', '__proto__', EVIL].flatMap((t) => [{ ...all, t }, { t }]);
-      const acts = [{ kind: 'fire', id: EVIL, k: EVIL }, { kind: 'evolve', id: '__proto__' }, { kind: EVIL, id }, { kind: 'fire', id, k: 9, dmg: EVIL, heal: 1e300, signs: [[EVIL, 3], ['__proto__', 1], ['burning', EVIL], ['steal', 1e9], EVIL] }, { kind: 'match', dmg: 5, id: EVIL, signs: [['paint', EVIL], ['charge', 1e9]] }, { kind: 'redeem', id: EVIL }, { kind: 'redeem', id, shield: 3 }, { kind: 'every', id: EVIL, evolved: EVIL }, { kind: 'every', id, evolved: 1e9, signs: [['burning', EVIL]] }, { kind: 'won', shield: EVIL, signs: [['max', EVIL]] }, EVIL, null];
+      const all = Object.fromEntries(['a', 'b', 'board', 'by', 'chain', 'berries', 'groups', 'gain', 'gem', 'cells', 'm', 'k', 'id', 'evolved', 'charge', 'seat', 'n', 'block', 'hp', 'max', 'shield', 'why', 'lost', 'key', 'left', 'swaps', 'again', 'arena', 'at', 'size', 'food'].map((k) => [k, EVIL]));
+      const steps = ['swap', 'clear', 'paint', 'ice', 'thaw', 'renew', 'fire', 'echo', 'hit', 'heal', 'max', 'shield', 'steal', 'drain', 'status', 'swaps', 'evolve', 'power', 'every', 'charge', 'fill', 'fade', 'turn', '__proto__', EVIL].flatMap((t) => [{ ...all, t }, { t }]);
+      const acts = [{ kind: 'fire', id: EVIL, k: EVIL }, { kind: 'evolve', id: '__proto__' }, { kind: EVIL, id }, { kind: 'fire', id, k: 9, dmg: EVIL, heal: 1e300, signs: [[EVIL, 3], ['__proto__', 1], ['burning', EVIL], ['steal', 1e9], EVIL] }, { kind: 'power', dmg: 5, id: EVIL, times: EVIL, signs: [['paint', EVIL], ['charge', 1e9]] }, { kind: 'power', times: 1e9, shield: 3 }, { kind: 'every', id: EVIL, evolved: EVIL }, { kind: 'every', id, evolved: 1e9, signs: [['burning', EVIL]] }, { kind: 'power', shield: EVIL, signs: [['max', EVIL]] }, EVIL, null];
       const monster = { id: EVIL, evolved: EVIL, used: EVIL, charge: { [EVIL]: 3, F: EVIL } }, more = { hp: 1e300, max: EVIL, shield: 1e9, berries: 99, burning: 1e9, burn: EVIL, held: EVIL, slow: -3, again: 1e9, past: many(EVIL) };
-      const kinds = [(s, n) => ({ ...s, last: { ...s.last, n, type: 'end', steps: [] } }), (s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, last: { n, type: 'fire', seat: 0, id: EVIL, steps } }),
-        (s, n) => ({ ...s, log: many({ n: EVIL, seat: EVIL, gems: { F: EVIL, [EVIL]: 3, '*': 1e9, W: 4 }, burn: EVIL, acts }, 3000), last: { n, type: 'end', seat: EVIL, steps: many(EVIL, 9000) } }), (s, n) => ({ ...s, log: many({ n: 1, seat: 1, gems: many(EVIL), acts: many(acts[3], 5000) }), last: { n, type: '__proto__', steps: EVIL } }),
-        (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, ...more })), swaps: 1e9, turns: EVIL, race: [EVIL, 1e9], rest: EVIL, fresh: EVIL, overtime: 1e9, lastMove: { id: EVIL, k: EVIL }, last: { n, type: 'swap', seat: 0, steps: many(steps[2], 40) } }),
+      // What an arena does, on cells that are not there, twice or none at all, after a match that never was: everything in every arena, though each does only one of them. Then berries that heal.
+      const odd = [3, 3, 24, 41, -1, 99, EVIL, null], taken = (by, ...groups) => ({ t: 'clear', by, chain: 1, berries: 2, groups, gain: [[0, 'L', 4], [1, EVIL, 1e9]], board: good.board });
+      const went = [taken('columns', ['L', odd], ['B', []]), taken('rows', ['F', odd], ['F', odd]), taken('blast', ['*', odd]), taken('columns'), taken('blast', ['W', []]), taken('match', ['L', odd]), { t: 'paint', gem: '*', cells: odd, board: good.board }, { t: 'paint', gem: 'L', cells: [], board: good.board }, { t: 'charge', gain: [[0, 'F', 1e9], [1, EVIL, 2]] }, { t: 'charge', gain: [] }, { t: 'heal', seat: 1, n: 4, hp: 1e9, food: true }];
+      const gone = went.flatMap((e, i) => [taken('match', ['L', i % 2 ? [3, 10, 17, 24] : odd]), { t: 'swaps', n: 1, left: 2 }, { t: 'power', at: [24, EVIL, 1e9][i % 3], size: [4, 5, EVIL][i % 3] }, { ...e, arena: true }, { t: 'heal', seat: 0, n: 2, hp: 50, food: true }]);
+      const kinds = [...ARENAS.map((arena) => (s, n) => ({ ...s, arena, last: { n, type: 'swap', seat: 0, steps: gone } })), (s, n) => ({ ...s, last: { ...s.last, n, type: 'end', steps: [] } }), (s, n) => ({ ...leaves(s), last: { ...leaves(s.last), n } }), (s, n) => ({ ...s, last: { n, type: 'fire', seat: 0, id: EVIL, steps } }),
+        (s, n) => ({ ...s, log: many({ n: EVIL, seat: EVIL, gems: { F: EVIL, [EVIL]: 3, '*': 1e9, W: 4 }, burn: EVIL, fed: EVIL, acts }, 3000), last: { n, type: 'end', seat: EVIL, steps: many(EVIL, 9000) } }), (s, n) => ({ ...s, log: many({ n: 1, seat: 1, gems: many(EVIL), acts: many(acts[3], 5000) }), last: { n, type: '__proto__', steps: EVIL } }),
+        (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, ...more })), swaps: 1e9, turns: EVIL, fresh: EVIL, overtime: 1e9, lastMove: { id: EVIL, k: EVIL }, last: { n, type: 'swap', seat: 0, steps: many(steps[2], 40) } }),
         (s, n) => ({ ...s, players: s.players.map((p) => ({ ...p, team: [monster, { ...monster, id: '__proto__' }, ...p.team] })), board: EVIL.repeat(9), last: { n, type: 'swap', seat: 0, steps: [] } }), (s, n) => ({ ...s, phase: 'pick', offer: many(EVIL), players: EVIL, last: { n, type: 'pick', id: EVIL, seat: 0, steps: EVIL } }),
         (s, n) => ({ ...s, phase: EVIL, turn: EVIL, board: EVIL, last: { n, type: 'fire', seat: 1, steps: steps.toReversed() } }), () => ({}), () => ({ last: null, players: [], log: {} }), (s) => leaves(s), (s, n) => ({ ...s, arena: EVIL, last: { n, type: 'evolve', seat: 0, steps: steps.map((e) => ({ ...e, arena: true })) } }), (s, n) => ({ ...s, arena: '__proto__', last: { n, type: 'end', seat: 1, steps: [] } }), (s, n) => ({ ...s, phase: 'over', winner: EVIL, last: { n, type: 'fire', seat: 0, steps: [] } })];
       const send = (t, v, state) => transport.send({ t, id: session.match.id, m: session.match.id, game: 'monsters', options: { health: EVIL }, round: 1, startingSeat: 0, seats: [0, 1], v, n: 0, over: false, state });
       window.forge = (k, t) => { if (!kinds[k]) return false; send(t, (t === 'view' ? 1e6 : 2e6) + k, kinds[k](structuredClone(good), 1000 + k)); return true; };
       window.goodAgain = () => send('match', 3e6, good);
-    }, EVIL);
+    }, [EVIL, ARENA_IDS]);
     // As something that has just happened, which is played, and as a snapshot, which is shown at once.
     for (const way of ['view', 'match']) for (let k = 0; await r.host.evaluate(([k, way]) => window.forge(k, way), [k, way]); k++) { await r.guest.waitForTimeout(250); assert.deepEqual(await damage(r.guest), none, `${way} ${k}`); }
     await r.guest.waitForTimeout(3000);

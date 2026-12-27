@@ -8,6 +8,10 @@ const FALL = 'cubic-bezier(.45,.05,.75,.6)';
 const CLEAR = 0.6; // of a cell. Every swap counts, so only a clear move onto the neighbour is one
 const TAP = 0.22;  // as little as this is a tap, not a drag
 const at = (i, dy = 0) => `translate(${(i % W) * 100}%, ${(Math.floor(i / W) + dy) * 100}%)`;
+/** A gem of cell i, moved by so many cells, turned and scaled about its own middle. `scale` would do that about the corner of the board. */
+const posed = (i, { x = 0, y = 0, turn = 0, size = 1, wide = size } = {}) => `${at(i)} translate(${x * 100}%, ${y * 100}%) rotate(${turn}deg) scale(${wide}, ${size})`;
+/** How a gem goes if nothing else is said, see burst(). */
+const POP = { ms: 240, easing: 'ease-in', way: [{}, { size: 1.28, offset: 0.35 }, { size: 0.2, opacity: 0 }] };
 
 /**
  * @param {object} o
@@ -66,19 +70,30 @@ export function createTiles({ sheet, pace, canPlay, onSwap }) {
   /** Marks cells for a moment, so that everybody sees what is about to go. */
   const mark = (cells, kind, on = true) => { for (const i of cells) tiles[i]?.node.classList.toggle(`is-${kind}`, on); };
 
-  function burst(cells) {
+  /** These gems leave the board. `how(i)`: { ms, delay, easing, way }, where every step of the way is { x, y, turn, size, opacity, offset }. */
+  function burst(cells, how = () => POP) {
     for (const i of cells) {
       const gone = tiles[i]?.node;
       if (!gone) continue;
       tiles[i] = null;
       delete gone.dataset.cell;
-      if (pace.run(gone, [{ scale: 1, opacity: 1 }, { scale: 1.28, opacity: 1, offset: 0.35 }, { scale: 0.2, opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' })) pace.wait(240).then(() => gone.remove());
+      const { ms, delay = 0, easing = 'linear', way } = how(i), frames = way.map(({ opacity = 1, offset = null, ...pose }) => ({ transform: posed(i, pose), opacity, offset }));
+      gone.style.zIndex = 4; // what flies about does so in front of the others
+      if (pace.run(gone, frames, { duration: ms, delay, easing, fill: 'both' })) pace.wait(ms + delay).then(() => gone.remove());
       else gone.remove();
     }
   }
 
-  /** The gems above the gaps come down, new ones follow from the top. */
-  async function fall(text) {
+  /** Something goes past, or off, beside these gems, and they give way for a moment: [[cell, x, y, after so many ms]] */
+  function nudge(list) {
+    for (const [i, x, y, delay = 0] of list) if (tiles[i]) pace.run(tiles[i].node, [[0, 0], [x, y], [-0.3 * x, -0.3 * y], [0, 0]].map(([a, b], k) => ({ translate: `${a * 100}% ${b * 100}%`, offset: [0, 0.3, 0.66, 1][k] })), { duration: 320, delay, easing: 'ease-out' });
+  }
+
+  /** Something hits the frame from inside: the whole board gives way by x px. */
+  const bump = (x, delay = 0) => pace.run(node, [0, 1, -0.4, 0.15, 0].map((k) => ({ translate: `${k * x}px 0` })), { duration: 280, delay, easing: 'ease-out' });
+
+  /** The gems above the gaps come down, new ones follow from the top. `late(x)`: how many ms a column waits. Gives back how long it takes. */
+  function fall(text, late = () => 0) {
     let longest = 0;
     for (let x = 0; x < W; x++) {
       const column = Array.from({ length: H }, (_, y) => y * W + x), kept = column.filter((i) => tiles[i]).map((i) => [tiles[i], Math.floor(i / W)]);
@@ -91,26 +106,30 @@ export function createTiles({ sheet, pace, canPlay, onSwap }) {
         tiles[i] = t;
         place(t, i);
         if (!way) return;
-        const ms = 120 + 95 * Math.sqrt(way), delay = x * 8 + (H - 1 - y) * 14;
+        const ms = 120 + 95 * Math.sqrt(way), delay = late(x) + x * 8 + (H - 1 - y) * 14;
         longest = Math.max(longest, ms + delay);
         pace.run(t.node, [{ transform: at(i, -way), easing: FALL }, { transform: at(i), offset: 0.76 }, { transform: at(i, -0.07), offset: 0.88 }, { transform: at(i) }], { duration: ms * 1.3, delay, fill: 'backwards' });
       });
     }
     shown = text;
-    await pace.wait(longest);
+    return longest;
   }
 
-  /** Some gems become others where they lie. */
-  async function change(cells, text) {
+  /** Some gems turn over and are others on their back. `when(i, k)`: after so many ms. Gives back how long it takes. */
+  function change(cells, text, when = (i, k) => k * 45) {
     shown = text;
+    let longest = 0;
     cells.forEach((i, k) => {
-      const old = tiles[i]?.node, t = tile(text[i], i);
+      const old = tiles[i]?.node, t = tile(text[i], i), delay = when(i, k);
       place(t, i);
       tiles[i] = t;
-      if (old) old.replaceWith(t.node); else layer.append(t.node);
-      pace.run(t.node, [{ scale: 0.2, rotate: '-90deg' }, { scale: 1.3, rotate: '10deg', offset: 0.6 }, { scale: 1, rotate: '0deg' }], { duration: 380, delay: k * 45, fill: 'backwards', easing: 'ease-out' });
+      layer.append(t.node);
+      longest = Math.max(longest, delay + 300);
+      if (old) delete old.dataset.cell;
+      if (pace.run(old, [{ transform: at(i) }, { transform: posed(i, { wide: 0, size: 1.12 }) }], { duration: 100, delay, easing: 'ease-in', fill: 'forwards' })) pace.wait(delay + 100).then(() => old.remove()); else old?.remove();
+      pace.run(t.node, [{ transform: posed(i, { wide: 0, size: 1.12 }) }, { transform: posed(i, { wide: 1.24, size: 1.24 }), offset: 0.5 }, { transform: at(i) }], { duration: 260, delay: delay + 100, easing: 'ease-out', fill: 'backwards' });
     });
-    await pace.wait(cells.length * 45 + 300);
+    return longest;
   }
 
   /** Everything into the middle and out again as another board. */
@@ -224,7 +243,7 @@ export function createTiles({ sheet, pace, canPlay, onSwap }) {
   node.addEventListener('blur', () => { cursor.hidden = true; });
 
   return {
-    node, paint, swap, burst, fall, change, whirl, mark,
+    node, paint, swap, burst, nudge, bump, fall, change, whirl, mark,
     get shown() { return shown; },
     /** The middle of a cell on screen, and its size. */
     spot(i) { const r = size(), s = r.width / W; return { x: r.left + ((i % W) + 0.5) * s, y: r.top + (Math.floor(i / W) + 0.5) * s, r: s / 2 }; },

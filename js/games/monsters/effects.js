@@ -23,14 +23,37 @@ const chargeOf = (player) => player.team.reduce((sum, mon) => sum + total(mon.ch
 /** ': 18 now', as soon as there is a battle to count in. */
 const now = (a, value) => (a.owner ? `: ${value(a)} now` : '');
 
-/** Which gems a move takes off the board. They count for whoever takes them. `r(n)` is a random whole number below n, `taken` is for afterwards. */
+/** The square of 3×3 cells around a cell, moved in from the edge so that all of it is on the board. */
+const around = (at) => { const fit = (x, most) => Math.max(0, Math.min(most - 3, x - 1)), left = fit(at % W, W), top = fit(Math.floor(at / W), H); return Array.from({ length: 9 }, (_, i) => (top + Math.floor(i / 3)) * W + left + (i % 3)); };
+const EVERYWHERE = Array.from({ length: W * H }, (_, i) => i);
+/**
+ * Which gems a move or an arena takes off the board. They count for whoever takes them. `r(n)` is a random whole number below n, `taken` is for
+ * afterwards. `place` is the cell of the match that has set off the arena; moves have none.
+ */
 const PATTERNS = {
   column: { words: () => 'collects a column', taken: () => 'a random column', full: () => `Takes a random column off the board: ${H} gems.`, cells: ({ r }) => { const x = r(W); return Array.from({ length: H }, (_, y) => y * W + x); } },
+  /** From the arena: the column of the match, and those beside it. */
+  columns: {
+    words: ({ n }) => (n === 1 ? 'collects the column' : `collects ${n} columns`), full: ({ n }) => (n === 1 ? 'You collect the whole column of the match.' : `You collect ${n} whole columns: that of the match and the one beside it.`),
+    cells: ({ place }, { n }) => { const x = Math.min(place % W, W - n); return EVERYWHERE.filter((i) => i % W >= x && i % W < x + n); },
+  },
   bottom: { words: () => 'collects the bottom row', taken: () => 'the bottom row', full: () => `Takes the bottom row off the board: ${W} gems.`, cells: () => Array.from({ length: W }, (_, x) => (H - 1) * W + x) },
+  /** For a move anywhere, for the arena where the match was. */
   rows: {
-    words: ({ n }) => (n === 1 ? 'collects a row' : `collects ${n} rows`), taken: ({ n }) => (n === 1 ? 'a random row' : `${n} rows`),
-    full: ({ n }) => (n === 1 ? `Takes a random row off the board: ${W} gems.` : `Takes ${n} rows next to each other off the board: ${n * W} gems.`),
-    cells: ({ r }, { n }) => { const y = r(H + 1 - n); return Array.from({ length: n * W }, (_, i) => y * W + i); },
+    words: ({ n }, { placed }) => (n === 1 ? `collects ${placed ? 'the' : 'a'} row` : `collects ${n} rows`), taken: ({ n }) => (n === 1 ? 'a random row' : `${n} rows`),
+    full: ({ n }, { placed }) => (placed ? (n === 1 ? 'You collect the whole row of the match.' : `You collect ${n} whole rows: that of the match and the one beside it.`)
+      : n === 1 ? `Takes a random row off the board: ${W} gems.` : `Takes ${n} rows next to each other off the board: ${n * W} gems.`),
+    cells: ({ r, place }, { n }) => { const y = place === undefined ? r(H + 1 - n) : Math.min(Math.floor(place / W), H - n); return Array.from({ length: n * W }, (_, i) => y * W + i); },
+  },
+  /** From the arena: the gems around the match, and as many somewhere else, where the two share as few as possible. */
+  blast: {
+    words: ({ n }) => (n === 1 ? 'collects 3×3 gems' : `collects 3×3 gems ${times(n)}`), full: ({ n }) => (n === 1 ? 'You collect the 3×3 gems around the match.' : 'You collect the 3×3 gems around the match, and 3×3 more somewhere else.'),
+    cells({ r, place }, { n }) {
+      const first = around(place);
+      if (n === 1) return first;
+      const all = EVERYWHERE.map(around), shared = all.map((square) => square.filter((i) => first.includes(i)).length), least = Math.min(...shared), far = all.filter((_, i) => shared[i] === least);
+      return [...new Set([...first, ...far[r(far.length)]])];
+    },
   },
   random: { words: ({ n }) => `collects ${n} gems`, taken: ({ n }) => `${n} random gems`, full: ({ n }) => `Takes ${n} random gems off the board.`, cells: ({ some }, { n }) => some(n, () => true) },
   /** The square with the most gems this player can use, n cells wide and high. */
@@ -54,11 +77,10 @@ const PATTERNS = {
 const healthBefore = (me, turns) => me.past.at(-1 - turns) ?? me.past[0] ?? 0;
 const turned = ({ paint, n }) => {
   const [a, s] = n === 1 ? ['a ', ''] : ['', 's'];
+  if (paint === 'same') return `${count(n, 'random gem')} into the kind you matched`;
   return `${count(n, 'random gem')} into ${a}${paint === '*' ? `rainbow gem${s}, which match${s ? '' : 'es'} with any colour` : `${GEM_NAMES[paint]} gem${s}`}`;
 };
 const large = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-/** 'Fire gems count double here', about the colour that is at home in an arena. */
-export const atHome = (home, much = 'double') => `${large(GEM_NAMES[home])} gems count ${much} here`;
 /** What a fire comes to on top of the one that is burning already: its turns are added, and the stronger one counts. */
 const fire = ({ burn, turns }, on) => ({ burn: on?.burning ? Math.max(on.burn, burn) : burn, turns: Math.min(9, turns + (on?.burning ?? 0)) });
 const oneMore = ({ s, me }) => s.overtime > 0 || me.again > 0; // an extra turn, or one that is coming already
@@ -144,15 +166,15 @@ export const EFFECTS = {
 
   // ---- the board
   clear: {
-    words: (e) => PATTERNS[e.clear].words(e), full: (e, a) => [PATTERNS[e.clear].full(e, a), theyCount(a)],
+    words: (e, a) => PATTERNS[e.clear].words(e, a), full: (e, a) => [PATTERNS[e.clear].full(e, a), theyCount(a)],
     did: (e) => `collected ${PATTERNS[e.clear].taken(e)}`, run: (c, e) => c.remove(PATTERNS[e.clear].cells(c, e), e.clear),
   },
   paint: {
-    words: ({ paint, n }) => `${count(n, 'gem')} ${paint === '*' ? `match${n === 1 ? 'es' : ''} anything` : `turn${n === 1 ? 's' : ''} into ${GEM_NAMES[paint]}`}`,
+    words: ({ paint, n }) => `${count(n, 'gem')} ${paint === 'same' ? `turn${n === 1 ? 's' : ''} into that gem` : paint === '*' ? `match${n === 1 ? 'es' : ''} anything` : `turn${n === 1 ? 's' : ''} into ${GEM_NAMES[paint]}`}`,
     each: (e) => (e.paint !== '*' ? EFFECTS.paint.words(e) : e.n === 1 ? 'a rainbow gem' : `${e.n} rainbow gems`),
     full: (e, a) => [`Turns ${turned(e)}.`, matchesCount(a)], did: (e) => `turned ${turned(e)}`,
-    run(c, { paint, n }) {
-      const to = paint === '*' ? RAINBOW : GEMS.indexOf(paint), at = c.some(n, (i) => ![paint, '*'].includes(gemAt(c.cells, i)));
+    run(c, { paint: what, n }) {
+      const paint = what === 'same' ? c.tone : what, to = paint === '*' ? RAINBOW : GEMS.indexOf(paint), at = c.some(n, (i) => ![paint, '*'].includes(gemAt(c.cells, i)));
       for (const i of at) c.cells[i] = to;
       c.board('paint', { cells: at, gem: paint });
       c.settle();
@@ -168,10 +190,9 @@ export const EFFECTS = {
       c.board('ice', { cells: at });
     },
   },
-  /** A colour that is at home counts double anyway: together that is three times. */
   double: {
-    words: () => 'double matches this turn', full: (_, { home }) => ['Until this turn ends every matched gem counts twice, for charge and for berries.', home && `${atHome(home, 'three times')}.`],
-    did: (_, { home }) => `made every matched gem of that turn count twice${home ? ` (${GEM_NAMES[home]} gems three times)` : ''}`, run: (c) => c.status(c.me, 'double', 1),
+    words: () => 'double matches this turn', full: () => ['Until this turn ends every matched gem counts twice, for charge and for berries.'],
+    did: () => 'made every matched gem of that turn count twice', run: (c) => c.status(c.me, 'double', 1),
   },
 
   // ---- the enemy's plans
@@ -189,7 +210,7 @@ export const EFFECTS = {
   },
   slow: {
     words: ({ slow }) => `enemy gets ${count(slow, 'swap')} less`, full: ({ slow }, a) => [`${a.Foe} ${a.mine ? 'has' : 'have'} ${fewer(slow + (a.enemy?.slow ?? 0), a.their)}.`],
-    run: (c, { slow }) => c.status(c.foe, 'slow', c.foe.slow + slow), idle: ({ foe }) => foe.slow > (foe.haste ? 1 : 0), // the last swap stays
+    run: (c, { slow }) => c.status(c.foe, 'slow', c.foe.slow + slow), idle: ({ foe }) => foe.slow > 0, // the last swap stays
   },
   hold: {
     words: ({ hold }) => (hold === 1 ? 'no enemy moves next turn' : `no enemy moves for ${hold} turns`),
@@ -200,7 +221,6 @@ export const EFFECTS = {
 
   // ---- my own turns
   swaps: { words: ({ swaps }) => `+${count(swaps, 'swap')} now`, each: ({ swaps }) => `+${count(swaps, 'swap')}`, full: ({ swaps }, a) => [`${a.You} ${a.have} ${count(swaps, 'more swap')} this turn.`], did: ({ swaps }, a) => `gave ${a.you} ${count(swaps, 'more swap')} that turn`, run: (c, { swaps }) => c.swaps(swaps) },
-  haste: { words: ({ haste }) => `+1 swap for ${count(haste, 'turn')}`, full: ({ haste }, a) => [`${a.You} ${a.have} 1 more swap in ${coming(Math.min(6, haste + (a.owner?.haste ?? 0)), a.own)}.`], run: (c, { haste }) => c.status(c.me, 'haste', Math.min(6, c.me.haste + haste)) },
   /** Never two of them, and none out of an extra turn: with that some turns did not end any more. */
   again: {
     words: () => 'another turn',
@@ -243,8 +263,8 @@ export const people = (mine, name) => (mine
  *   extra, next, rage, first, twice   damage added to every hit, the two parts of it, damage added to the first hit, and whether the red
  *                       moon doubles it all
  *   overtime, growing   whether this is an extra turn; whether it is about evolving, which is possible even if it brings nothing
+ *   placed              whether a match says where on the board it happens
  *   quick, last         name of the quick move; the last attack that was used, as { name, effects }
- *   home                the letter of the colour that counts double in this arena
  */
 export function sentencesFor(effects, a = {}) {
   const about = { extra: 0, next: 0, rage: 0, first: 0, twice: false, ...a, ...people(a.mine ?? true, a.name) };
@@ -256,7 +276,7 @@ export function sentencesFor(effects, a = {}) {
   });
 }
 
-/** What evolving did, once it has happened: first what is over, then what lasts. No number of the moment is in it. `a`: mine, name, quick and home, as above. */
+/** What evolving did, once it has happened: first what is over, then what lasts. No number of the moment is in it. `a`: mine, name and quick, as above. */
 export function pastFor(effects, a = {}) {
   const about = { ...a, ...people(a.mine ?? true, a.name) }, all = (when) => effects.flatMap((e) => EFFECTS[kindOf(e)][when]?.(e, about) ?? []), did = all('did');
   return [...(did.length ? [`Evolving ${did.join(' and ')}.`] : []), ...all('since').map((x) => `Since ${did.length ? 'then' : 'evolving,'} ${x}.`)];

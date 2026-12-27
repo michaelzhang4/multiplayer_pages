@@ -8,10 +8,10 @@
 import { constants, setPriority } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { ARENAS, ARENA_IDS, keepsCharge, raceOf } from '../js/games/monsters/arenas.js';
+import { ARENAS, ARENA_IDS, keepsCharge, powerOf } from '../js/games/monsters/arenas.js';
 import { CELLS, COLOURS, GEMS, PAIRS, RAINBOW, W, collapse, decode, isFrozen, matches } from '../js/games/monsters/board.js';
 import { kindOf } from '../js/games/monsters/effects.js';
-import { EVOLVE_COST, FIRST_STRIKE, MAX_SHIELD, RED_MOON, REWARD_FROM, canFire, canGrow, idle, isOver, reduce, setup } from '../js/games/monsters/logic.js';
+import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, LARGE, MAX_SHIELD, RED_MOON, canFire, canGrow, grown, isOver, reduce, setup } from '../js/games/monsters/logic.js';
 import { IDS, LAST_FORM, ROSTER, effectsOf, priceOf } from '../js/games/monsters/roster.js';
 
 // ---------------------------------------------------------------- the bot
@@ -30,7 +30,7 @@ const hitsOf = (effects) => effects.reduce((n, e) => n + (e.hit ? e.times ?? 1 :
 /** The most hits one attack of this team has: that is the one to save a bonus for. */
 const mostHits = (me) => Math.max(1, ...me.team.flatMap((mon) => [0, 1].map((k) => hitsOf(effectsOf(mon, k)))));
 const usualHits = (me) => me.team.reduce((n, mon) => n + Math.max(1, hitsOf(effectsOf(mon, 0))) + Math.max(1, hitsOf(effectsOf(mon, 1))), 0) / 4;
-/** Does this count as an attack? */
+/** Is this an attack? */
 const attacks = (effects) => effects.some((e) => e.hit || e.payback || e.echo);
 /** Gems that a move takes off the board. */
 const gemsOf = (effects) => effects.reduce((n, e) => n + (e.clear ? { column: 6, bottom: 7, rows: 7 * e.n, area: e.n * e.n, random: e.n, colour: 7 }[e.clear] : 0), 0);
@@ -48,7 +48,7 @@ function worthOf(e, s) {
     case 'shield': return 0.95 * Math.min(e.shield, MAX_SHIELD - me.shield);
     case 'payback': return 1.9 * Math.min(e.payback, me.hurt);
     case 'rewind': return 0.9 * Math.max(0, (me.past.at(-1 - e.rewind) ?? me.past[0] ?? 0) - me.hp);
-    case 'clear': return { column: 7, bottom: 8, rows: 8 * e.n, area: 1.55 * e.n * e.n, random: 1.3 * e.n, colour: 5 + 2 * [...s.board.toUpperCase()].filter((g) => g === e.gem).length }[e.clear];
+    case 'clear': return { column: 7, columns: 7 * e.n, bottom: 8, rows: 8 * e.n, blast: 13 * e.n, area: 1.55 * e.n * e.n, random: 1.3 * e.n, colour: 5 + 2 * [...s.board.toUpperCase()].filter((g) => g === e.gem).length }[e.clear];
     case 'paint': return (e.paint === '*' ? 3.6 : 2.2) * e.n;
     case 'freeze': return 0.6 * e.freeze;
     case 'double': return 11 * (s.swaps - 1) + 0.9 * me.team.reduce((n, mon, m) => n + Math.max(...[0, 1].map((k) => (canFire(s, m, k) ? gemsOf(effectsOf(mon, k)) : 0))), 0);
@@ -57,7 +57,6 @@ function worthOf(e, s) {
     case 'slow': return 7 * e.slow;
     case 'hold': return 9 * e.hold;
     case 'swaps': return 7 * e.swaps;
-    case 'haste': return 7 * e.haste;
     case 'again': return 17;
     case 'next': return 0.95 * e.next * mostHits(me);
     case 'rage': return 8 * e.rage * usualHits(me); // this and the next one last
@@ -89,35 +88,14 @@ function perTurn(id, s) {
 }
 /** Own turns that are probably still to come after this one. */
 const turnsLeft = (s) => Math.min(9, Math.min(...s.players.map((p) => p.hp + p.shield)) / 20);
-/** Evolutions that are still ahead of a team. */
-const ahead = (p) => p.team.reduce((n, mon) => n + LAST_FORM - mon.evolved, 0);
-/**
- * The reward of the arena, with so many swaps `left` after it. Gems that match anything are worth what the next swap makes of them, and that
- * may be the enemy's. A swap less for the enemy is worth about as much as one of mine.
- */
-function prizeOf(reward, s, left) {
-  const c = { s, me: s.players[s.turn], foe: s.players[1 - s.turn] };
-  return reward.reduce((n, e) => n + (idle([e], c) ? 0 : e.slow ? 13 * e.slow : e.paint !== '*' ? worthOf(e, s) : left > 0 ? 6.5 * e.n : 0), 0);
-}
-/**
- * What `n` more of what `by` counts would bring in the race of the arena: the whole prize for whoever gets there with it, and a part of it for
- * every step on the way.
- */
-function inRace(s, by, n, left = s.swaps) {
-  const race = raceOf(s.arena);
-  if (race?.by !== by || s.rest || !(n > 0)) return 0;
-  const prize = prizeOf(race.prize, s, left);
-  return n >= race.n - s.race[s.turn] ? prize : (0.6 * prize * n) / race.n;
-}
-/** What the last evolution of a monster is worth right now: the reward of the arena, and what comes with this turn and every one after it. */
-const growing = (mon, s) => prizeOf(ARENAS[s.arena].reward, s, s.swaps - 1) + perTurn(mon.id, s) * (1 + turnsLeft(s));
-/** What a move is worth right now, with the first strike of the turn and with what it does for the race. */
-function useOf(effects, s) {
-  const me = s.players[s.turn], total = (f) => effects.reduce((n, e) => n + (f(e) || 0), 0), hits = attacks(effects);
-  const heals = total((e) => (e.heal ?? 0) + (e.leech ?? 0) * (e.times ?? 1) + (e.payback ? Math.min(e.payback, me.hurt) : 0));
-  return worth(effects, s) + (hits && s.fresh ? FIRST_STRIKE : 0) + inRace(s, 'attacks', +hits) + inRace(s, 'gems', gemsOf(effects))
-    + inRace(s, 'shield', Math.min(MAX_SHIELD - me.shield, total((e) => e.shield))) + inRace(s, 'health', Math.min(me.max - me.hp, heals) + total((e) => e.max));
-}
+/** The berries for all evolutions that are still ahead of a team. */
+const needs = (p) => sum(p.team.flatMap((mon) => EVOLVE_COST.slice(mon.evolved)));
+/** What the arena does for a match of so many gems. Gems that match anything are worth what the next swap makes of them. */
+const powerOfMatch = (s, size) => powerOf(s.arena, size).reduce((n, e) => n + (e.paint === '*' ? 6.5 * e.n : worthOf(e, s)), 0);
+/** What the last evolution of a monster is worth right now: what comes with this turn and every one after it. */
+const growing = (mon, s) => perTurn(mon.id, s) * (1 + turnsLeft(s));
+/** What a move is worth right now, with the first strike of the turn. */
+const useOf = (effects, s) => worth(effects, s) + (attacks(effects) && s.fresh ? FIRST_STRIKE : 0);
 /** What one use of a move takes from the enemy. The bonus for the next attack is not in it, because only one attack has it. */
 function damage(effects, s, feast = chargeOf(s.players[1 - s.turn])) {
   const me = s.players[s.turn];
@@ -184,10 +162,9 @@ function bestSwap(cells, left, prices, { later, usual, random } = {}) {
 /**
  * One action for whoever's turn it is. `style(id)` says how a monster is played: 'quick' likes to fire at once, 'big' saves up for the big
  * move, 'pair' for two of them in one turn. The first two give way when the other move is clearly the better deal right now.
- * `plans`: how many swaps it plans at once. `habit`: spare berries bring the reward of the arena when it is worth more than the swap it takes
- * ('weigh'), or 'always', or 'never'.
+ * `plans`: how many swaps it plans at once.
  */
-export function decide(s, style, random, plans = 2, habit = 'weigh') {
+export function decide(s, style, random, plans = 2) {
   if (s.phase === 'pick') { const left = s.offer.filter((id) => !s.players.some((p) => p.team.some((m) => m.id === id))); return { type: 'pick', id: left[Math.floor(random() * left.length)] }; }
   const me = s.players[s.turn], foe = s.players[1 - s.turn];
   const bites = (effects) => effects.reduce((n, e) => n + (e.self ?? (e.echo && s.lastMove ? bites(effectsOf(s.lastMove, s.lastMove.k)) : 0)), 0); // what a move does to its own side
@@ -197,18 +174,15 @@ export function decide(s, style, random, plans = 2, habit = 'weigh') {
     if (canFire(s, m, k) && (!cost || me.hp > cost + 10)) ready.push({ m, k, mon, effects });
   }));
 
-  // Enough on the table to finish it? The race may have damage as its prize.
-  const race = s.rest ? undefined : raceOf(s.arena), lacks = race ? race.n - s.race[s.turn] : Infinity, blast = race ? race.prize.reduce((n, e) => n + (e.blast ?? 0), 0) : 0;
+  // Enough on the table to finish it?
   const best = me.team.map((_, m) => ({ m, ...spree(s, m) })).filter((x) => x.all > 0), [top] = best;
   const most = top ? best.reduce((n, x) => n + x.all, (me.next * hitsOf(effectsOf(me.team[top.m], top.k)) + (s.fresh ? FIRST_STRIKE : 0)) * (s.turns >= RED_MOON ? 2 : 1)) : 0;
-  const wins = race?.by === 'attacks' ? best.reduce((n, x) => n + x.moves, 0) >= lacks : race?.by === 'burst' && most >= lacks;
-  if (top && most + (wins ? blast : 0) >= foe.hp + foe.shield) return { type: 'fire', m: top.m, k: top.k };
+  if (top && most >= foe.hp + foe.shield) return { type: 'fire', m: top.m, k: top.k };
 
   // A move that is due, helpers before attacks. Ice comes last, because it would be in my own way too.
   const sets = keepsCharge(s.arena), keeps = sets > 1, taker = me.team.find((mon) => effectsOf(mon, 1)[0].plus), helps = ({ effects }) => effects.some((e) => e.shield) && !effects.some((e) => e.plus);
   const due = ready.filter(({ k, mon, effects }) => {
     if (effects[0].freeze === undefined && effects.some((e) => e.freeze) && s.swaps > 0) return false;
-    if (race?.by === 'burst' && wins && attacks(effects)) return true; // all of it in this turn
     if (effects[0].payback) return me.hurt >= 0.7 * effects[0].payback || k === 1;
     if (effects[0].echo && worth(effects, s) < Math.max(12, 0.75 * worth(effectsOf(me.team.find((x) => x !== mon), 1), s))) return false; // it waits for the partner's big move
     if (me.next && hitsOf(effects) && hitsOf(effects) < mostHits(me)) return false; // the bonus waits for the attack that hits most often
@@ -222,20 +196,13 @@ export function decide(s, style, random, plans = 2, habit = 'weigh') {
   }).sort((a, b) => helps(b) - helps(a) || (damage(a.effects, s) > 0) - (damage(b.effects, s) > 0) || (me.next ? hitsOf(b.effects) - hitsOf(a.effects) : 0) || b.k - a.k);
   if (due.length) return { type: 'fire', m: due[0].m, k: due[0].k };
 
-  // Evolving, when it does something for me now. Nobody waits for ever. In some arenas it takes no swap.
-  const free = !!ARENAS[s.arena].free;
+  // Evolving, when it does something for me now. Nobody waits for ever.
   const grow = me.team.map((mon, m) => {
-    if (canGrow(s, m) !== 'evolve') return { m, now: 0 };
-    const e = ROSTER[mon.id].evolve, now = (mon.evolved ? growing(mon, s) : useOf(e, s) + (e[0].fill ? 1.8 * lacking(mon) : 0)) + inRace(s, 'fruit', 1);
-    return { m, now: now + (me.berries > EVOLVE_COST + 1 ? 12 : 0) };
-  }).filter((g) => g.now >= (free ? 8 : 15)).sort((a, b) => b.now - a.now);
+    if (!canGrow(s, m)) return { m, now: 0 };
+    const e = ROSTER[mon.id].evolve, now = mon.evolved ? growing(mon, s) : useOf(e, s) + (e[0].fill ? 1.8 * lacking(mon) : 0);
+    return { m, now: now + (me.berries > EVOLVE_COST[mon.evolved] + 1 ? 12 : 0) };
+  }).filter((g) => g.now >= 15).sort((a, b) => b.now - a.now);
   if (grow.length) return { type: 'evolve', m: grow[0].m };
-
-  // The reward of the arena, for berries that no evolution needs any more.
-  const { reward } = ARENAS[s.arena], ends = reward.some((e) => e.blast >= foe.hp + foe.shield);
-  const plenty = habit !== 'never' && me.berries >= EVOLVE_COST * (1 + ahead(me));
-  const redeem = plenty || ends ? me.team.findIndex((_, m) => canGrow(s, m) === 'redeem') : -1;
-  if (redeem >= 0 && (ends || free || habit === 'always')) return { type: 'evolve', m: redeem };
 
   if (s.swaps > 0) {
     // What one more gem of each colour is worth to a player. Those that the next move still waits for count in full, the ones after them
@@ -243,32 +210,25 @@ export function decide(s, style, random, plans = 2, habit = 'weigh') {
     const spare = keeps ? SPARE.keeps : SPARE.fades;
     const price = (p, seat) => p.team.map((mon) => {
       const { moves, full } = ROSTER[mon.id], k = style(mon.id) === 'quick' ? 0 : 1;
-      const each = (Math.max(seat === s.turn ? worth(effectsOf(mon, k), s) : 14, 6) + 0.5 * FIRST_STRIKE + (seat === s.turn ? inRace(s, 'attacks', +attacks(effectsOf(mon, k))) : 0)) / costOf(moves[k]);
+      const each = (Math.max(seat === s.turn ? worth(effectsOf(mon, k), s) : 14, 6) + 0.5 * FIRST_STRIKE) / costOf(moves[k]);
       const next = Math.min(sets, Math.floor(Math.min(...Object.keys(full).map((g) => mon.charge[g] / full[g]))) + 1);
       return { each: each * (1 + 0.4 * Math.min(1, sum(mon.charge) / sum(full))), left: Object.fromEntries(Object.keys(full).map((g) => [g, Math.max(0, next * full[g] - mon.charge[g])])) };
     });
     const mine = price(me, s.turn), theirs = price(foe, 1 - s.turn), counts = (n, left) => Math.min(n, left) + spare * Math.max(0, n - left);
-    const berries = (p, n) => { const left = Math.max(0, EVOLVE_COST * ahead(p) - p.berries), more = p === me ? inRace(s, 'fruit', 1) / EVOLVE_COST : 0; return (5.5 + more) * Math.min(n, left) + (1.6 + more) * Math.max(0, n - left); };
-    const { home } = ARENAS[s.arena]; // the colour whose matches count double here
+    // Berries are for the evolutions ahead, and health once there are none.
+    const berries = (p, n) => { const left = Math.max(0, needs(p) - p.berries); return grown(p) ? 0.9 * Math.min(BERRY_HEALS * n, p.max - p.hp) : 5.5 * Math.min(n, left) + BERRY_HEALS * Math.max(0, n - left); };
     const one = (gem, n) => {
       if (gem === 'B') return berries(me, n) + 0.25 * berries(foe, n);
-      const got = gem === home ? 2 * n : n;
       let v = 0;
-      for (const { each, left } of mine) if (gem in left) v += each * counts(got, left[gem]);
-      for (const { each, left } of theirs) if (gem in left) v += 0.2 * each * counts(got, left[gem]); // gone before they get it
+      for (const { each, left } of mine) if (gem in left) v += each * counts(n, left[gem]);
+      for (const { each, left } of theirs) if (gem in left) v += 0.2 * each * counts(n, left[gem]); // gone before they get it
       return v;
     };
     const falls = 1.2 * GEMS.reduce((n, g) => n + one(g, 1), 0) / GEMS.length; // what comes down afterwards matches now and then, too
-    const total = (f) => reward.reduce((n, e) => n + (f(e) || 0), 0); // what the reward does for the race
-    const brings = inRace(s, 'shield', Math.min(MAX_SHIELD - me.shield, total((e) => e.shield))) + inRace(s, 'health', Math.min(me.max - me.hp, total((e) => e.heal)) + total((e) => e.max));
-    const prize = prizeOf(reward, s, 1) + brings, table = (extra) => Array.from({ length: 8 }, (_, g) => Array.from({ length: MOST }, (_, n) => (n < 3 || !GEMS[g] ? 0
-      : one(GEMS[g], n) + inRace(s, 'gems', n, 1) + (n > 3 ? inRace(s, 'large', 1, 1) : 0) + falls + (n >= 4 ? extra : 0) + (n >= REWARD_FROM ? prize : 0))));
+    const [four, five] = [LARGE, LARGE + 1].map((n) => powerOfMatch(s, n)), table = (extra) => Array.from({ length: 8 }, (_, g) => Array.from({ length: MOST }, (_, n) => (n < 3 || !GEMS[g] ? 0
+      : one(GEMS[g], n) + falls + (n > LARGE ? extra + five : n === LARGE ? extra + four : 0))));
     const cells = decode(s.board), later = table(0), usual = bestSwap(cells, 1, later).value, prices = table(0.9 * usual);
-    const { value, choice } = bestSwap(cells, Math.min(plans, s.swaps), prices, { later, usual, random });
-    if (redeem >= 0) { // what would this turn bring with one swap less?
-      const less = s.swaps > plans ? value - 0.9 * usual : s.swaps > 1 ? bestSwap(cells, 1, prices).value : 0;
-      if (prizeOf(reward, s, s.swaps - 1) + brings + inRace(s, 'fruit', 1) > value - less) return { type: 'evolve', m: redeem };
-    }
+    const { choice } = bestSwap(cells, Math.min(plans, s.swaps), prices, { later, usual, random });
     if (choice) return { type: 'swap', a: choice[0], b: choice[1] };
   }
   return { type: 'end' };
@@ -279,24 +239,21 @@ export function decide(s, style, random, plans = 2, habit = 'weigh') {
 /** Seconds a person takes: looking and deciding, plus what the animations take. A swap that prepares the next one takes the most thought. */
 const PACE = { turn: 1.5, swap: 7, plan: 11, fire: 3.6, evolve: 5 };
 
-export function play(seed, { health = 'normal', arena = 'random', style, random, habits = [] }) {
+export function play(seed, { health = 'normal', arena = 'random', style, random }) {
   const start = seed % 2;
-  const count = { swaps: 0, plans: 0, matches: 0, large: 0, huge: 0, rewards: 0, redeemed: 0, twice: 0 }, could = new Set(), did = new Set(); // turns with a redemption
-  let s = setup({ seed: `balance-${seed}`, options: { health, arena }, startingSeat: start }), seconds = 25, finished = [];
+  const count = { swaps: 0, plans: 0, matches: 0, large: 0, huge: 0, powers: 0 };
+  let s = setup({ seed: `balance-${seed}`, options: { health, arena }, startingSeat: start }), seconds = 25;
   while (!isOver(s) && s.last.n < 4000) {
-    const a = decide(s, (id) => style[id], random, 2, habits[s.turn]), next = reduce(s, a, { seat: s.turn, now: 0 });
+    const a = decide(s, (id) => style[id], random), next = reduce(s, a, { seat: s.turn, now: 0 });
     if (next === s) throw new Error(`the bot tried something illegal: ${JSON.stringify(a)}`);
-    if ([0, 1].some((m) => canGrow(s, m) === 'redeem')) could.add(s.turns);
     const plan = a.type === 'swap' && next.last.steps[1]?.t !== 'clear';
     if (a.type !== 'pick') seconds += PACE[plan ? 'plan' : a.type] ?? 0;
     if (a.type === 'swap') { count.swaps++; if (plan) count.plans++; }
-    for (const e of next.last.steps) if (e.t === 'clear' && e.by === 'match') { count.matches++; const most = Math.max(...e.groups.map((g) => g[1].length)); if (most > 3) count.large++; if (most > 4) count.huge++; }
-    if (a.type === 'evolve') { const { id, evolved } = s.players[s.turn].team[a.m]; finished.push(id); if (evolved === LAST_FORM) { count.redeemed++; did.add(s.turns); } else count.twice += evolved; }
-    count.rewards += next.last.steps.filter((e) => e.t === 'reward').length;
+    for (const e of next.last.steps) if (e.t === 'clear' && e.by === 'match') { count.matches++; const most = Math.max(...e.groups.map((g) => g[1].length)); if (most >= LARGE) count.large++; if (most > LARGE) count.huge++; }
+    count.powers += next.last.steps.filter((e) => e.t === 'power').length;
     s = next;
   }
-  Object.assign(count, { could: could.size, did: did.size });
-  return { arena: s.arena, winner: s.winner, starter: 1 - start, teams: s.players.map((p) => p.team), turns: s.turns, seconds: seconds + s.turns * PACE.turn, count, evolved: finished, left: s.winner === null ? 0 : s.players[s.winner].hp };
+  return { arena: s.arena, winner: s.winner, starter: 1 - start, teams: s.players.map((p) => p.team), turns: s.turns, seconds: seconds + s.turns * PACE.turn, count, left: s.winner === null ? 0 : s.players[s.winner].hp };
 }
 
 // ---------------------------------------------------------------- many games
@@ -367,11 +324,7 @@ function byArena(results, order) {
   if (lists.length > 1) console.log(`nowhere 55 %: ${best.map(([id, x]) => `${id} (${(100 * x).toFixed(1)})`).join(', ') || 'nobody'}`);
   row('starting player', (list) => rate(mean(list, (r) => r.winner === r.starter), 0.46, 0.54));
   row('turns, minutes', (list) => `${usual(list, (r) => r.turns)}, ${usual(list, (r) => r.seconds / 60).toFixed(1)}`);
-  row('rewards for matches', (list) => mean(list, (r) => r.count.rewards - r.count.redeemed - r.count.twice).toFixed(2));
-  row('rewards for evolutions', (list) => mean(list, (r) => r.count.twice).toFixed(2));
-  row('rewards for berries', (list) => mean(list, (r) => r.count.redeemed).toFixed(2));
-  row('  turns that allow it', (list) => mean(list, (r) => r.count.could).toFixed(1));
-  row('  of them used', (list) => `${((100 * mean(list, (r) => r.count.did)) / mean(list, (r) => r.count.could)).toFixed(0)} %`);
+  row('set off per turn', (list) => (mean(list, (r) => r.count.powers) / mean(list, (r) => r.turns)).toFixed(2));
   row('games', (list) => list.length);
 }
 

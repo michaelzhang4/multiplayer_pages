@@ -61,22 +61,22 @@ test('the same position gets the same answer, whatever gems are still to come', 
 test('it wastes nothing: no turn ends while a swap could match something, and no swap goes nowhere if one could', () => {
   for (const { s, action } of seen) {
     const pairs = s.swaps > 0 && s.phase === 'battle' ? matching(decode(s.board)) : [], { acts, gems } = s.log.at(-1) ?? {};
-    if (action.type === 'end' && pairs.length) assert.ok(3 * acts.length + Object.values(gems).reduce((a, b) => a + b, 0) / 2 > 26, 'only a long turn');
+    if (action.type === 'end' && pairs.length) assert.ok(acts.reduce((n, a) => n + (a.kind === 'power' ? 2 * a.times : 3), 0) + Object.values(gems).reduce((a, b) => a + b, 0) / 2 > 26, 'only a long turn');
     if (action.type === 'swap' && pairs.length) assert.ok(pairs.some(([a, b]) => a === action.a && b === action.b));
   }
 });
 
 test('it takes its chance to win', () => {
-  const s = full(battle(['coilbit', 'finlet'], ['sporling', 'nebkit'], { foe: { hp: 41, shield: 4 } }), 0, 0);
-  assert.deepEqual(ask(s).action, { type: 'fire', m: 0, k: 1 }, '37 and the first strike of 8 are enough for 41 behind a shield of 4');
+  const [{ hit }] = ROSTER.coilbit.moves[1].does, s = full(battle(['coilbit', 'finlet'], ['sporling', 'nebkit'], { foe: { hp: hit + logic.FIRST_STRIKE - 4, shield: 4 } }), 0, 0);
+  assert.deepEqual(ask(s).action, { type: 'fire', m: 0, k: 1 }, 'the hit and the first strike are exactly enough, with the shield in the way');
 });
 
 test('it evolves when it has the berries and that is worth a swap, and a last form always is', () => {
   const does = (mine, berries, form = 0) => { const s = battle(mine, ['sporling', 'nebkit'], { me: { berries } }); s.swaps = 2; s.players[0].team[0].evolved = form; return ask(s).action.type; };
-  assert.equal(does(['kilnling', 'snaplet'], 4), 'evolve');
-  assert.equal(does(['kilnling', 'snaplet'], 3), 'swap');
-  assert.equal(does(['tockling', 'finlet'], 4), 'swap', 'nobody turns the time back at full health');
-  assert.equal(does(['tockling', 'finlet'], 4, 1), 'evolve');
+  const [first, second] = logic.EVOLVE_COST;
+  assert.deepEqual([does(['kilnling', 'snaplet'], first), does(['kilnling', 'snaplet'], first - 1)], ['evolve', 'swap']);
+  assert.equal(does(['tockling', 'finlet'], first), 'swap', 'nobody turns the time back at full health');
+  assert.equal(does(['tockling', 'finlet'], second, 1), 'evolve');
   assert.equal(does(['tockling', 'finlet'], 8), 'evolve', 'with so many berries nobody waits');
 });
 
@@ -89,7 +89,7 @@ test('it keeps a move that would bring nothing now', () => {
 test('it picks what goes well with the arena, and not always the same', () => {
   const picked = new Map(ARENA_IDS.map((id) => [id, new Map(IDS.map((x) => [x, 0]))]));
   for (let i = 0; i < 600; i++) { const s = logic.setup({ seed: `offer ${i}`, options: {}, startingSeat: 0 }), { action } = ask(s, 0, i), n = picked.get(s.arena); assert.ok(s.offer.includes(action.id)); n.set(action.id, n.get(action.id) + 1); }
-  for (const [arena, home] of [['springs', 'finlet'], ['lava', 'cinderpaw'], ['aurora', 'nebkit']]) assert.ok(picked.get(arena).get(home) > 5, `${home} in ${arena}`);
+  for (const [arena, strong] of [['springs', 'snaplet'], ['lava', 'prismite'], ['swamp', 'sporling']]) assert.ok(picked.get(arena).get(strong) > 5, `${strong} in ${arena}`);
   for (const n of picked.values()) assert.ok([...n.values()].filter((x) => x > 0).length > 5);
 });
 

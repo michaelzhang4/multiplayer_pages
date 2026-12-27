@@ -55,6 +55,9 @@ export const ICE_SVG = '<svg class="mm-ice" viewBox="0 0 48 48" aria-hidden="tru
 // ---------------------------------------------------------------- signs (viewBox 0 0 24 24, currentColor)
 
 const sign = (inner) => `<svg class="mm-sign" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+const filled = (inner, more = '') => sign(`<g fill="currentColor" stroke="none"${more}>${inner}</g>`);
+/** From one end of a column to the other, between two that stay. Turned on its side it is a row. */
+const along = (turn) => filled('<path d="M12 .8L17.500 7H14.500V17H17.500L12 23.200L6.500 17H9.500V7H6.500Z"/><g opacity=".5"><rect x=".8" y="5" width="3.600" height="14" rx="1.800"/><rect x="19.600" y="5" width="3.600" height="14" rx="1.800"/></g>', ` transform="rotate(${turn} 12 12)"`);
 export const SIGNS = {
   heart: sign('<path d="M12 20.500C5 15.500 2.500 12 2.500 8.500C2.500 5.500 4.800 3.500 7.300 3.500C9.300 3.500 11 4.600 12 6.500C13 4.600 14.700 3.500 16.700 3.500C19.200 3.500 21.500 5.500 21.500 8.500C21.500 12 19 15.500 12 20.500Z" fill="currentColor" stroke="none"/>'),
   shield: sign('<path d="M12 2.500L20.500 5.500V11C20.500 16.500 17 20 12 22C7 20 3.500 16.500 3.500 11V5.500Z" fill="currentColor" stroke="none"/>'),
@@ -69,6 +72,9 @@ export const SIGNS = {
   charge: sign('<path d="M12 2.500L16.300 7.300L12 12L7.700 7.300ZM6.500 11.500L10.800 16.300L6.500 21L2.200 16.300ZM17.500 11.500L21.800 16.300L17.500 21L13.200 16.300Z" fill="currentColor" stroke-width="1.200"/>'),
   gems: sign('<path d="M7 4.500H17L21.500 10L12 20.500L2.500 10Z" fill="currentColor"/><path d="M4.500 10H19.500M9.500 10L12 18.500L14.500 10L12 5.500Z" stroke="#1b1636" stroke-width="1.500"/>'),
   four: sign('<path d="M9.500 4.500L3 14.500H13M9.500 10V19.500M18 8.500V15.500M14.500 12H21.500"/>'),
+  // what an arena does: a whole column or row, 3×3 gems, and one gem that makes others like itself
+  columns: along(0), rows: along(90), blast: filled([0.4, 8.6, 16.8].map((y) => [0.4, 8.6, 16.8].map((x) => `<rect x="${x}" y="${y}" width="6.800" height="6.800" rx="1.700"/>`).join('')).join('')),
+  spread: sign('<path d="M6.500 12L18 4.200M6.500 12H20M6.500 12L18 19.800" stroke-width="2"/><g fill="currentColor" stroke="none"><circle cx="6.200" cy="12" r="5"/><circle cx="18" cy="4.200" r="3.300"/><circle cx="20.300" cy="12" r="3.300"/><circle cx="18" cy="19.800" r="3.300"/></g>'),
   drain: sign('<path d="M12 3L16 7.300L12 11.500L8 7.300ZM6.500 12L10.500 16.300L6.500 20.500L2.500 16.300ZM17.500 12L21.500 16.300L17.500 20.500L13.500 16.300Z" stroke-width="2"/>'),
 };
 

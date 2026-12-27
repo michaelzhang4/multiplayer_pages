@@ -1,12 +1,10 @@
 // The past turns of both players, newest first, as pictures and numbers. Opens and closes with one button and stays as it is in between.
 // What a move, a monster or a sign in here means is on the same cards as everywhere else.
 import { el } from '../../core/dom.js';
-import { arenaCard, evolveCard, lastCard, moveCard, redeemCard } from './about.js';
+import { arenaCard, evolveCard, lastCard, moveCard } from './about.js';
 import { ARENAS } from './arenas.js';
 import { SIGNS, drawing, drawnLater, gemSVG, isLoaded } from './art.js';
 import { GEMS } from './board.js';
-import { RACES, goalOf } from './races.js';
-import { EVOLVE_COST } from './logic.js';
 import { LAST_FORM, ROSTER } from './roster.js';
 import { KEYS, chip, drawn, pastCard, signsOf } from './signs.js';
 
@@ -51,17 +49,15 @@ export function createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle }
   ];
   function act(a, seat) {
     const name = (...x) => el('span', { class: 'mm-act__name' }, x), row = (cls, about, ...x) => tips.set(el('div', { class: `mm-act ${cls}` }, x, sums(a)), about, { beside: true, tone: a.id && toneOf(a.id).main });
-    const { name: place, race, reward } = ARENAS[arena], sign = (key) => el('i', { class: 'mm-act__gem', html: drawn(key, (g) => gemSVG(sheet, g)) });
-    if (a.kind === 'match') return row('is-arena', () => arenaCard(arena), sign(signsOf(reward)[0][0]), name(place));
-    if (a.kind === 'won') return row('is-arena is-won', () => arenaCard(arena), sign(RACES[race.by].sign), name(goalOf(race)));
-    if (a.kind === 'redeem') return row('is-arena', () => redeemCard(arena, null, who(seat)), face(a.id, LAST_FORM), name(el('i', { class: 'mm-act__gem', html: gemSVG(sheet, 'B') }), EVOLVE_COST));
-    const { names, moves } = ROSTER[a.id], form = a.kind === 'every' ? LAST_FORM : a.evolved ?? (a.kind === 'evolve' ? 1 : 0), mon = { id: a.id, evolved: form }, about = () => (form === LAST_FORM ? lastCard : evolveCard)(mon, null, { ...who(seat), arena });
+    const { power } = ARENAS[arena];
+    if (a.kind === 'power') return row('is-arena', () => arenaCard(arena), el('i', { class: 'mm-act__gem', html: drawn(signsOf(power.four)[0][0], (g) => gemSVG(sheet, g)) }), name(power.name, a.times > 1 && ` ×${a.times}`));
+    const { names, moves } = ROSTER[a.id], form = a.kind === 'every' ? LAST_FORM : a.evolved ?? (a.kind === 'evolve' ? 1 : 0), mon = { id: a.id, evolved: form }, about = () => (form === LAST_FORM ? lastCard : evolveCard)(mon, null, who(seat));
     if (a.kind === 'evolve') return row('is-evolve', about, face(a.id, form - 1), el('i', { class: 'mm-act__to' }), face(a.id, form), name(names[form]));
     if (a.kind === 'every') return row('is-every', about, face(a.id, form), name(names[form]));
     return row(a.k ? 'is-big' : '', () => moveCard(mon, a.k, null, who(seat)), face(a.id, a.evolved), name(moves[a.k].name));
   }
   const turn = (t) => el('li', { class: `mm-turn-of is-${t.seat === me ? 'mine' : 'theirs'}`, 'data-turn-n': t.n },
-    el('header', {}, el('b', { class: 'mm-turn-of__n' }, t.n), el('span', { class: 'mm-turn-of__who' }, nameOf(t.seat)), t.burn && el('b', { class: 'mm-sum is-own' }, `−${t.burn}`, el('i', { html: SIGNS.flame }))),
+    el('header', {}, el('b', { class: 'mm-turn-of__n' }, t.n), el('span', { class: 'mm-turn-of__who' }, nameOf(t.seat)), t.burn && el('b', { class: 'mm-sum is-own' }, `−${t.burn}`, el('i', { html: SIGNS.flame })), t.fed && el('b', { class: 'mm-sum is-heal' }, `+${t.fed}`, el('i', { html: SIGNS.heart }))),
     el('div', { class: 'mm-turn-of__gems' }, ORDER.filter((g) => t.gems[g]).map((g) => el('span', { 'data-gem': g }, el('i', { html: gemSVG(sheet, g) }), t.gems[g]))),
     t.acts.map((a) => act(a, t.seat)));
 

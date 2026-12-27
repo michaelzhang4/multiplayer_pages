@@ -6,31 +6,31 @@
 // Imagining takes thousands of steps per game, and the real rules are too slow for that. So the rules are here a second time, as sums on
 // one flat array. `differs()` compares them with the real ones, action by action: whoever changes the rules has to teach them to `imagine()`,
 // too. Until then the player still plays by the real rules, it only does not foresee what is new.
-import { ARENAS, ARENA_IDS, keepsCharge, swapsToGrow } from '../js/games/monsters/arenas.js';
+import { ARENAS, ARENA_IDS, keepsCharge } from '../js/games/monsters/arenas.js';
 import { CELLS, COLOURS, H, ICE, PAIRS, RAINBOW, W, decode } from '../js/games/monsters/board.js';
 import { kindOf } from '../js/games/monsters/effects.js';
-import { EVOLVE_COST, FIRST_STRIKE, MAX_SHIELD, RED_MOON, REWARD_FROM, SWAPS } from '../js/games/monsters/logic.js';
+import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, LARGE, MAX_SHIELD, RED_MOON, SWAPS } from '../js/games/monsters/logic.js';
 import { IDS, ROSTER, effectsOf } from '../js/games/monsters/roster.js';
 
 // ---------------------------------------------------------------- a state as one row of numbers
 
-/** After the gems of the board. LAST: the last attack as monster, move, evolved, used. FRESH: no attack in this turn yet. RACE: how far either seat is. REST: the race rests until the other player's turn. EXTRA: another turn gave this one. */
-const RNG = CELLS, TURN = RNG + 1, LEFT = TURN + 1, TURNS = LEFT + 1, WINNER = TURNS + 1, COLD = WINNER + 1, LAST = COLD + 1, ARENA = LAST + 4, FRESH = ARENA + 1, RACE = FRESH + 1, REST = RACE + 2, EXTRA = REST + 1, SEATS = EXTRA + 1;
+/** After the gems of the board. LAST: the last attack as monster, move, evolved, used. FRESH: no attack in this turn yet. EXTRA: another turn gave this one. */
+const RNG = CELLS, TURN = RNG + 1, LEFT = TURN + 1, TURNS = LEFT + 1, WINNER = TURNS + 1, COLD = WINNER + 1, LAST = COLD + 1, ARENA = LAST + 4, FRESH = ARENA + 1, EXTRA = FRESH + 1, SEATS = EXTRA + 1;
 /** Of a player. PAST: how many of the five numbers after it count. */
-const HP = 0, MAX = 1, SHIELD = 2, BERRIES = 3, NEXT = 4, RAGE = 5, BURNING = 6, BURN = 7, SLOW = 8, HASTE = 9, HELD = 10, AGAIN = 11, DOUBLE = 12, HURT = 13, PAST = 14, TEAM = 20;
+const HP = 0, MAX = 1, SHIELD = 2, BERRIES = 3, NEXT = 4, RAGE = 5, BURNING = 6, BURN = 7, SLOW = 8, HELD = 9, AGAIN = 10, DOUBLE = 11, HURT = 12, PAST = 13, TEAM = 19;
 /** Of a monster. */
 const ID = 0, EVOLVED = 1, USED = 2, CHARGE = 3, MON = CHARGE + COLOURS.length, SEAT = TEAM + 2 * MON;
 /** Three more numbers that are not in the game: which aim either seat is known to have, and the damage of this turn so far. */
 const STYLE = SEATS + 2 * SEAT, DEALT = STYLE + 2;
 export const LENGTH = DEALT + 1;
-const NAMED = { hp: HP, max: MAX, shield: SHIELD, berries: BERRIES, next: NEXT, rage: RAGE, burning: BURNING, burn: BURN, slow: SLOW, haste: HASTE, held: HELD, again: AGAIN, double: DOUBLE, hurt: HURT };
+const NAMED = { hp: HP, max: MAX, shield: SHIELD, berries: BERRIES, next: NEXT, rage: RAGE, burning: BURNING, burn: BURN, slow: SLOW, held: HELD, again: AGAIN, double: DOUBLE, hurt: HURT };
 const seatAt = (seat) => SEATS + seat * SEAT;
 
 /** The state of the game as numbers. */
 export function see(s, to = new Int32Array(LENGTH)) {
   decode(s.board).forEach((c, i) => { to[i] = c; });
   to[RNG] = s.rng; to[TURN] = s.turn; to[LEFT] = s.swaps; to[TURNS] = s.turns; to[WINNER] = s.winner ?? -1; to[COLD] = s.iceFor ?? -1; to[ARENA] = ARENA_IDS.indexOf(s.arena);
-  to[FRESH] = +s.fresh; to[RACE] = s.race[0]; to[RACE + 1] = s.race[1]; to[REST] = +s.rest; to[EXTRA] = +s.overtime; to[DEALT] = s.log.at(-1)?.acts.reduce((n, a) => n + (a.dmg ?? 0), 0) ?? 0;
+  to[FRESH] = +s.fresh; to[EXTRA] = +s.overtime; to[DEALT] = s.log.at(-1)?.acts.reduce((n, a) => n + (a.dmg ?? 0), 0) ?? 0;
   const { id = null, k = 0, evolved = false, used = 0 } = s.lastMove ?? {};
   to[STYLE] = to[STYLE + 1] = 0; to[LAST] = IDS.indexOf(id); to[LAST + 1] = k; to[LAST + 2] = +evolved; to[LAST + 3] = used;
   s.players.forEach((p, seat) => {
@@ -59,20 +59,19 @@ const compiled = (effects) => effects.map((e) => ({ ...e, kind: kindOf(e), times
 const DOES = IDS.map((id) => [0, 1].map((k) => [0, 1, 2].map((evolved) => compiled(effectsOf({ id, evolved, used: 0 }, k)))));
 /** What a last form brings at the start of every turn of its own. */
 const EACH = IDS.map((id) => compiled(ROSTER[id].every));
-const GROWS = IDS.map((id) => compiled(ROSTER[id].evolve)), GIVES = ARENA_IDS.map((id) => compiled(ARENAS[id].reward));
-/** What a race can count. */
+const GROWS = IDS.map((id) => compiled(ROSTER[id].evolve));
+/** By arena: what a match of four does, and a larger one. */
+const POWERS = ARENA_IDS.map((id) => [compiled(ARENAS[id].power.four), compiled(ARENAS[id].power.five)]);
+/** What somebody can be after who has only one aim. */
 export const COUNTED = ['attacks', 'fruit', 'burst', 'gems', 'shield', 'health', 'large'];
-const ATTACKS = 0, FRUIT = 1, BURST = 2, GATHERED = 3, WALL = 4, HEALED = 5, LARGE = 6, WON = 7;
-/** So much of each of them the actions have brought that were imagined, and how many races they have won. Whoever wants to know sets it to 0 before. */
-const made = new Float64Array(8);
-/** By arena: its race, whether charge stays there, whether evolving takes no swap, the colour that counts double. */
-const RACES = ARENA_IDS.map((id) => { const { race } = ARENAS[id]; return race ? { by: COUNTED.indexOf(race.by), n: race.n, prize: compiled(race.prize), blast: race.prize.reduce((n, e) => n + (e.blast ?? 0), 0) } : null; });
-const KEEPS = ARENA_IDS.map(keepsCharge), FREE = ARENA_IDS.map((id) => !swapsToGrow(id)), HOME = ARENA_IDS.map((id) => COLOURS.indexOf(ARENAS[id].home));
+const ATTACKS = 0, FRUIT = 1, BURST = 2, GATHERED = 3, WALL = 4, HEALED = 5, LARGES = 6;
+/** So much of each of them the actions have brought that were imagined. Whoever wants to know sets it to 0 before. */
+const made = new Float64Array(7);
+const KEEPS = ARENA_IDS.map(keepsCharge);
 const COST = IDS.map((id) => ROSTER[id].moves.map(({ cost }) => COLOURS.map((g) => cost[g] ?? 0)));
 const FULL = IDS.map((id) => COLOURS.map((g) => ROSTER[id].full[g] ?? 0));
-const LARGE_FROM = 4; // gems, as in races.js
 const UNKNOWN = 7; // a gem that has not fallen yet
-const BERRY = COLOURS.length, MOST_CHAIN = 40, BERRY_SHARE = 1 / 6;
+const BERRY = COLOURS.length, MOST_CHAIN = 40, BERRY_SHARE = 1 / 6, PRICE = 4; // berries: about what evolving costs, as a measure for the net
 const NEAR = Array.from({ length: CELLS }, (_, i) => [i - W, i % W ? i - 1 : -1, i % W < W - 1 ? i + 1 : -1, i + W].filter((j) => j >= 0 && j < CELLS));
 const LINES = [...Array.from({ length: H }, (_, y) => [y * W, 1, W]), ...Array.from({ length: W }, (_, x) => [x, W, H])];
 
@@ -121,7 +120,7 @@ function look() {
     let n = 0;
     for (let i = 0; i < CELLS; i++) if (hit[i] & (1 << g)) n++;
     got[g] = n;
-    if (n >= LARGE_FROM && n < 6) large++;
+    if (n >= LARGE && n < 6) large++;
     largest = Math.max(largest, n < 6 ? n : biggest(1 << g)); // two groups have six gems at least
   }
   return true;
@@ -133,20 +132,21 @@ function biggest(bit) {
   for (let i = 0; i < CELLS; i++) if (hit[i] & bit && !seen[i]) {
     way.length = 0; way.push(i); seen[i] = 1;
     for (let p = 0; p < way.length; p++) for (const j of NEAR[way[p]]) if (hit[j] & bit && !seen[j]) { seen[j] = 1; way.push(j); }
-    if (way.length >= LARGE_FROM) large++;
+    if (way.length >= LARGE) large++;
     most = Math.max(most, way.length);
   }
   return most;
 }
-/** The marked gems go to whoever's turn it is. Only what matches can count twice, and once more in the home colour of the arena. */
+/** The marked gems go to whoever's turn it is. Only what matches can count twice. */
 function collect(matched) {
   const f = matched && S[me + DOUBLE] ? 2 : 1, wild = got[RAINBOW];
   for (let m = me + TEAM; m < me + SEAT; m += MON) { const full = FULL[S[m + ID]]; for (let g = 0; g < BERRY; g++) if (full[g]) S[m + CHARGE + g] += (got[g] + wild) * f; }
-  const home = matched ? HOME[S[ARENA]] : -1;
-  if (home >= 0 && got[home]) for (let m = me + TEAM; m < me + SEAT; m += MON) if (FULL[S[m + ID]][home]) S[m + CHARGE + home] += got[home];
-  S[me + BERRIES] += (got[BERRY] + wild) * f;
+  eat((got[BERRY] + wild) * f);
   fall();
 }
+const grown = (p) => S[p + TEAM + EVOLVED] > 1 && S[p + TEAM + MON + EVOLVED] > 1;
+/** Berries are for the next evolution. Once there is none any more, they are health. */
+function eat(n) { if (grown(me)) mend(n * BERRY_HEALS); else S[me + BERRIES] += n; }
 /** They leave the board, the others fall, new ones come from the top. */
 function fall() {
   for (let x = 0; x < W; x++) {
@@ -155,25 +155,34 @@ function fall() {
     for (; to >= 0; to -= W) S[to] = fresh();
   }
 }
-function settle() {
+let place = -1, tone = -1; // a cell of the match that sets off the arena, and its gem
+/** The largest match that is marked: where one of its gems was moved to (`a`, `b`), or else its middle. */
+function whereabouts(a, b) {
+  let most = 0;
+  seen.fill(0);
+  for (let i = 0; i < CELLS; i++) for (let g = 0; g < RAINBOW; g++) {
+    const bit = 1 << g;
+    if (!(hit[i] & bit) || seen[i] & bit) continue;
+    way.length = 0; way.push(i); seen[i] |= bit;
+    for (let p = 0; p < way.length; p++) for (const j of NEAR[way[p]]) if (hit[j] & bit && !(seen[j] & bit)) { seen[j] |= bit; way.push(j); }
+    if (way.length > most) { most = way.length; tone = g; place = way.includes(a) ? a : way.includes(b) ? b : way.sort((p, q) => p - q)[most >> 1]; }
+  }
+}
+/** `a`, `b`: the cells of the swap that comes before it. */
+function settle(a = -1, b = -1) {
   if (settling) return;
   settling = true;
-  for (let i = 0; i < MOST_CHAIN && S[WINNER] < 0 && look(); i++) {
+  for (let i = 0; i < MOST_CHAIN && S[WINNER] < 0 && look(); i++, a = b = -1) {
     const size = largest;
-    made[LARGE] += large;
+    made[LARGES] += large;
+    if (size >= LARGE) whereabouts(a, b);
     collect(true);
-    if (size >= 4) S[LEFT]++;
-    if (size >= REWARD_FROM) reward();
+    if (size < LARGE) continue;
+    S[LEFT]++;
+    run(POWERS[S[ARENA]][size > LARGE ? 1 : 0], 0, 0);
+    place = tone = -1;
   }
   settling = false;
-}
-/** What the arena gives. Gems it has changed match together with whatever else is going on, or when the caller settles them. */
-function reward() {
-  const gives = GIVES[S[ARENA]], was = settling;
-  if (idle(gives)) return;
-  settling = true;
-  run(gives, 0, 0);
-  settling = was;
 }
 /** Takes the cells in `hit` off the board, whatever they are. */
 function remove() {
@@ -217,11 +226,16 @@ function choose(n, test) {
   for (let i = 0; i < count; i++) { const j = i + some(size - i), x = from[i]; from[i] = from[j]; from[j] = x; }
   return count;
 }
+/** The square of 3×3 cells around every cell, and for each of them all the squares that share the fewest cells with it. */
+const AROUND = Array.from({ length: CELLS }, (_, i) => { const x = Math.max(0, Math.min(W - 3, (i % W) - 1)), y = Math.max(0, Math.min(H - 3, Math.floor(i / W) - 1)); return Array.from({ length: 9 }, (_, k) => (y + Math.floor(k / 3)) * W + x + (k % 3)); });
+const FAR = AROUND.map((first) => { const shared = AROUND.map((square) => square.filter((i) => first.includes(i)).length), least = Math.min(...shared); return AROUND.filter((_, i) => shared[i] === least); });
 const anyGem = () => true, unfrozen = (c) => c < ICE && c !== RAINBOW;
 function clear(e) {
   if (e.clear === 'column') { const x = some(W); for (let y = 0; y < H; y++) hit[y * W + x] = 128; }
   else if (e.clear === 'bottom') for (let x = 0; x < W; x++) hit[CELLS - W + x] = 128;
-  else if (e.clear === 'rows') { const y = some(H + 1 - e.n); for (let i = 0; i < e.n * W; i++) hit[y * W + i] = 128; }
+  else if (e.clear === 'columns') { const x = Math.min(place % W, W - e.n); for (let i = 0; i < CELLS; i++) if (i % W >= x && i % W < x + e.n) hit[i] = 128; }
+  else if (e.clear === 'blast') { for (const i of AROUND[place]) hit[i] = 128; if (e.n > 1) for (const i of FAR[place][some(FAR[place].length)]) hit[i] = 128; }
+  else if (e.clear === 'rows') { const y = place < 0 ? some(H + 1 - e.n) : Math.min(Math.floor(place / W), H - e.n); for (let i = 0; i < e.n * W; i++) hit[y * W + i] = 128; }
   else if (e.clear === 'random') { const n = choose(e.n, anyGem); for (let i = 0; i < n; i++) hit[from[i]] = 128; }
   else if (e.clear === 'colour') { const g = COLOURS.indexOf(e.gem); for (let i = 0; i < CELLS; i++) if ((S[i] & 7) === g) hit[i] = 128; }
   else if (e.clear === 'area') { // the square with the most gems of use
@@ -257,15 +271,14 @@ function run(effects, mon, used) {
       case 'payback': { const n = Math.min(e.payback, S[me + HURT]); S[me + HURT] -= n; mend(n); if (n) strike(n); break; }
       case 'rewind': { const n = S[me + PAST]; mend((n ? S[me + PAST + 1 + Math.max(0, n - 1 - e.rewind)] : 0) - S[me + HP]); break; }
       case 'clear': clear(e); break;
-      case 'paint': { const to = e.paint === '*' ? RAINBOW : COLOURS.indexOf(e.paint), n = choose(e.n, (c) => (c & 7) !== to && c !== RAINBOW); for (let i = 0; i < n; i++) S[from[i]] = to; settle(); break; }
+      case 'paint': { const to = e.paint === '*' ? RAINBOW : e.paint === 'same' ? tone : COLOURS.indexOf(e.paint), n = choose(e.n, (c) => (c & 7) !== to && c !== RAINBOW); for (let i = 0; i < n; i++) S[from[i]] = to; settle(); break; }
       case 'freeze': { const n = choose(e.freeze, unfrozen); for (let i = 0; i < n; i++) S[from[i]] += ICE; S[COLD] = foe === SEATS ? 0 : 1; break; }
       case 'double': S[me + DOUBLE] = 1; break;
-      case 'steal': { const n = e.steal === 'all' ? S[foe + BERRIES] : Math.min(e.steal, S[foe + BERRIES]); S[foe + BERRIES] -= n; S[me + BERRIES] += n; break; }
+      case 'steal': { const n = e.steal === 'all' ? S[foe + BERRIES] : Math.min(e.steal, S[foe + BERRIES]); S[foe + BERRIES] -= n; eat(n); break; }
       case 'drain': drain(e.drain); break;
       case 'slow': S[foe + SLOW] += e.slow; break;
       case 'hold': S[foe + HELD] = Math.min(3, S[foe + HELD] + e.hold); break;
       case 'swaps': S[LEFT] += e.swaps; break;
-      case 'haste': S[me + HASTE] = Math.min(6, S[me + HASTE] + e.haste); break;
       case 'again': if (!S[EXTRA]) S[me + AGAIN] = 1; break;
       case 'next': S[me + NEXT] += e.next; break;
       case 'rage': S[me + RAGE] += e.rage; break;
@@ -283,7 +296,7 @@ function lacking(m) { const full = FULL[S[m + ID]]; let low = -1; for (let g = 0
 function idle(effects) {
   for (const e of effects) {
     if (e.kind === 'payback' ? S[me + HURT] > 0 : e.kind === 'echo' ? S[LAST] >= 0 : e.kind === 'heal' ? S[me + HP] < S[me + MAX]
-      : e.kind === 'burn' ? S[foe + BURNING] < 9 || S[foe + BURN] < e.burn : e.kind === 'slow' ? S[foe + SLOW] <= (S[foe + HASTE] ? 1 : 0) : e.kind === 'again' ? !S[EXTRA] && !S[me + AGAIN] : true) return false;
+      : e.kind === 'burn' ? S[foe + BURNING] < 9 || S[foe + BURN] < e.burn : e.kind === 'slow' ? !S[foe + SLOW] : e.kind === 'again' ? !S[EXTRA] && !S[me + AGAIN] : true) return false;
   }
   return true;
 }
@@ -291,8 +304,7 @@ const pays = (o, m, k) => { const at = o + TEAM + m * MON, cost = COST[S[at + ID
 function canFire(m, k) {
   return !S[me + HELD] && pays(me, m, k) && !idle(DOES[S[me + TEAM + m * MON + ID]][k][0]);
 }
-/** Is there anything that four berries can do for this monster? */
-const canGrow = (m) => (S[LEFT] > 0 || FREE[S[ARENA]]) && S[me + BERRIES] >= EVOLVE_COST && (S[me + TEAM + m * MON + EVOLVED] < 2 || !idle(GIVES[S[ARENA]]));
+const canGrow = (m) => { const form = S[me + TEAM + m * MON + EVOLVED]; return S[LEFT] > 0 && form < 2 && S[me + BERRIES] >= EVOLVE_COST[form]; };
 const free = (a, b) => S[a] !== S[b] && S[a] < ICE && S[b] < ICE;
 /** Does cell i, holding c, take part in a line? */
 function lines(i, c) {
@@ -345,11 +357,8 @@ function begin(seat, again) {
   const p = seatAt(seat), n = Math.min(S[p + PAST], 4);
   S[TURN] = seat;
   S[TURNS]++; S[FRESH] = 1; S[DEALT] = 0; S[EXTRA] = again ? 1 : 0;
-  if (!again) S[REST] = 0;
-  if (RACES[S[ARENA]]?.by === BURST) S[RACE] = S[RACE + 1] = 0;
-  S[LEFT] = Math.max(1, SWAPS - S[p + SLOW] + (S[p + HASTE] ? 1 : 0));
+  S[LEFT] = Math.max(1, SWAPS - S[p + SLOW]);
   S[p + SLOW] = 0;
-  if (S[p + HASTE]) S[p + HASTE]--;
   if (S[p + PAST] === 5) for (let i = 1; i < 5; i++) S[p + PAST + i] = S[p + PAST + i + 1];
   S[p + PAST + 1 + n] = S[p + HP];
   S[p + PAST] = n + 1;
@@ -372,10 +381,8 @@ function tick(mon) { quiet = settling = true; run(EACH[S[mon + ID]], mon, 0); qu
 function rise() {
   me = seatAt(S[TURN]); foe = seatAt(1 - S[TURN]);
   if (S[WINNER] >= 0 || (S[me + TEAM + EVOLVED] < 2 && S[me + TEAM + MON + EVOLVED] < 2)) return;
-  const r = RACES[S[ARENA]], before = r ? made[r.by] : 0;
   for (let m = me + TEAM; m < me + SEAT; m += MON) if (S[m + EVOLVED] > 1 && S[WINNER] < 0) tick(m);
   settle();
-  race(before, S[TURN]);
   if (S[WINNER] < 0 && !blind && dead()) renew();
 }
 /** No match is possible with two swaps. */
@@ -385,34 +392,19 @@ function renew() {
   if (dead()) newBoard(); else for (let i = 0; i < CELLS; i++) S[i] = ice[i];
   thaw();
 }
-/** Adds what `seat` has done since `before` to the race of the arena. The first to have enough gets the prize, and what that brings does not count. */
-function race(before, seat) {
-  const r = RACES[S[ARENA]];
-  if (!r || S[REST] || S[WINNER] >= 0 || made[r.by] <= before) return;
-  S[RACE + seat] += made[r.by] - before;
-  if (S[RACE + seat] < r.n) return;
-  S[RACE] = S[RACE + 1] = 0; S[REST] = 1;
-  made[WON]++;
-  settling = true;
-  run(r.prize, 0, 0);
-  settling = false;
-  settle();
-}
-function done(before) {
-  race(before, S[TURN]);
+function done() {
   if (S[WINNER] < 0 && !blind && dead()) renew();
-  if (S[WINNER] < 0 && S[LEFT] === 0 && !canFire(0, 0) && !canFire(0, 1) && !canFire(1, 0) && !canFire(1, 1) && !(FREE[S[ARENA]] && (canGrow(0) || canGrow(1)))) pass();
+  if (S[WINNER] < 0 && S[LEFT] === 0 && !canFire(0, 0) && !canFire(0, 1) && !canFire(1, 0) && !canFire(1, 1)) pass();
 }
 
 /** Changes the state as the rules would. Only for actions that are allowed. */
 export function imagine(state, n) {
   S = state; me = seatAt(S[TURN]); foe = seatAt(1 - S[TURN]); bonus = -1;
   if (n === END) { pass(); return; }
-  const r = RACES[S[ARENA]], before = r ? made[r.by] : 0;
   if (n < FIRE) {
     const [a, b] = PAIRS[n], c = S[a];
     S[LEFT]--; S[a] = S[b]; S[b] = c;
-    settle();
+    settle(b, a);
   } else if (n < GROW) {
     const k = (n - FIRE) & 1, mon = me + TEAM + ((n - FIRE) >> 1) * MON, id = S[mon + ID], evolved = S[mon + EVOLVED], used = S[mon + USED], cost = COST[id][k], effects = DOES[id][k][evolved];
     for (let g = 0; g < BERRY; g++) S[mon + CHARGE + g] -= cost[g];
@@ -422,13 +414,14 @@ export function imagine(state, n) {
     if (effects.some((e) => e.hit)) { S[LAST] = id; S[LAST + 1] = k; S[LAST + 2] = evolved; S[LAST + 3] = used; }
   } else {
     const mon = me + TEAM + (n - GROW) * MON;
-    if (!FREE[S[ARENA]]) S[LEFT]--;
-    S[me + BERRIES] -= EVOLVE_COST; made[FRUIT]++;
-    if (S[mon + EVOLVED] > 1) { reward(); settle(); }
-    else if (S[mon + EVOLVED]) { S[mon + EVOLVED] = 2; reward(); if (S[WINNER] < 0) tick(mon); settle(); }
-    else { S[mon + EVOLVED] = 1; run(GROWS[S[mon + ID]], mon, 0); }
+    S[LEFT]--; S[me + BERRIES] -= EVOLVE_COST[S[mon + EVOLVED]]; made[FRUIT]++;
+    if (S[mon + EVOLVED]) {
+      S[mon + EVOLVED] = 2;
+      if (grown(me)) { const left = S[me + BERRIES]; S[me + BERRIES] = 0; eat(left); }
+      tick(mon); settle();
+    } else { S[mon + EVOLVED] = 1; run(GROWS[S[mon + ID]], mon, 0); }
   }
-  done(before);
+  done();
 }
 
 /** Where an imagined state is not what the real rules made of it, or null. */
@@ -469,11 +462,11 @@ function options(m, out) {
   return 12;
 }
 const single = (f, used, rage, shield) => f.raw + f.hits * rage + f.plus * shield + f.grow * used;
-let power = 0, volley = 0, walls = 0; // the most damage, attacks and shield that `leftOf` has found for one turn
+let power = 0; // the most damage that `leftOf` has found for one turn
 /** The health q would have left if p used everything it has stored in one turn, in the best order. Below zero: more than enough. */
 function leftOf(p, q) {
-  const seat = p === SEATS ? 0 : 1, first = S[TURN] !== seat || S[FRESH] ? FIRST_STRIKE : 0, r = RACES[S[ARENA]], room = MAX_SHIELD - S[p + SHIELD];
-  power = volley = walls = 0;
+  const seat = p === SEATS ? 0 : 1, first = S[TURN] !== seat || S[FRESH] ? FIRST_STRIKE : 0;
+  power = 0;
   const a = p + TEAM, b = a + MON, na = options(a, ways[0]), nb = options(b, ways[1]), rage = S[p + RAGE], moon = S[TURNS] + (S[TURN] === (p === SEATS ? 0 : 1) ? 0 : 1) >= RED_MOON ? 2 : 1;
   for (let k = 0; k < 2; k++) { forms[k] = FORM[S[a + ID]][k][S[a + EVOLVED]]; forms[2 + k] = FORM[S[b + ID]][k][S[b + EVOLVED]]; }
   let least = S[q + HP];
@@ -481,7 +474,6 @@ function leftOf(p, q) {
     uses[0] = ways[0][i]; uses[1] = i; uses[2] = ways[1][j]; uses[3] = j;
     let shield = S[p + SHIELD], pool = S[p + NEXT], top = null, attacks = 0;
     for (let x = 0; x < 4; x++) if (uses[x]) { const f = forms[x]; shield += uses[x] * f.shield; if (!f.hits) pool += uses[x] * f.next; else if (!top || f.hits > top.hits) top = f; }
-    const more = Math.min(room, shield - S[p + SHIELD]);
     shield = Math.min(MAX_SHIELD, shield);
     let blow = 0, sharp = 0, best = 0, tops = 0; // through the shield or not, the strongest single attack, how many attacks have the most hits
     for (let x = 0; x < 4; x++) if (uses[x]) {
@@ -501,8 +493,7 @@ function leftOf(p, q) {
       if (f.echo && (best || S[LAST] >= 0)) { blow += n * (best || single(FORM[S[LAST]][S[LAST + 1]][S[LAST + 2]], S[LAST + 3], rage, shield)); attacks += n; }
     }
     if (attacks) blow += first;
-    power = Math.max(power, (blow + sharp) * moon); volley = Math.max(volley, attacks); walls = Math.max(walls, more);
-    if (r?.blast && !(S[REST] && S[TURN] === seat)) { const have = S[RACE + seat] + (r.by === ATTACKS ? attacks : r.by === WALL ? more : 0); if (have >= r.n) blow += r.blast / moon; } // the prize of the race
+    power = Math.max(power, (blow + sharp) * moon);
     least = Math.min(least, S[q + HP] - sharp * moon - Math.max(0, blow * moon - S[q + SHIELD]));
   }
   return least;
@@ -556,7 +547,7 @@ function offers() {
 const SLOT = []; // one number for every colour of every monster
 let slots = 0;
 for (const full of FULL) SLOT.push(full.map((n) => (n ? slots++ : -1)));
-const RACING = 24, STYLED = RACING + 3 * ARENA_IDS.length, PLAIN = STYLED + COUNTED.length, BY_ID = 6, BY_SLOT = 4, SIDE = PLAIN + BY_ID * IDS.length + BY_SLOT * slots, SHARED = 13 + ARENA_IDS.length;
+const STYLED = 23, PLAIN = STYLED + COUNTED.length, BY_ID = 6, BY_SLOT = 4, SIDE = PLAIN + BY_ID * IDS.length + BY_SLOT * slots, SHARED = 13 + ARENA_IDS.length;
 export const INPUTS = 2 * SIDE + SHARED;
 const input = new Float32Array(INPUTS);
 const put = (i, v) => { input[i] = v; };
@@ -568,18 +559,16 @@ function features() {
   const mine = seatAt(S[TURN]), theirs = seatAt(1 - S[TURN]);
   for (let side = 0; side < 2; side++) {
     const p = side ? theirs : mine, q = side ? mine : theirs, o = side * SIDE, left = leftOf(p, q) / 100, health = S[q + HP] / 100;
-    put(o, S[p + HP] / 100); put(o + 1, (S[p + HP] + S[p + SHIELD]) / 100); put(o + 2, S[p + SHIELD] / 50); put(o + 3, Math.min(1, S[p + BERRIES] / EVOLVE_COST)); put(o + 4, Math.min(3, S[p + BERRIES] / EVOLVE_COST));
-    put(o + 5, Math.min(4, S[p + NEXT] / 12)); put(o + 6, S[p + RAGE] / 3); put(o + 7, (S[p + BURNING] * S[p + BURN]) / 15); put(o + 8, Math.min(3, S[p + SLOW])); put(o + 9, S[p + HASTE] / 2); put(o + 10, S[p + HELD] / 2);
+    put(o, S[p + HP] / 100); put(o + 1, (S[p + HP] + S[p + SHIELD]) / 100); put(o + 2, S[p + SHIELD] / 50);
+    const formA = S[p + TEAM + EVOLVED], formB = S[p + TEAM + MON + EVOLVED], cheap = Math.min(EVOLVE_COST[formA] ?? 99, EVOLVE_COST[formB] ?? 99), eats = cheap === 99; // the first thing its berries can pay, or whether they are health by now
+    put(o + 3, eats ? 0 : Math.min(1, S[p + BERRIES] / cheap)); put(o + 4, Math.min(3, S[p + BERRIES] / PRICE));
+    put(o + 5, Math.min(4, S[p + NEXT] / 12)); put(o + 6, S[p + RAGE] / 3); put(o + 7, (S[p + BURNING] * S[p + BURN]) / 15); put(o + 8, Math.min(3, S[p + SLOW])); put(o + 10, S[p + HELD] / 2);
     put(o + 11, Math.min(3, S[p + AGAIN])); put(o + 12, S[p + DOUBLE]); put(o + 13, (S[p + MAX] - S[p + HP]) / 50); put(o + 14, Math.min(1, S[p + HURT] / 11));
     put(o + 15, Math.min(1.5, health - left)); put(o + 16, Math.max(-0.5, left)); put(o + 17, left <= 0 ? 1 : 0); put(o + 18, Math.max(0, Math.min(1, 1 - left / 0.4))); put(o + 19, left <= 0 && S[p + HELD] < (side ? 2 : 1) ? 1 : 0);
     put(o + 20, Math.max(0, 1 - S[p + HP] / 50)); put(o + 21, Math.max(0, S[p + PAST + Math.max(1, S[p + PAST] - 3)] - S[p + HP]) / 50);
-    const seat = p === SEATS ? 0 : 1, r = RACES[S[ARENA]];
+    const seat = p === SEATS ? 0 : 1;
     if (S[STYLE + seat]) put(o + STYLED + S[STYLE + seat] - 1, 1);
-    if (r && !(S[REST] && S[TURN] === seat)) { // how far this side is, how much of the second half of the way that is, and whether one good turn can be enough
-      const have = S[RACE + seat], part = r.by === BURST ? power / r.n : have / r.n, one = r.by === ATTACKS ? volley : r.by === FRUIT ? S[p + BERRIES] / EVOLVE_COST : r.by === BURST ? power : r.by === GATHERED ? 9 : r.by === WALL ? walls : r.by === LARGE ? 1 : 10, j = o + RACING + 3 * S[ARENA];
-      put(j, Math.min(1.5, part)); put(j + 1, Math.max(0, Math.min(1.5, 2 * part - 1))); put(j + 2, have + one >= r.n ? 1 : 0);
-    }
-    put(o + 23, S[p + TEAM + EVOLVED] || S[p + TEAM + MON + EVOLVED] ? Math.min(3, Math.floor(S[p + BERRIES] / EVOLVE_COST)) : 0);
+    put(o + 9, eats ? 1 : formA === 1 || formB === 1 ? Math.min(2, S[p + BERRIES] / EVOLVE_COST[1]) : 0);
     for (let m = p + TEAM; m < p + SEAT; m += MON) {
       const id = S[m + ID], full = FULL[id], i = o + PLAIN + BY_ID * id;
       put(i, 1); put(i + 1, S[m + EVOLVED] ? 1 : 0); put(i + 5, S[m + EVOLVED] > 1 ? 1 : 0); put(i + 2, Math.min(4, S[m + USED] / 4));
@@ -596,7 +585,7 @@ function features() {
   put(o, 1); put(o + 1, Math.min(1.5, S[TURNS] / RED_MOON)); put(o + 2, S[TURNS] >= RED_MOON - 1 ? 1 : 0); put(o + 3 + Math.min(4, S[LEFT]), 1); put(o + 8, offered[BERRY] / 3); put(o + 9, offered[BERRY] > 3 ? 1 : 0); put(o + 10, Math.max(0, S[LEFT] - 3) / 2);
   let most = 0;
   for (let g = 0; g <= BERRY; g++) most = Math.max(most, offered[g]);
-  put(o + 12, most >= REWARD_FROM ? 1 : 0); put(o + 13 + S[ARENA], 1);
+  put(o + 12, most > LARGE ? 1 : 0); put(o + 13 + S[ARENA], 1);
 }
 
 const FIRST = 48, SECOND = 24;
@@ -735,30 +724,23 @@ export function learn(net, rows, { passes = 3, rate = 0.002, random, batch = 128
 const worth = new Float32Array(8 * 16); // what n gems of a kind are worth now: [kind * 16 + n]
 const dream = new Int32Array(LENGTH), trial = new Int32Array(LENGTH), spare = new Int32Array(LENGTH);
 const logit = (p) => Math.log((p + 1e-3) / (1 + 1e-3 - p));
-/** What the reward of the arena would change. Gems that match anything are for the next swap, if there is one: what they bring cannot be read off a state. */
-function prizeOf(state, seat, judged, now) {
-  const gives = GIVES[state[ARENA]], [e] = gives;
-  S = state; me = seatAt(seat); foe = seatAt(1 - seat);
-  if (idle(gives)) return 0;
-  if (e.paint) return S[LEFT] > 1 ? 0.25 : 0.03;
-  S = spare;
+/** What the arena would change for a match, as the net sees it. Gems that it changes are for the next swap: what they bring cannot be read off a state. */
+function prizeOf(seat, judged, now, five) {
+  const does = POWERS[trial[ARENA]][five];
+  if (does.some((e) => e.paint)) return total(does, (e) => e.paint && e.n * (e.paint === '*' ? 0.25 : 0.06));
+  S = spare; me = seatAt(seat); foe = seatAt(1 - seat);
   spare.set(trial);
-  const r = RACES[S[ARENA]], before = r ? made[r.by] : 0;
-  if (!e.slow) { run(gives, 0, 0); if (!state[REST]) race(before, seat); } else if (trial[TURN] !== seat) spare[LEFT] = Math.max(1, spare[LEFT] - e.slow); // that turn has begun already
-  if (spare[WINNER] >= 0) return 3;
-  return Math.max(0, judged(spare) - now);
-}
-/** What one more step in the race would change, as the net sees it. The last one brings the prize, and that is worth more than the step before it. */
-function progress(judged, now, seat, r) {
-  const at = RACE + seat, was = trial[at];
-  trial[at] = Math.min(r.n - 1, was + 1);
-  const more = Math.max(0, judged() - now);
-  trial[at] = was;
-  return was + 1 < r.n ? more : Math.max(0.15, 2 * more);
+  spare[RNG] = 0;
+  place = 3 * W + 3; tone = 0; // anywhere
+  settling = blind = true;
+  run(does, 0, 0);
+  settling = blind = false;
+  place = tone = -1;
+  return spare[WINNER] >= 0 ? 3 : Math.max(0, judged(spare) - now);
 }
 /** What more gems of each kind would change for `seat`, as the net sees it: how much better things would look at the end of this turn. Whoever has one aim gives it extra weight. */
 function price(state, seat, net, by, lean, likes) {
-  const keeps = KEEPS[state[ARENA]], r = RACES[state[ARENA]], need = r?.by === GATHERED && !state[REST] ? r.n - state[RACE + seat] : 0;
+  const keeps = KEEPS[state[ARENA]];
   trial.set(state);
   if (by !== BURST) for (let m = seatAt(seat) + TEAM; m < seatAt(seat) + SEAT; m += MON) { const big = COST[state[m + ID]][1]; if (big.every((n, g) => state[m + CHARGE + g] >= keeps * n)) big.forEach((n, g) => { trial[m + CHARGE + g] -= n; }); } // whoever is full makes its move before the turn ends
   imagine(trial, END);
@@ -771,17 +753,12 @@ function price(state, seat, net, by, lean, likes) {
     each[g] = Math.max(0, (judged() - now) / 3);
     to.forEach((i, x) => { trial[i] = was[x]; });
   }
-  let step = 0; // what any gem is worth for the race
-  if (need > 1 && trial[WINNER] < 0) { const n = Math.min(3, need - 1); trial[RACE + seat] += n; step = Math.max(0, (judged() - now) / n); trial[RACE + seat] -= n; }
-  step += likes + (by === GATHERED ? lean / WHOLE[GATHERED] : 0);
-  if (by === FRUIT) each[BERRY] += lean / WHOLE[FRUIT] / EVOLVE_COST;
-  let prize = trial[WINNER] < 0 ? prizeOf(state, seat, judged, now) : 0;
-  if (by === HEALED || by === WALL) prize += (lean * total(GIVES[state[ARENA]], (e) => (by === WALL ? e.shield : e.heal))) / WHOLE[by];
-  const big = (by === LARGE ? lean / WHOLE[LARGE] : 0) + (r?.by === LARGE && !state[REST] && trial[WINNER] < 0 ? progress(judged, now, seat, r) : 0);
-  const wins = need ? Math.max(3 * step, 0.1 * total(r.prize, (e) => e.paint && e.n)) : 0; // rainbow gems for the next swap
+  const step = likes + (by === GATHERED ? lean / WHOLE[GATHERED] : 0); // for any gem at all
+  if (by === FRUIT) each[BERRY] += lean / WHOLE[FRUIT] / PRICE;
+  const [four, five] = [0, 1].map((k) => (trial[WINNER] < 0 ? prizeOf(seat, judged, now, k) : 0)), big = by === LARGES ? lean / WHOLE[LARGES] : 0;
   const falls = 0.01 + (1.5 * each.reduce((a, b) => a + b, 0)) / 6; // what comes down afterwards matches now and then
   S = state; me = seatAt(seat); foe = seatAt(1 - seat);
-  const table = (extra) => { for (let g = 0; g <= BERRY; g++) for (let n = 3; n < 16; n++) worth[g * 16 + n] = each[g] * n * (1 + S[me + DOUBLE] + (g === HOME[S[ARENA]] ? 1 : 0)) + step * n + falls + (n > 3 ? extra : 0) + (n >= LARGE_FROM ? big : 0) + (n >= REWARD_FROM ? prize : 0) + (need && n >= need ? wins : 0); };
+  const table = (extra) => { for (let g = 0; g <= BERRY; g++) for (let n = 3; n < 16; n++) worth[g * 16 + n] = each[g] * n * (1 + S[me + DOUBLE]) + step * n + falls + (n >= LARGE ? extra + big + (n > LARGE ? five : four) : 0); };
   table(0);
   spread();
   table(0.9 * nextSwap()); // four in a line bring one more swap
@@ -855,7 +832,7 @@ let gain = 0; // how much of its aim a player gets from the end of a turn, see `
  */
 function ending(state, seat, net, by, lean, least, quick) {
   const value = (x) => (x[WINNER] >= 0 ? +(x[WINNER] === seat) : x[TURN] === seat ? judge(x, net) : 1 - judge(x, net)), aims = by >= 0 && by !== BURST;
-  const got = (x) => (aims ? made[by] + (by === FRUIT ? x[seatAt(seat) + BERRIES] / EVOLVE_COST : 0) : 0), before = got(state), counted = aims ? made[by] : 0;
+  const got = (x) => (aims ? made[by] + (by === FRUIT ? x[seatAt(seat) + BERRIES] / PRICE : 0) : 0), before = got(state), counted = aims ? made[by] : 0;
   gain = 0;
   if (state[WINNER] >= 0 || state[TURN] !== seat) return value(state);
   choice.set(state);
@@ -907,7 +884,7 @@ function blow(state, seat, chance) {
 const early = (m, k) => { const at = me + TEAM + m * MON, does = (list) => list.some((e) => e.clear || e.paint || e.double || e.swaps || (e.echo && S[LAST] >= 0 && does(DOES[S[LAST]][S[LAST + 1]][0]))); return does(DOES[S[at + ID]][k][0]); };
 /** Attacks that do not help their own side. A player who saves up for one blow leaves them alone until then. */
 const spends = (m, k) => { const f = FORM[S[me + TEAM + m * MON + ID]][k][0]; return (f.hits > 0 && !f.shield) || f.echo; };
-/** As much of everything that a race can count as a whole race is. Whoever has only one aim overrates it by `lean` for every whole race. */
+/** So much of everything one can be after is a good deal. Whoever has only one aim overrates it by `lean` for each of them. */
 const WHOLE = [5, 2, 40, 30, 25, 20, 3], LEANS = [2, 1, 0, 3, 3, 3, 1.5];
 /** What a gem is worth to everybody on top of what the net sees in it. What gems bring over many turns is too little for it to notice. */
 const LIKES = 0.07;
@@ -931,7 +908,7 @@ function rush(state, net, random, how, second) {
 export function think(state, net, random, { width = 8, tries = 4, heat = 0, style = 0, lean = LEANS[style - 1] ?? 0, least = 0, stacks = style === WALL + 1 ? 42 : 0, likes = LIKES, grow = true } = {}) {
   S = state; me = seatAt(S[TURN]); foe = seatAt(1 - S[TURN]);
   if (style === RUSH) { const has = (n) => S[me + TEAM + EVOLVED] >= n || S[me + TEAM + MON + EVOLVED] >= n; return has(2) ? think(state, net, random, { width, tries, heat, likes }) : rush(state, net, random, { width, tries, heat, likes }, has(1)); }
-  if (!least) { const r = RACES[S[ARENA]]; least = r?.by === BURST ? r.n : WHOLE[BURST]; }
+  if (!least) least = WHOLE[BURST];
   const seat = S[TURN], by = style - 1, list = [], end = blow(state, seat, (random() * 4294967296) | 0);
   if (end >= 0) return end;
   if (S[me + SHIELD] < stacks) for (let n = 0; n < 4; n++) if (FORM[S[me + TEAM + (n >> 1) * MON + ID]][n & 1][0].shield && canFire(n >> 1, n & 1)) return FIRE + n;
@@ -940,7 +917,7 @@ export function think(state, net, random, { width = 8, tries = 4, heat = 0, styl
   leftOf(me, foe);
   const waits = by === BURST && S[DEALT] + power < least && !allFull(), grows = list.length > 0;
   if (!grows) for (let n = 0; n < 4; n++) if (canFire(n >> 1, n & 1) && !(waits && spends(n >> 1, n & 1)) && (S[LEFT] === 0 || early(n >> 1, n & 1))) list.push(FIRE + n);
-  if (!grows && grow) for (let m = 0; m < 2; m++) if (canGrow(m) && !(m && S[me + TEAM + EVOLVED] > 1 && S[me + TEAM + MON + EVOLVED] > 1)) list.push(GROW + m); // the reward is the same for both
+  if (!grows && grow) for (let m = 0; m < 2; m++) if (canGrow(m)) list.push(GROW + m);
   let luck = false, gained = 0, gems = 0; // did chance have a say in what was just imagined? And how much of its aim did it bring?
   const after = (n, seed) => {
     dream.set(state);
@@ -948,7 +925,7 @@ export function think(state, net, random, { width = 8, tries = 4, heat = 0, styl
     made.fill(0);
     imagine(dream, n);
     finish(dream, seat);
-    if (by >= 0) gained += by === FRUIT ? (dream[seatAt(seat) + BERRIES] - state[seatAt(seat) + BERRIES]) / EVOLVE_COST + made[FRUIT] : by === BURST ? 0 : made[by];
+    if (by >= 0) gained += by === FRUIT ? (dream[seatAt(seat) + BERRIES] - state[seatAt(seat) + BERRIES]) / PRICE + made[FRUIT] : by === BURST ? 0 : made[by];
     gems += made[GATHERED];
     luck = dream[RNG] !== seed;
     const v = ending(dream, seat, net, by, lean, least, blind);

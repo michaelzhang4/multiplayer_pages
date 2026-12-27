@@ -15,7 +15,7 @@ export const ROSTER = {
     names: ['Cinderpaw', 'Bruinder', 'Ursuvius'],
     moves: [
       { name: 'Magma Maul', cost: { F: 5 }, does: [{ hit: 8 }, { next: 5 }], fx: 'claws' },
-      { name: 'Volcano Slam', cost: { F: 8 }, does: [{ hit: 26 }, { clear: 'column' }], fx: 'eruption' },
+      { name: 'Volcano Slam', cost: { F: 8 }, does: [{ hit: 29 }, { clear: 'column' }], fx: 'eruption' },
     ],
     evolve: [{ max: 30 }],
     every: [{ burn: 7, turns: 1 }],
@@ -23,11 +23,11 @@ export const ROSTER = {
   finlet: {
     names: ['Finlet', 'Sharkour', 'Tidalodon'],
     moves: [
-      { name: 'Toothy Nip', cost: { W: 4 }, does: [{ hit: 7 }], fx: 'bite' },
-      { name: 'Tidal Chomp', cost: { W: 9 }, does: [{ hit: 17 }, { clear: 'bottom' }], fx: 'wave' },
+      { name: 'Toothy Nip', cost: { W: 4 }, does: [{ hit: 9 }], fx: 'bite' },
+      { name: 'Tidal Chomp', cost: { W: 9 }, does: [{ hit: 24 }, { clear: 'bottom' }], fx: 'wave' },
     ],
-    evolve: [{ paint: 'W', n: 7 }],
-    every: [{ paint: 'W', n: 2 }],
+    evolve: [{ paint: 'W', n: 5 }],
+    every: [{ paint: 'W', n: 3 }],
   },
   sporling: {
     names: ['Sporling', 'Truffighter', 'Mushogun'],
@@ -36,13 +36,13 @@ export const ROSTER = {
       { name: 'Five Thorns', cost: { L: 9 }, does: [{ hit: 7, times: 5 }], fx: 'thorns' },
     ],
     evolve: [{ repeat: 2 }],
-    every: [{ paint: 'L', n: 4 }],
+    every: [{ paint: 'L', n: 3 }],
   },
   coilbit: {
     names: ['Coilbit', 'Scarabolt', 'Coilossus'],
     moves: [
-      { name: 'Static Shell', cost: { E: 3 }, does: [{ hit: 4 }, { shield: 8 }], fx: 'arc' },
-      { name: 'Coil Cannon', cost: { E: 10 }, does: [{ hit: 37 }], fx: 'cannon' },
+      { name: 'Static Shell', cost: { E: 3 }, does: [{ hit: 4 }, { shield: 10 }], fx: 'arc' },
+      { name: 'Coil Cannon', cost: { E: 10 }, does: [{ hit: 42 }], fx: 'cannon' },
     ],
     evolve: [{ fill: true }],
     every: [{ charge: 1 }],
@@ -51,10 +51,10 @@ export const ROSTER = {
     names: ['Nebkit', 'Prowlaris', 'Constellion'],
     moves: [
       { name: 'Star Scratch', cost: { C: 4 }, does: [{ hit: 8 }], fx: 'claws' },
-      { name: 'Comet Call', cost: { C: 8 }, does: [{ hit: 15 }, { clear: 'random', n: 8 }], fx: 'comet' },
+      { name: 'Comet Call', cost: { C: 8 }, does: [{ hit: 20 }, { clear: 'random', n: 4 }], fx: 'comet' },
     ],
     evolve: [{ again: true }],
-    every: [{ clear: 'random', n: 2 }],
+    every: [{ clear: 'random', n: 3 }],
   },
   fusling: {
     names: ['Fusling', 'Dynadder', 'Kaboomslang'],
@@ -68,8 +68,8 @@ export const ROSTER = {
   embercrow: {
     names: ['Embercrow', 'Rookindle', 'Ravenova'],
     moves: [
-      { name: 'Cheeky Peck', cost: { F: 3 }, does: [{ hit: 3, times: 2 }, { steal: 1 }], fx: 'peck' },
-      { name: 'Midnight Dive', cost: { F: 4, C: 4 }, does: [{ hit: 17 }, { burn: 5, turns: 3 }], fx: 'dive' },
+      { name: 'Cheeky Peck', cost: { F: 3 }, does: [{ hit: 4, times: 2 }, { steal: 1 }], fx: 'peck' },
+      { name: 'Midnight Dive', cost: { F: 4, C: 4 }, does: [{ hit: 22 }, { burn: 5, turns: 3 }], fx: 'dive' },
     ],
     evolve: [{ steal: 'all' }],
     every: [{ steal: 2 }],
@@ -78,16 +78,16 @@ export const ROSTER = {
     names: ['Inkpip', 'Tentadet', 'Octomiral'],
     moves: [
       { name: 'Ink Squirt', cost: { W: 3, C: 2 }, does: [{ hit: 6 }, { drain: 2 }], fx: 'ink' },
-      { name: 'Anchor Drop', cost: { W: 6, C: 4 }, does: [{ hit: 15 }, { slow: 1 }], fx: 'anchor' },
+      { name: 'Anchor Drop', cost: { W: 6, C: 4 }, does: [{ hit: 12 }, { slow: 1 }], fx: 'anchor' },
     ],
     evolve: [{ drain: 'all' }],
-    every: [{ drain: 3 }],
+    every: [{ drain: 4 }],
   },
   twigator: {
     names: ['Twigator', 'Loggerjaw', 'Evergator'],
     moves: [
       { name: 'Bark Bite', cost: { L: 4 }, does: [{ hit: 10 }], fx: 'bite' },
-      { name: 'Log Roll', cost: { L: 8 }, does: [{ hit: 22, plus: 'shield' }, { clear: 'rows', n: 1 }], fx: 'log' },
+      { name: 'Log Roll', cost: { L: 8 }, does: [{ hit: 25, plus: 'shield' }, { clear: 'rows', n: 1 }], fx: 'log' },
     ],
     evolve: [{ heal: 35 }],
     every: [{ heal: 8 }],
@@ -96,15 +96,15 @@ export const ROSTER = {
     names: ['Voltray', 'Mantamp', 'Tempestray'],
     moves: [
       { name: 'Tail Zap', cost: { E: 3 }, does: [{ hit: 2, times: 3 }], fx: 'bolt' },
-      { name: 'Storm Glide', cost: { E: 5, W: 4 }, does: [{ hit: 9 }, { haste: 2 }], fx: 'storm' },
+      { name: 'Storm Glide', cost: { E: 5, W: 4 }, does: [{ hit: 26 }], fx: 'storm' },
     ],
-    evolve: [{ swaps: 2 }],
+    evolve: [{ swaps: 1 }],
     every: [{ swaps: 1 }],
   },
   tockling: {
     names: ['Tockling', 'Quarthoot', 'Eternowl'],
     moves: [
-      { name: 'Turn Back', cost: { C: 4 }, does: [{ payback: 9 }], fx: 'clock' },
+      { name: 'Turn Back', cost: { C: 4 }, does: [{ payback: 10 }], fx: 'clock' },
       { name: 'Overtime', cost: { C: 11 }, does: [{ again: true }], fx: 'clock' },
     ],
     evolve: [{ rewind: 3 }],
@@ -113,7 +113,7 @@ export const ROSTER = {
   snipkin: {
     names: ['Snipkin', 'Clawdel', 'Crabelot'],
     moves: [
-      { name: 'Sand Wall', cost: { W: 2, L: 2 }, does: [{ shield: 9 }], fx: 'wall' },
+      { name: 'Sand Wall', cost: { W: 2, L: 2 }, does: [{ shield: 11 }], fx: 'wall' },
       { name: 'Castle Crush', cost: { W: 4, L: 4 }, does: [{ hit: 10, plus: 'shield' }], fx: 'crush' },
     ],
     evolve: [{ shield: 25 }],
@@ -141,19 +141,19 @@ export const ROSTER = {
     names: ['Prismite', 'Shardrake', 'Kaleidragon'],
     moves: [
       { name: 'Glint', cost: { F: 1, W: 1, L: 1, E: 1, C: 1 }, does: [{ hit: 4 }], fx: 'glint' },
-      { name: 'Full Spectrum', cost: { F: 3, W: 3, L: 3, E: 3, C: 3 }, does: [{ hit: 24 }], fx: 'spectrum' },
+      { name: 'Full Spectrum', cost: { F: 3, W: 3, L: 3, E: 3, C: 3 }, does: [{ hit: 25 }], fx: 'spectrum' },
     ],
-    evolve: [{ paint: '*', n: 5 }],
+    evolve: [{ paint: '*', n: 4 }],
     every: [{ paint: '*', n: 1 }],
   },
   voidling: {
     names: ['Voidling', 'Gulpulsar', 'Oblivore'],
     moves: [
-      { name: 'Gulp', cost: { C: 6 }, does: [{ hit: 8 }, { clear: 'area', n: 2 }], fx: 'hole' },
+      { name: 'Gulp', cost: { C: 6 }, does: [{ hit: 9 }, { clear: 'area', n: 2 }], fx: 'hole' },
       { name: 'Event Horizon', cost: { C: 12 }, does: [{ hit: 4, feast: 2 }], fx: 'horizon' },
     ],
     evolve: [{ clear: 'colour', gem: 'C' }],
-    every: [{ clear: 'random', n: 3 }],
+    every: [{ clear: 'random', n: 4 }],
   },
   narlet: {
     names: ['Narlet', 'Jousticle', 'Excalibrine'],

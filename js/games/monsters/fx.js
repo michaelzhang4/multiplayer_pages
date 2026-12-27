@@ -55,7 +55,9 @@ export function createFx(canvas, pace) {
       const t = s.t - s.delay;
       if (t < 0) continue;
       if (t >= s.ms) { scenes.delete(s); continue; }
-      g.save(); s.draw(g, t / s.ms, t); g.restore();
+      g.save();
+      try { s.draw(g, t / s.ms, t); } catch (err) { console.error('[monsters] could not show an effect', err); return stop(); } // the next one begins with a clean canvas
+      g.restore();
     }
     for (let i = bits.length - 1; i >= 0; i--) {
       const b = bits[i];

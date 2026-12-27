@@ -4,9 +4,8 @@ import { ARENAS, ARENA_IDS } from './arenas.js';
 import { SIGNS, TONES, gemSVG, gemSheet } from './art.js';
 import { moveCard } from './about.js';
 import { wordsFor } from './effects.js';
-import { EVOLVE_COST, FIRST_STRIKE, RED_MOON, REWARD_FROM, SWAPS } from './logic.js';
+import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, LARGE, RED_MOON, SWAPS } from './logic.js';
 import { heap } from './piles.js';
-import { RACES, goalOf } from './races.js';
 import { ROSTER } from './roster.js';
 import { lightOf } from './scenes.js';
 import { signsOf } from './signs.js';
@@ -99,11 +98,6 @@ function signs(all, x, y, color, s = 1) {
 const plate = (x, y, w, h, color) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="15" fill="#2b2558" ${color ? `stroke="${color}" stroke-width="2.500"` : ''}/>`;
 /** Every arena on a plate of its own: its name, and above that whatever `about` draws at x, y. */
 const arenas = (about) => each(ARENA_IDS, (id, i) => { const x = 8 + (i % 3) * 157, y = 126 + Math.floor(i / 3) * 71, light = lightOf(id); return `${plate(x, y, 150, 64, light)}${about(ARENAS[id], x + 75, y + 20, light)}${label(x + 75, y + 53, ARENAS[id].name, { size: 18, color: light })}`; });
-/** How far somebody is in a race, as in the corner of the board. */
-function lane(x, y, w, n, of, side) {
-  const id = `${SHEET}-c${++drawn}`;
-  return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="26" rx="${side === 'mine' ? 5 : 13}"/></clipPath><g clip-path="url(#${id})"><rect x="${x}" y="${y}" width="${w}" height="26" fill="#453d80"/><rect x="${x}" y="${y}" width="${(w * n) / of}" height="26" fill="var(--${side})"/></g>${label(x + w - 10, y + 21, `${n}/${of}`, { size: 22, color: '#fff', anchor: 'end' })}`;
-}
 
 const NIGHT = `<defs><linearGradient id="${SHEET}-sky" x2="0" y2="1"><stop offset="0" stop-color="#0c0d2b"/><stop offset=".62" stop-color="#3a2f72"/><stop offset=".8" stop-color="#6d4684"/></linearGradient></defs><rect width="480" height="270" fill="url(#${SHEET}-sky)"/>
   <path d="M0 176L40 138L78 168L120 122L166 172L204 144L250 176L296 130L340 170L386 138L430 172L480 146V270H0Z" fill="#241d52"/><path d="M0 200Q240 226 480 200V270H0Z" fill="#26365a"/><ellipse cx="240" cy="244" rx="230" ry="32" fill="none" stroke="#a9c8ea" stroke-opacity=".3" stroke-width="3"/>
@@ -148,27 +142,19 @@ export default [
     <circle cx="394" cy="92" r="54" fill="#ff7a5e"/>${each([[-19, 14, 11], [17, -16, 14], [13, 27, 8]], ([x, y, r]) => `<circle cx="${394 + x}" cy="${92 + y}" r="${r}" fill="#d9543f"/>`)}
     ${label(394, 176, RED_MOON, { size: 26, color: '#ffb3a0' })}${number(394, 240, '×2', '#ffe14d', 58)}`),
 
-  page('Evolve with berries', `${EVOLVE_COST} berries and a swap evolve a monster: click it. The second time it also brings the reward of the arena, and a gift every turn.`, () => {
-    const wide = 38 + EVOLVE_COST * 18, y = 240;
-    const price = (x) => `<rect x="${x - wide / 2}" y="${y - 18}" width="${wide}" height="36" rx="18" fill="#b82f78" stroke="${AMBER}" stroke-width="3"/>${each(Array(EVOLVE_COST).fill(0), (_, i) => gem('B', x - wide / 2 + 16 + i * 18, y - 1, 18))}${coin(x + wide / 2 - 19, y, 27)}`;
+  page('Evolve with berries', `${EVOLVE_COST[0]} berries and a swap evolve a monster, ${EVOLVE_COST[1]} the second time, for a gift every turn. With both in their last form, every berry heals you by ${BERRY_HEALS}.`, () => {
+    const y = 240, price = (x, n, wide = 38 + n * 18) => `<rect x="${x - wide / 2}" y="${y - 18}" width="${wide}" height="36" rx="18" fill="#b82f78" stroke="${AMBER}" stroke-width="3"/>${each(Array(n).fill(0), (_, i) => gem('B', x - wide / 2 + 16 + i * 18, y - 1, 18))}${coin(x + wide / 2 - 19, y, 27)}`;
     return `
     ${rays(382, 112, 460, TONES.L.light)}${glow(382, 116, 140, TONES.L.light, 0.6)}
-    ${rock(66, 190, 104)}${monster('snaplet', 0, 66, 196, 112)}${pointer(84, 140)}${price(66)}${arrow(127, y, 145, y)}
-    ${rock(206, 190, 118)}${monster('snaplet', 1, 208, 197, 142)}${price(206)}${arrow(267, y, 300, y)}
-    ${rock(382, 198, 184)}${monster('snaplet', 2, 379, 205, 202)}<rect x="322" y="${y - 18}" width="120" height="36" rx="18" fill="${INK}" stroke="${AMBER}" stroke-width="3"/>${signs(signsOf(ROSTER.snaplet.every), 382, y, AMBER, 1.1)}`;
+    ${rock(66, 190, 104)}${monster('snaplet', 0, 66, 196, 112)}${pointer(84, 140)}${price(60, EVOLVE_COST[0])}${arrow(111, y, 129, y)}
+    ${rock(206, 190, 118)}${monster('snaplet', 1, 208, 197, 142)}${price(208, EVOLVE_COST[1])}${arrow(286, y, 313, y)}
+    ${rock(382, 198, 184)}${monster('snaplet', 2, 379, 205, 202)}<rect x="318" y="${y - 18}" width="132" height="36" rx="18" fill="${INK}" stroke="${AMBER}" stroke-width="3"/>${signs([['B', ''], '>', ['heart', `+${BERRY_HEALS}`]], 384, y, AMBER)}`;
   }),
 
-  page('Four, five or more', 'A match of four gives one more swap. Five or more also bring the reward of the arena.', () => {
-    const any = (x, y) => `<circle cx="${x}" cy="${y}" r="17" fill="#fff"/><text x="${x}" y="${y + 9}" text-anchor="middle" font-size="25" font-weight="800" fill="${INK}" style="font-family:var(--font-display, system-ui)">?</text>`; // whatever this arena gives
-    return `${each([[4, 'W'], [REWARD_FROM, 'L']], ([n, g], row) => { const y = 33 + row * 57; return `${plate(8, y - 25, 464, 51)}${each(Array(n).fill(g), (_, i) => gem(g, 38 + i * 42, y, 40))}${arrow(262, y, 296, y)}${number(326, y + 9, '+1', AMBER, 25)}${coin(357, y, 34)}${row ? any(408, y) : ''}`; })}
-      ${arenas(({ reward }, x, y, light) => signs(signsOf(reward), x, y, light))}`;
-  }),
-
-  page('The race', 'Every arena has a race. Whoever gets there first wins the prize, then both start again next turn.', () => {
-    const { race } = ARENAS.lava, light = lightOf('lava'), [[prize, text]] = signsOf(race.prize), goal = RACES[race.by].sign;
-    return `${plate(8, 8, 464, 110, light)}${symbol(goal, 36, 30, 28, light)}${label(58, 37, goalOf(race), { size: 22, color: '#fff', anchor: 'start' })}
-      ${lane(22, 50, 262, race.n, race.n, 'mine')}${lane(22, 83, 262, Math.floor(race.n / 2), race.n, 'theirs')}${arrow(296, 63, 338, 63)}${symbol(prize, 370, 66, 46, light)}${label(398, 78, text, { size: 34, color: '#ffe14d', anchor: 'start' })}
-      ${arenas(({ race: { by, n, prize: gets } }, x, y, color) => signs([[RACES[by].sign, `${n}`], '>', ...signsOf(gets)], x, y, color, 0.86))}`;
+  page('Four, five or more', 'A match of four gives one more swap and sets off the arena. Five or more do the same, with twice as much from the arena.', () => {
+    const [first] = ARENA_IDS, light = lightOf(first), row = (n, g, y) => `${plate(8, y - 25, 464, 51)}${each(Array(n).fill(g), (_, i) => gem(g, 38 + i * 42, y, 40))}${arrow(256, y, 288, y)}${number(316, y + 9, '+1', AMBER, 25)}${coin(347, y, 34)}${signs(signsOf(ARENAS[first].power[n > LARGE ? 'five' : 'four']), 416, y, light, 1.15)}`;
+    return `${row(LARGE, 'W', 33)}${row(LARGE + 1, 'L', 90)}
+      ${arenas(({ power: { four, five } }, x, y, color) => `${signs(signsOf(four), x - 34, y, color, 0.94)}<path d="M${x} ${y - 11}v22" stroke="${color}" stroke-width="2.500" stroke-linecap="round" opacity=".6"/>${signs(signsOf(five), x + 36, y, color, 0.94)}`)}`;
   }),
 
   page('Read every detail', 'Rest on a move, a monster, a sign or the bar of the arena to read everything about it. On a phone, keep your finger on it.', () => {

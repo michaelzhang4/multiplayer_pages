@@ -2,7 +2,7 @@
 //
 //   It picks monsters that do well in the arena, and for the second one it likes a colour of the first.
 //   If what is ready is enough to win, it attacks.
-//   Matches of four or more come first, because they give the swap back.
+//   Matches of four or more come first, because they give the swap back and set off the arena.
 //   Then it evolves, if that is worth the swap it takes. A last form always is.
 //   Of the other matches it takes the one with the most gems its monsters have room for. It likes it when a second one falls out of the first, and when
 //   the enemy needs those gems too.
@@ -10,11 +10,11 @@
 //   Nobody likes to wait: when its turn gets long, it thinks faster, then leaves the swaps, uses one or two moves that bring the most, and ends it.
 //
 // It thinks no further than its next action, and never looks at `state.rng`, which knows the gems to come. Pure, like logic.js.
-import { ARENAS, homeOf, keepsCharge, raceOf, swapsToGrow } from './arenas.js';
+import { keepsCharge } from './arenas.js';
 import { BERRY, collapse, decode, matches, matching, swapped, swaps } from './board.js';
 import { kindOf } from './effects.js';
-import { EVOLVE_COST, FIRST_STRIKE, MAX_SHIELD, RED_MOON, REWARD_FROM, canFire, canGrow } from './logic.js';
-import { LAST_FORM, ROSTER, effectsOf } from './roster.js';
+import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, LARGE, MAX_SHIELD, RED_MOON, canFire, canGrow, grown } from './logic.js';
+import { ROSTER, effectsOf } from './roster.js';
 
 const sum = (list, f) => list.reduce((n, x) => n + (f(x) || 0), 0);
 /** The one with the highest score, or undefined. */
@@ -23,14 +23,14 @@ const chargeOf = (player) => sum(player.team, (mon) => sum(Object.values(mon.cha
 
 // ---------------------------------------------------------------- picking
 
-/** Who does well in an arena, and who does badly: from the games of dev/monsters-matrix.mjs. After a change of the balance, look there again. */
+/** Who does well in an arena, and who does badly: the average of games of this bot, of dev/monsters-balance.mjs and of dev/monsters-ahead.mjs. After a change of the balance, look there again. */
 const KNOWN = {
-  springs: ['finlet narlet inkpip snaplet voltray prismite tockling', 'beatkin coilbit cinderpaw voidling nebkit snipkin embercrow'],
-  lava: ['cinderpaw kilnling embercrow coilbit fusling', 'finlet voidling beatkin twigator nebkit snipkin'],
-  castle: ['coilbit snipkin narlet voltray tockling prismite', 'cinderpaw finlet beatkin nebkit kilnling embercrow'],
-  crystals: ['sporling prismite fusling inkpip twigator', 'tockling narlet coilbit embercrow finlet'],
-  aurora: ['nebkit tockling voidling prismite sporling', 'finlet cinderpaw snipkin voltray'],
-  swamp: ['voidling twigator prismite sporling nebkit voltray embercrow', 'coilbit snipkin inkpip fusling kilnling tockling'],
+  springs: ['snaplet inkpip prismite', 'narlet'],
+  lava: ['prismite voltray inkpip', 'finlet'],
+  castle: ['inkpip snaplet fusling', 'finlet voidling'],
+  crystals: ['inkpip beatkin twigator tockling', 'voltray narlet kilnling sporling'],
+  aurora: ['snaplet voltray', 'narlet snipkin tockling'],
+  swamp: ['snaplet finlet sporling embercrow', 'narlet tockling prismite snipkin'],
 };
 
 function pick(s, me, random) {
@@ -60,7 +60,6 @@ const WORTH = {
   slow: () => 12,
   hold: () => 12,
   swaps: (e) => 10 * e.swaps,
-  haste: (e) => 6 * e.haste,
   double: (e, { s }) => 5 * s.swaps,
   again: () => 30,
   repeat: () => 25,
@@ -103,38 +102,38 @@ function readyOf({ s, me }, moves) {
 
 // ---------------------------------------------------------------- the turn
 
-const LARGE = 30; // four gems or more always come first
+const FIRST = 30; // what costs nothing always comes first
 /** The best swap that matches something, or undefined: { a, b, n }. n is what it is worth, in gems. */
 function match({ s, me, foe }, random) {
-  const cells = decode(s.board), home = homeOf(s.arena), room = keepsCharge(s.arena), race = s.rest ? undefined : raceOf(s.arena);
-  const berries = EVOLVE_COST * sum(me.team, (mon) => LAST_FORM - mon.evolved) - me.berries; // so many it still needs
+  const cells = decode(s.board), room = keepsCharge(s.arena);
+  const berries = sum(me.team, (mon) => sum(EVOLVE_COST.slice(mon.evolved), (n) => n)) - me.berries, healing = Math.min(1, (BERRY_HEALS * (me.max - me.hp)) / 20); // so many it still needs, and what one is worth once it needs none
   const fits = ({ id, charge }, gem, n) => (gem in charge ? Math.max(n / 4, Math.min(n, room * ROSTER[id].full[gem] - charge[gem])) : 0);
-  const gain = (gem, n) => (gem === BERRY ? n * (berries > 0 ? 1 : 0.3) * (race?.by === 'fruit' ? 1.5 : 1) : sum(me.team, (mon) => fits(mon, gem, gem === home ? 2 * n : n)));
+  const gain = (gem, n) => (gem === BERRY ? n * (grown(me) ? healing : berries > 0 ? 1 : 0.3) : sum(me.team, (mon) => fits(mon, gem, n)));
   return matching(cells).map(([a, b]) => {
     const after = swapped(cells, a, b), groups = matches(after), most = Math.max(...groups.map((g) => g.cells.length)), use = sum(groups, (g) => gain(g.gem, g.cells.length));
     const again = matches(collapse(after, groups.flatMap((g) => g.cells), () => 99)).length; // of the gems that are there already: nobody knows the new ones
     const theirs = sum(groups, (g) => g.cells.length * foe.team.filter((mon) => g.gem in mon.charge).length);
-    return { a, b, n: use + (most > 3 ? LARGE : 0) + (most >= REWARD_FROM ? 3 : 0) + (again ? 4 : 0) + theirs / 3 + random() / 4 };
+    return { a, b, n: use + (most >= LARGE ? FIRST : 0) + (most > LARGE ? 6 : 0) + (again ? 4 : 0) + theirs / 3 + random() / 4 };
   }).sort((x, y) => y.n - x.n)[0];
 }
 
 /** From so many seconds on it thinks half as long, swaps no more, and ends its turn. With what is still going on by then, one turn in a hundred takes longer than 45. */
 const FASTER = 12, LONG = 26, ENOUGH = 32;
-/** About how many seconds this turn has taken, from its history: three for each move, and half a one for each gem. */
-const soFar = ({ log }) => { const { acts, gems } = log.at(-1); return 3 * acts.length + sum(Object.values(gems), (n) => n) / 2; };
+/** About how many seconds this turn has taken, from its history: three for each move, two for each time the arena was set off, and half a one for each gem. */
+const soFar = ({ log }) => { const { acts, gems } = log.at(-1); return sum(acts, (a) => (a.kind === 'power' ? 2 * a.times : 3)) + sum(Object.values(gems), (n) => n) / 2; };
 
 function turn(s, me, foe, random) {
   const about = { s, me, foe }, moves = movesOf(about), fire = ({ m, k }) => ({ type: 'fire', m, k }), late = soFar(s) > LONG;
   if (readyOf(about, moves) >= foe.hp + foe.shield) return fire(best(moves.filter((x) => x.now && x.attack), (x) => x.damage));
 
   const found = s.swaps > 0 && !late ? match(about, random) : undefined, swap = ([a, b]) => ({ type: 'swap', a, b });
-  if (found?.n >= LARGE) return swap([found.a, found.b]); // it costs nothing: the swap comes back
+  if (found?.n >= FIRST) return swap([found.a, found.b]);
 
   // The last form brings something with every turn: that is always worth it. Everything else has to be worth the swap it takes. With many berries it sooner is, but not
   // the last swap of the turn.
-  const use = (m) => { const mon = me.team[m]; return mon.evolved === 1 ? 99 : worth(mon.evolved ? ARENAS[s.arena].reward : ROSTER[mon.id].evolve, { ...about, mon }) + (s.swaps > 1 ? 4 * (me.berries - EVOLVE_COST) : 0); };
+  const use = (m) => { const mon = me.team[m]; return mon.evolved === 1 ? 99 : worth(ROSTER[mon.id].evolve, { ...about, mon }) + (s.swaps > 1 ? 4 * (me.berries - EVOLVE_COST[mon.evolved]) : 0); };
   const m = best([0, 1].filter((i) => !late && canGrow(s, i)), use);
-  if (m !== undefined && use(m) >= (swapsToGrow(s.arena) ? 15 : 5)) return { type: 'evolve', m };
+  if (m !== undefined && use(m) >= 15) return { type: 'evolve', m };
 
   if (found) return swap([found.a, found.b]);
   if (s.swaps > 1 && !late) { // ice is in the way of all matches: one swap to prepare the next
@@ -148,12 +147,12 @@ function turn(s, me, foe, random) {
 
 // ---------------------------------------------------------------- its pace
 
-/** How long a page shows a step, in ms: at least what play.js takes for it, or nobody could follow. `next` is the step after it. */
+/** How long a page shows a step, in ms: at least what play.js takes for it, or nobody could follow. `next` is the step after it. What an arena does begins while the gems of the match still fall, so it takes less. */
 const SHOWN = {
-  swap: (e, next) => (next?.t === 'clear' ? 800 : 1150), clear: ({ by }) => (by === 'match' ? 760 : 1100), paint: ({ cells }) => 420 + 45 * cells.length, ice: 700, thaw: 60, renew: 900,
+  swap: (e, next) => (next?.t === 'clear' ? 800 : 1150), clear: ({ by, arena }) => (arena ? 950 : by === 'match' ? 760 : 1100), paint: ({ cells, arena }) => (arena ? 650 : 420 + 45 * cells.length), ice: 700, thaw: 60, renew: 900,
   fire: ({ k }) => (k ? 1800 : 1050), echo: 1200, hit: (e, next) => (next?.t === 'hit' ? 240 : 560),
-  heal: 400, max: 400, shield: 600, steal: 720, drain: 500, fade: 500, status: 640, swaps: 500, charge: 750, fill: 900,
-  evolve: ({ form }) => 2550 + 1200 * form, redeem: 650, every: 400, reward: 600, won: 2450, turn: 650,
+  heal: 400, max: 400, shield: 600, steal: 720, drain: 500, fade: 500, status: 640, swaps: (e, next) => (next?.t === 'power' ? 0 : 500), charge: ({ arena }) => (arena ? 350 : 750), fill: 900,
+  evolve: ({ form }) => 2550 + 1200 * form, every: 400, power: 0, turn: 650,
 };
 const shown = ({ steps }) => sum(steps, (e) => { const ms = SHOWN[e.t]; return typeof ms === 'function' ? ms(e, steps[steps.indexOf(e) + 1]) : ms; });
 /** How long it thinks after that. */

@@ -34,6 +34,7 @@ function createHeap(sheet, gem, rows, keep, onChange) {
     onChange();
   }
   const say = (n) => { number.textContent = n || ''; node.dataset.n = n; };
+  const coming = () => gems.filter((g) => g.classList.contains('is-coming')).length;
   function more(n) {
     const fresh = Array.from({ length: Math.min(n, DRAWN - gems.length) }, () => el('i', { html: gemSVG(sheet, gem) }));
     gems.push(...fresh);
@@ -45,8 +46,9 @@ function createHeap(sheet, gem, rows, keep, onChange) {
   return {
     node, gem, keep,
     get count() { return count; }, get wide() { return wide; },
-    /** Straight to this number, whatever was on its way. */
+    /** Straight to this number. If it is the one that is on its way already, that still lands. */
     set(n) {
+      if (n === count && coming()) return;
       for (const g of gems) g.classList.remove('is-coming');
       if (gems.length !== Math.min(n, DRAWN)) {
         while (gems.length > n) gems.pop().remove();
@@ -56,11 +58,10 @@ function createHeap(sheet, gem, rows, keep, onChange) {
     },
     /** Makes room for n more, still unseen. Gives back the places in the order they fill up; `land(i)` shows one of them. */
     expect(n) {
-      const places = more(n), had = count;
-      let landed = 0;
+      const places = more(n);
       for (const g of places) g.classList.add('is-coming');
       count += n;
-      return { places, land(i) { places[i].classList.remove('is-coming'); say(Math.min(count, had + ++landed)); } };
+      return { places, land(i) { places[i].classList.remove('is-coming'); say(count - coming()); } };
     },
     /** Takes n from the top. `spot` tells where each of them was, and that is what comes back. */
     take(n, spot) {
