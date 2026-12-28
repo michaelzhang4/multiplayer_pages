@@ -542,7 +542,7 @@ function gaps(text, before, after, m, who) {
     status: (e) => STATUS[e.key](e.n, e),
     swaps: (e, i) => { if (after.last.steps[i + 1]?.t !== 'power') need('swaps', new RegExp(`\\b${e.n} more swaps? this turn`)); },
     charge: (e) => need('charge', e.cells ? new RegExp(`uses ${GEM_NAMES[e.gain[0]?.[1] ?? 'E']} gets 1 charge for every .* gem on the board: ${e.cells.length} now`) : /Right now that is/.test(text) ? `for ${e.gain[0][2]} ${GEM_NAMES[e.gain[0][1]]}.` : `Each of ${p.your} monsters gets ${sum(e.gain.filter((g) => g[0] === 0).map((g) => g[2]))} charge`),
-    echo: (e) => need('which move is repeated', `Right now that is ${movesOf(e)[e.k].name}`),
+    echo: (e) => { need('which move is repeated', `Right now that is ${movesOf(e)[e.k].name}`); if (movesOf(e)[e.k].all) need('charge that is not needed again', 'The charge is copied, so none is used up'); },
     used: () => need('a move that grows', 'Every use makes it hit once more'),
     fire(e) { if (movesOf(e)[e.k].all) need('all its charge', 'It always uses all the charge there is'); }, evolve() {}, every() {},
   };

@@ -45,7 +45,7 @@ const lowest = (n) => (n > 1 ? `the ${n} lowest rows` : 'the bottom row');
  */
 const PER = {
   /** Charge that the move uses up. */
-  charge: { now: ({ move }) => total(move.paid), one: () => 'charge used', each: () => 'charge it uses', many: (n) => `${n} charge`, tail: () => ', uses all charge', rule: () => 'It always uses all the charge there is.' },
+  charge: { now: ({ move }) => total(move.paid), one: () => 'charge used', each: () => 'charge it uses', many: (n) => `${n} charge`, tail: () => ', uses all charge', rule: (a) => (a.copied ? 'The charge is copied, so none is used up.' : 'It always uses all the charge there is.') },
   /** How often it was used before, in a row if a turn without it starts that again: `streak` beside it. */
   used: { now: ({ move }) => move.used, one: ({ streak }) => (streak ? 'use in a row' : 'use') },
   spikes: { now: ({ me }) => me.spikes, one: () => 'spike', whole: () => 'your spikes', all: (a) => `${a.you} ${a.have} spikes` },
@@ -422,7 +422,7 @@ export const EFFECTS = {
   /** As strong as it was: as often, and with as much charge. Everything else counts anew, for whoever repeats it. */
   echo: {
     words: (_, a) => (a.last ? `repeats ${a.last.name}` : 'repeats the last attack'),
-    full: (_, a) => ['Repeats the last attack that anybody used, as if it were its own.', ...(a.last ? [`Right now that is ${a.last.name}.`, ...sentencesFor(a.last.effects, { ...a, at: { ...a.at, move: a.last.move } })] : [a.at && 'Nobody has used one yet, so it cannot be used.'])],
+    full: (_, a) => ['Repeats the last attack that anybody used, as if it were its own.', ...(a.last ? [`Right now that is ${a.last.name}.`, ...sentencesFor(a.last.effects, { ...a, copied: true, at: { ...a.at, move: a.last.move } })] : [a.at && 'Nobody has used one yet, so it cannot be used.'])],
     run: (c) => c.echo(), idle: ({ s }) => !s.lastMove,
   },
 };

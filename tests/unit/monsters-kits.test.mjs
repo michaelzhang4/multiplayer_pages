@@ -549,6 +549,16 @@ test('Beatkin, Encore: repeats the last attack of anybody, not a move without da
   assert.equal(spiked.lastMove.id, 'coilbit', 'spikes are no attack, and Encore itself is not what it repeats');
 });
 
+test('Encore repeats Event Horizon with the charge it had, and uses up none', () => {
+  const s = battle(['beatkin', { id: 'voidling', charge: { C: 20 } }], FOES, { foe: { hp: 900, max: 1000 } }), first = act(s, { type: 'fire', m: 1, k: 1 }), who = { seat: 0, mine: true, name: 'Ben' };
+  assert.equal(first.players[0].team[1].charge.C, 0, 'all of it is gone');
+  assert.equal(canFire(first, 1, 1), false, 'so Voidling cannot use it again');
+  const ready = change(first, (_, me) => { Object.assign(me.team[0].charge, { E: 3, L: 3 }); }), again = act(ready, { type: 'fire', m: 0, k: 1 }), words = moveCard(ready.players[0].team[0], 1, ready, who).lines.join(' ');
+  assert.deepEqual(hits(again), hits(first), 'as strong as it was');
+  assert.match(words, new RegExp(`Deals ${hits(first)[0]} damage.*for 20 charge.*The charge is copied, so none is used up`));
+  assert.doesNotMatch(words, /uses all the charge/);
+});
+
 test('Beatkin, first evolution: Bass Drop heals more', () => {
   const s = battle(['beatkin', 'tockling'], FOES, { me: { hp: 50 } }), { by } = lasting('beatkin', 1, 'heal');
   assert.equal(use(evolve(s, 0), 0, 0).players[0].hp, 50 + numbers('beatkin', 0).heal + by);
