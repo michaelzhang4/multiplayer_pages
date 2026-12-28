@@ -123,7 +123,7 @@ export const ROSTER = {
       { name: 'Nibble', cost: { L: 3 }, does: [{ hit: 5, each: [{ heal: 3 }] }], fx: 'bite' },
       { name: 'Snapdragon', cost: { L: 4, C: 3 }, does: [{ hit: 11, times: 2, each: [{ heal: 5 }] }], fx: 'snap' },
     ],
-    evolve: [{ always: [{ more: 'times', by: 1 }] }, { always: [{ more: 'heal', by: 6 }] }],
+    evolve: [{ always: [{ more: 'times', by: 1 }] }, { always: [{ more: 'heal', by: 5 }] }],
   },
   beatkin: {
     names: ['Beatkin', 'Grooveti', 'Decibeast'],
