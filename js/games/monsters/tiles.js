@@ -7,6 +7,7 @@ const ARROWS = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -W, ArrowDown: W };
 const FALL = 'cubic-bezier(.45,.05,.75,.6)';
 const CLEAR = 0.6; // of a cell. Every swap counts, so only a clear move onto the neighbour is one
 const TAP = 0.22;  // as little as this is a tap, not a drag
+const GAP = '.';   // where no gem is, in the text of a board
 const at = (i, dy = 0) => `translate(${(i % W) * 100}%, ${(Math.floor(i / W) + dy) * 100}%)`;
 /** A gem of cell i, moved by so many cells, turned and scaled about its own middle. `scale` would do that about the corner of the board. */
 const posed = (i, { x = 0, y = 0, turn = 0, size = 1, wide = size } = {}) => `${at(i)} translate(${x * 100}%, ${y * 100}%) rotate(${turn}deg) scale(${wide}, ${size})`;
@@ -109,6 +110,7 @@ export function createTiles({ sheet, pace, canPlay, onSwap }) {
   // ---------------------------------------------------------------- animations
 
   async function swap(a, b, text, slow = false) {
+    if (!tiles[a] || !tiles[b]) return paint(text); // no rules have a gap there
     const pair = [tiles[a], tiles[b]], ms = slow ? 300 : pair.every((t) => t.node.style.translate) ? 60 : 170; // a drag has already put them there
     [tiles[a], tiles[b]] = [tiles[b], tiles[a]];
     shown = text;
@@ -131,8 +133,9 @@ export function createTiles({ sheet, pace, canPlay, onSwap }) {
   /** Marks cells for a moment, so that everybody sees what is about to go. */
   const mark = (cells, kind, on = true) => { for (const i of cells) tiles[i]?.node.classList.toggle(`is-${kind}`, on); };
 
-  /** These gems leave the board. `how(i)`: { ms, delay, easing, way }, where every step of the way is { x, y, turn, size, opacity, offset }. */
+  /** These gems leave the board. `how(i)`: { ms, delay, easing, way }, where every step of the way is { x, y, turn, size, opacity, offset }. Until others fall there are gaps in `shown` as well. */
   function burst(cells, how = () => POP) {
+    shown = [...shown].map((char, i) => (cells.includes(i) ? GAP : char)).join('');
     for (const i of cells) {
       const gone = tiles[i]?.node;
       if (!gone) continue;

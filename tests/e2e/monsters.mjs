@@ -7,12 +7,12 @@ import { startServer } from '../../dev/serve.mjs';
 import { onlyNamed } from './named.mjs';
 import { allCards, arenaCard, berryCard, bonuses, evolveCard, growCards, hasLine, lastCard, moveCard, moveLine, nextLine, powerLines, specialOf, startLine, stingOf } from '../../js/games/monsters/about.js';
 import { ARENAS, ARENA_IDS } from '../../js/games/monsters/arenas.js';
-import { GEMS, PAIRS, decode, encode, matches, matching, newBoard, swapped, swaps } from '../../js/games/monsters/board.js';
+import { CELLS, GEMS, PAIRS, W, decode, encode, matches, matching, newBoard, swapped, swaps } from '../../js/games/monsters/board.js';
 import { shown } from '../../js/games/monsters/bot.js';
 import { MAX_BURN, attacks, kindOf } from '../../js/games/monsters/effects.js';
 import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, HEALTH, LARGE, START_SWAPS, STATUS, SWAPS, USES, canFire, canGrow, grown, matchesLeft, picksMade, reduce, setup, surplus } from '../../js/games/monsters/logic.js';
 import { IDS, LAST_FORM, ROSTER, askOf, effectsOf, everyOf, movesOf } from '../../js/games/monsters/roster.js';
-import { iceCard, shieldCard, signCard, signsOf } from '../../js/games/monsters/signs.js';
+import { iceCard, pastCard, shieldCard, signCard, signsOf } from '../../js/games/monsters/signs.js';
 import { beatsOf } from '../../js/games/monsters/strikes.js';
 
 const PORT = Number(process.env.MONSTERS_PORT ?? 5114);
@@ -49,7 +49,7 @@ const prepare = (speed) => {
       Storage.prototype.setItem = function (key, text) { if (String(key).startsWith('mp:room:')) Object.assign(Storage.prototype, { getItem, setItem }); setItem.call(this, key, text); };
     }
   } catch { /* no storage, no match */ }
-  const seen = (s) => ({ board: s.board, swaps: s.swaps, less: s.less, turn: s.turn, turns: s.turns, fresh: s.fresh, overtime: s.overtime, frost: s.frost, players: s.players.map(({ past, gained, ...p }) => p) }); // these two are only for later turns
+  const seen = (s) => ({ board: s.board, swaps: s.swaps, less: s.less, turn: s.turn, turns: s.turns, fresh: s.fresh, frost: s.frost, players: s.players.map(({ gained, ...p }) => p) }); // that one is only for a move of its own
   const wait = setInterval(() => {
     if (!window.__mp) return;
     clearInterval(wait);
@@ -108,6 +108,16 @@ const free = (seat) => seat.waitForFunction(() => document.querySelector('.g-mon
 /** And no sign or coin is on its way to its place any more: one can already play on while it flies. */
 const awake = async (seat) => { await free(seat); await seat.waitForFunction(() => !document.querySelector('.g-monsters .is-coming'), null, { timeout: 5000 }); };
 const settled = (g) => Promise.all(g.seats.map(awake));
+/** From now on the page is as slow as it really is, and measures by its own clock how long the next action keeps it busy: from the press until the next one counts. Playwright only looks every half second whether something is over. */
+const clock = (seat) => seat.evaluate((root) => {
+  const game = document.querySelector(root);
+  let from = 0;
+  Object.assign(window.__mp, { speed: 1, busy: 0 });
+  window.__mp.clock?.disconnect();
+  window.__mp.clock = new MutationObserver(() => { if (game.dataset.awake !== 'true') from ||= performance.now(); else if (from) { window.__mp.busy = performance.now() - from; from = 0; } });
+  window.__mp.clock.observe(game, { attributes: true, attributeFilter: ['data-awake'] });
+}, ROOT);
+const busy = (seat) => seat.evaluate(() => Math.round(window.__mp.busy));
 /** How often a sound was asked for so far, once it has been quiet for a moment. */
 async function heard(seat) {
   for (let last = -1; ; await pause(400)) {
@@ -208,14 +218,14 @@ async function compare(g, s) {
       };
       const coins = all('.mm-coin', q('swaps')), isSeen = (n) => { const { display, visibility } = getComputedStyle(n); return display !== 'none' && visibility === 'visible'; };
       /** What a move asks for: its gems, filled (F) or not (Fo), and what it gives for them. Then a number, if it takes all there is, or one for each colour, if those are more than anybody counts. And its price in health. */
-      const price = (n) => [all('.mm-marks > i use', n).map((x) => x.getAttribute('href').split('-').at(-1)).join(' '), all('.mm-marks > b', n).map((x) => x.textContent).join(' '), n.querySelector('.mm-blood')?.textContent ?? ''];
+      const price = (n) => [all('.mm-marks > i use', n).map((x) => x.getAttribute('href').split('-').at(-1)).join(' '), all('.mm-marks > b', n).map((x) => x.textContent).join(' '), n.querySelector('.mm-marks > .mm-blood')?.textContent ?? ''];
       const moves = (f) => ['', 'enemy-'].map((side) => [0, 1].map((m) => [0, 1].map((k) => f(q(`${side}move-${m}-${k}`)))));
       const ice = q('ice'), who = all('.mm-side.is-mine .mm-mon, .mm-side.is-theirs .mm-mon');
       return {
         board: all('[data-cell]').sort((a, b) => a.dataset.cell - b.dataset.cell).map((n) => { const ice = n.querySelector('.is-ice:not(.is-melting)'); return ice && getComputedStyle(ice).display !== 'none' ? n.dataset.gem.toLowerCase() : n.dataset.gem; }).join(''), gems: all('.mm-gem').length, hot: all('.mm-gem .is-hot').length,
         hp: sides((side) => Number(q(`hp-${side}`).textContent)), shield: sides((side) => q(`shield-${side}`).textContent), bars: sides(bar), forms: who.map((n) => `${n.dataset.monster} ${n.dataset.form}`), turn: [...q('turn').children].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent).join(''),
         stock: sides((side) => [0, 1].map((m) => heaps(`stock-${side}-${m}`))), berries: sides((side) => heaps(`berries-${side}`)), prices: moves(price),
-        words: moves((n) => n.querySelector('.mm-move__words').textContent), says: moves((n) => n.getAttribute('aria-label')), uses: moves((n) => [Number(n.dataset.uses), all('.mm-uses > i:not(.is-used)', n).length, all('.mm-uses > i', n).length]),
+        words: moves((n) => n.querySelector('.mm-move__words').textContent), says: moves((n) => n.getAttribute('aria-label')), bloods: moves((n) => all('.mm-blood', n).filter((x) => x.getClientRects().length).map((x) => `${x.querySelector('svg') ? 'a heart ' : ''}${x.textContent}`)), uses: moves((n) => [Number(n.dataset.uses), all('.mm-uses > i:not(.is-used)', n).length, all('.mm-uses > i', n).length]),
         costs: moves((n) => (n.querySelector('.mm-sting').hidden ? 0 : Number(n.querySelector('.mm-sting').textContent.replace('−', '')))), stopped: moves((n) => !n.querySelector('.mm-tag').hidden),
         coins: [Number(q('swaps').dataset.n), coins.filter((n) => n.classList.contains('is-left') && getComputedStyle(n.querySelector('.mm-coin__on')).visibility === 'visible').length, coins.filter((n) => n.classList.contains('is-held') && getComputedStyle(n.querySelector('.mm-coin__held')).visibility === 'visible').length, coins.length, q('swaps').textContent, q('swaps').getAttribute('aria-label')],
         arena: [root.dataset.arena, all(':scope > span', q('power')).map((n) => [...n.children].map((x) => x.textContent || (x.querySelector('svg') ? 'a sign' : 'nothing')).join(' ')), q('arena').getAttribute('aria-label')],
@@ -247,7 +257,8 @@ async function compare(g, s) {
         return [all ? own : [...gems, ...many(get, (g) => g)].join(' ').replaceAll('*', 'R'), all ? (has < need ? numbers : String(has)) : long ? numbers : '', health ? `−${health}` : ''];
       }), 'the prices are as full as the stock allows');
       assert.deepEqual(seen.words, moves((mon, k, seat) => moveLine(mon, k, s, seat)), 'every move says what it would do now');
-      assert.deepEqual(seen.says, moves((mon, k, seat) => `${movesOf(mon)[k].name}: ${moveLine(mon, k, s, seat)}${mon.fired[k] && mon.fired[k] < USES ? `. Used ${mon.fired[k]} of ${USES} this turn` : ''}`), 'and so for somebody who listens');
+      assert.deepEqual(seen.bloods, moves((mon, k) => { const { health } = askOf(mon, k); return health ? [`a heart −${health}`] : []; }), 'a price in health stands there once, and it can be seen');
+      assert.deepEqual(seen.says, moves((mon, k, seat) => `${movesOf(mon)[k].name}: ${moveLine(mon, k, s, seat)}${askOf(mon, k).health ? `. Costs ${askOf(mon, k).health} health` : ''}${mon.fired[k] && mon.fired[k] < USES ? `. Used ${mon.fired[k]} of ${USES} this turn` : ''}`), 'and so for somebody who listens');
       assert.deepEqual(seen.uses, moves((mon, k) => [USES - mon.fired[k], USES - mon.fired[k], USES]), 'a light for every use that is left');
       assert.deepEqual(seen.costs, moves((mon, k, seat) => stingOf(mon, k, s, seat)), 'what the spikes of the other side cost');
       assert.deepEqual(seen.stopped, moves((mon, k, seat) => { const { bridge } = s.players[1 - seat]; return attacks(effectsOf(mon, k)) && (s.turn === seat ? bridge === 1 : bridge > 0); }), 'the bridge is up');
@@ -265,7 +276,7 @@ async function compare(g, s) {
       assert.deepEqual(seen.thin, s.thin, 'the ice that melts as this turn ends');
       assert.equal(seen.next, s.turn === me && (!s.swaps || (left === 0 && s.frost !== me)), 'the button for the end of the turn calls when nothing else is left');
     }
-    const APART = ['held', 'double', 'zaps'], COUNTS = ['burn', 'hot', 'spikes', 'sparks', 'next', 'rage'], byKey = ([a], [b]) => (a < b ? -1 : 1); // the first ones are shown where they act; the others have their number beside them
+    const APART = ['held', 'double', 'zaps'], COUNTS = ['burn', 'hot', 'spikes', 'ticks', 'sparks', 'next', 'rage'], byKey = ([a], [b]) => (a < b ? -1 : 1); // the first ones are shown where they act; the others have their number beside them
     assert.deepEqual(seen.running.map((list) => list.sort(byKey)), every.map((p) => STATUS.filter((k) => p[k] && !APART.includes(k) && !(k === 'grows' && p.burn)).map((k) => [k, signCard(k, p[k], { mine: true }).title, COUNTS.includes(k) ? p[k] : 0]).sort(byKey)), 'everything that is running');
     assert.deepEqual(seen.thorns, every.map((p) => Math.min(14, p.spikes)), 'spikes on the health bar');
     assert.deepEqual(seen.frozen, [2 * mine.held, 2 * theirs.held], 'on both monsters');
@@ -687,30 +698,45 @@ const parts = {
     /** How long the screen of the host is busy with it. `meanwhile` happens as soon as the scene is there. */
     const lasts = async (action, meanwhile) => {
       await settled(g);
-      const from = Date.now(), done = play(g, s, action);
+      await clock(host);
+      const done = play(g, s, action);
       if (meanwhile) { await host.waitForSelector(`${ROOT} .mm-bloom.is-last`); await pause(300); await meanwhile(); }
       s = await done;
       await free(host);
-      return Date.now() - from;
+      return busy(host);
     };
-    const brings = nextLine({ id: grows, evolved: 1 });
-    await at0(form(0));
-    const first = await lasts({ type: 'evolve', m: 0 });
-    let words;
-    const second = await lasts({ type: 'evolve', m: 0 }, async () => { words = await host.waitForSelector(`${ROOT} .mm-bloom.is-new .mm-bloom__every`).then((n) => n.innerText()); });
-    assert.equal(words, brings, 'it says what that brings');
-    assert.deepEqual([s.players[0].team[0].evolved, s.last.steps[0].t], [LAST_FORM, 'evolve']);
-    assert.ok(second > first + 500, `${second} ms after ${first} ms`);
-    assert.ok(first < 3200 && second < 5000, `nobody waits long: ${first} ms and ${second} ms`); // about 2 s and 3.4 s on a computer that is not busy
-    await compare(g, s);
-    for (const [how, stop] of [['mouse', () => host.mouse.click(640, 700)], ['key', () => host.keyboard.press('Escape')]]) {
-      await at0(form(1));
-      const cut = await lasts({ type: 'evolve', m: 0 }, stop);
-      assert.ok(cut < second - 700, `${how}: ${cut} ms instead of ${second} ms`);
+    const brings = nextLine({ id: grows, evolved: 1 }), [short, long] = [2500, 4000]; // at most
+    let first = Infinity, second = Infinity, words;
+    for (let tries = 0; tries < 3 && (first > short || second > long); tries++) { // somebody else may need the computer in between
+      await at0(form(0));
+      first = Math.min(first, await lasts({ type: 'evolve', m: 0 }));
+      second = Math.min(second, await lasts({ type: 'evolve', m: 0 }, async () => { words = await host.waitForSelector(`${ROOT} .mm-bloom.is-new .mm-bloom__every`).then((n) => n.innerText()); }));
+      assert.equal(words, brings, 'it says what that brings');
+      assert.deepEqual([s.players[0].team[0].evolved, s.last.steps[0].t], [LAST_FORM, 'evolve']);
       await compare(g, s);
     }
+    assert.ok(second > first + 500, `${second} ms after ${first} ms`);
+    assert.ok(first <= short && second <= long, `nobody waits long: ${first} ms and ${second} ms`);
+    // The longest one takes every gem of the other side, out of heaps that could not be fuller.
+    for (const id of IDS.filter((x) => ROSTER[x].evolve[LAST_FORM - 1].once.some((e) => e.drain))) {
+      const full = ROSTER[id].gems.map((gem) => IDS.find((x) => x !== id && ROSTER[x].gems.join() === gem)).map((x) => [x, Object.fromEntries(Object.entries(ROSTER[x].full).map(([gem, n]) => [gem, 2 * n]))]);
+      let ms = Infinity;
+      for (let tries = 0; tries < 3 && ms > long; tries++) { await at0([[id, {}, 1], ['snipkin', {}]], full); ms = Math.min(ms, await lasts({ type: 'evolve', m: 0 })); await compare(g, s); }
+      assert.ok(s.last.steps.some((e) => e.t === 'drain' && e.lost.length === 2) && ms <= long, `${id} takes everything: ${ms} ms`);
+      t.note(`the longest, ${id}, ${ms} ms`);
+    }
+    for (const [how, stop] of [['mouse', () => host.mouse.click(640, 700)], ['key', () => host.keyboard.press('Escape')]]) {
+      const there = () => host.locator(`${ROOT} .mm-bloom`).count();
+      let cut = Infinity;
+      for (let tries = 0; tries < 3 && cut >= second - 700; tries++) { // on a busy computer it may be over before we are there
+        await at0(form(1));
+        cut = Math.min(cut, await lasts({ type: 'evolve', m: 0 }, async () => { const before = await there(); await stop(); if (before) assert.equal(await there(), 0, `${how}: the scene is over at once`); }));
+        await compare(g, s);
+      }
+      assert.ok(cut < second - 700, `${how}: ${cut} ms instead of ${second} ms`);
+    }
     let more = Infinity;
-    for (let tries = 0; tries < 3 && more >= 1000; tries++) { // somebody else may need the computer in between
+    for (let tries = 0; tries < 3 && more >= 1000; tries++) {
       const turns = [];
       for (const theirs of [form(0), form(LAST_FORM)]) { // the same turn begins without anything and with both of them
         await at0(form(0), theirs);
@@ -779,24 +805,21 @@ const parts = {
       'the same once more': [battle([mon('coilbit', 0, { fired: [0, 1] }), mon('beatkin')], foes, { turn: 0 }), fire(1)],
       'a first evolution': [battle([mon('coilbit'), mon('beatkin')], foes, { turn: 0 }, { berries: 9 }), evolve],
       'a second evolution': [battle([mon('coilbit', 1), mon('beatkin')], foes, { turn: 0 }, { berries: 9 }), evolve],
+      'a second evolution that takes everything': [battle([mon('inkpip', 1), mon('beatkin')], [mon('narlet'), mon('voidling')], { turn: 0 }, { berries: 9 }), evolve],
+      'a row that is eaten': [battle([mon('finlet'), mon('beatkin')], foes, { turn: 0, board: 'EWEBCEBBFBWWBFLFFCBCCFELEBFCFFCCFLFWWLWWEW' }), fire(1), (steps) => steps.every((e) => e.by !== 'match')],
+      'a storm of quills': [battle([mon('tockling'), mon('beatkin')], foes, { turn: 0 }, { spikes: 40 }), fire(1)],
+      'a swap that brings the other side spikes': [battle([mon('coilbit'), mon('beatkin')], [mon('tockling', LAST_FORM), mon('voidling')], { turn: 0, swaps: 2, board: LARGE_ONES[0][1] }, {}, { spikes: 3, ticks: TICKS }), { type: 'swap', a: LARGE_ONES[0][2], b: LARGE_ONES[0][3] }],
       'gifts and burn': [battle(foes, [mon('snipkin', 1), mon('tockling', 1)], { turn: 0 }, {}, { burn: 9, grows: 1, spikes: 3 }), { type: 'end' }],
     };
     for (const [name, [change, action, wanted = () => true]] of Object.entries(cases)) {
       let real = Infinity, says;
       for (let tries = 3; tries && !(real < says); tries--) { // a computer that is busy needs longer
         let s = await put(g, lucky(change, action, (steps) => wanted(steps) && (action.type !== 'end' || steps.every((e) => e.t !== 'clear'))));
-        await guest.evaluate((root) => {
-          const game = document.querySelector(root);
-          let from = 0;
-          Object.assign(window.__mp, { speed: 1, busy: 0 });
-          window.__mp.clock?.disconnect();
-          window.__mp.clock = new MutationObserver(() => { if (game.dataset.awake !== 'true') from ||= performance.now(); else if (from) { window.__mp.busy = performance.now() - from; from = 0; } });
-          window.__mp.clock.observe(game, { attributes: true, attributeFilter: ['data-awake'] });
-        }, ROOT);
+        await clock(guest);
         s = await play(g, s, action);
         await free(guest);
         const [e] = s.last.steps;
-        real = Math.min(real, Math.round(await guest.evaluate(() => window.__mp.busy)));
+        real = Math.min(real, await busy(guest));
         says = Math.round(shown(s.last, e.t === 'fire' && s.players[0].team[e.m].fired[e.k] > 1));
       }
       told.push(`${name} ${real} of ${says}`);
@@ -872,14 +895,13 @@ const parts = {
       for (const [k, [size, board, a, b]] of LARGE_ONES.entries()) {
         const seat = k >> 1, action = { type: 'swap', a, b }, slow = k === 1; // once as slow as it really is
         let ms = 0;
-        for (let tries = 0; tries < (slow ? 3 : 1) && (!tries || ms > 2500); tries++) { // again if the computer was busy with something else
+        for (let tries = 0; tries < (slow ? 3 : 1) && (!tries || ms > 2200); tries++) { // again if the computer was busy with something else
           s = await put(g, lucky(battle(teams[seat], teams[1 - seat], { turn: seat, swaps: 1, arena: id, board }, { hp: 120, berries: 3 }, { hp: 140, berries: 2, shield: 6 }), action, alone));
           await follow();
-          if (slow) await g.seats[seat].evaluate(() => { window.__mp.speed = 1; });
-          const from = Date.now();
+          if (slow) await clock(g.seats[seat]);
           s = await play(g, s, action);
           await free(g.seats[seat]);
-          ms = Math.min(ms || Infinity, Date.now() - from);
+          if (slow) ms = Math.min(ms || Infinity, await busy(g.seats[seat]));
         }
         if (slow) took.push(ms);
         const steps = s.last.steps.slice(1).filter((e) => e.why !== 'zap'); // Voltray has something to say to a large match, too
@@ -900,7 +922,7 @@ const parts = {
         await click(page, 'history');
       }
     }
-    assert.ok(Math.max(...took) < 3000, `a match of five takes ${took.join(', ')} ms`);
+    assert.ok(Math.max(...took) <= 2200, `a match of five takes ${took.join(', ')} ms`);
     t.note(`from the click until I can go on, with a match of five: ${ARENA_IDS.map((id, i) => `${id} ${took[i]} ms`).join(', ')}`);
   },
 
@@ -1315,7 +1337,7 @@ const parts = {
     const plenty = (id) => Object.fromEntries(Object.entries(ROSTER[id].full).map(([gem, n]) => [gem, 2 * n])), at = (i) => IDS[i % IDS.length];
     for (const [i, id] of IDS.entries()) for (const form of [0, LAST_FORM]) {
       const seat = (i + form) % 2, own = [[id, plenty(id), form], [at(i + 5), plenty(at(i + 5)), 1]], others = [[at(i + 9), plenty(at(i + 9)), 1], [at(i + 13), plenty(at(i + 13)), form]];
-      const me = { hp: 150, berries: EVOLVE_COST[0] + EVOLVE_COST[1], shield: 6, next: 2, sparks: form && 1, spikes: 2, past: [190, 180, 170, 160] }, foe = { hp: 200, berries: 4, shield: 9, burn: 5, grows: form && 1, hot: form, spikes: 3, bridge: i % 3 ? 0 : 1, stand: 25 };
+      const me = { hp: 150, berries: EVOLVE_COST[0] + EVOLVE_COST[1], shield: 6, next: 2, sparks: form && 1, spikes: 2 }, foe = { hp: 200, berries: 4, shield: 9, burn: 5, grows: form && 1, hot: form, spikes: 3, bridge: i % 3 ? 0 : 1, stand: 25 };
       let s = await put(g, battle(...(seat ? [others, own] : [own, others]), { turn: seat, swaps: 3, turns: 8 + seat, arena: ARENA_IDS[i % ARENA_IDS.length], fresh: 1, lastMove: { id: 'snaplet', k: 0, evolved: 1, used: 0, paid: { ...ROSTER.snaplet.moves[0].cost } } }, ...(seat ? [foe, me] : [me, foe])));
       const go = async (action, can) => { if (s.phase !== 'battle' || s.turn !== seat || !can) return; s = await play(g, s, action); did.add(`${id} ${JSON.stringify(action)}`); if (s.phase === 'battle') await compare(g, s); };
       for (const k of [0, 1]) await go({ type: 'fire', m: 0, k }, canFire(s, 0, k));
@@ -1350,7 +1372,7 @@ const parts = {
     s = await play(g, s, { type: 'evolve', m: 1 });
     while (s.turns === 9) s = await play(g, s, { type: 'end' });
     await compare(g, s);
-    assert.deepEqual([s.turn, s.overtime, await lit()], [0, 1, [USES, USES]]);
+    assert.deepEqual([s.turn, s.last.steps.find((e) => e.t === 'turn').again, await lit()], [0, true, [USES, USES]]);
     s = await play(g, s, fire);
     await compare(g, s);
     assert.deepEqual(await lit(), [USES - 1, USES - 1]);
@@ -1461,6 +1483,136 @@ const parts = {
     await compare(g, s);
   },
 
+  /**
+   * Quill Storm shoots spikes: they have left their number before the hit lands, and Encore shoots as many again without losing any. The last form gets some for every swap of the enemy, whether it
+   * matches or not, and both screens say for whom. With less motion as well.
+   */
+  async 'quills, and spikes for every swap'(t) {
+    const full = (id) => Object.fromEntries(Object.entries(ROSTER[id].full).map(([c, n]) => [c, 2 * n])), storm = { type: 'fire', m: 0, k: 1 }, had = 15, [, quiet, a, b] = LARGE_ONES[0], foes = [['coilbit', {}], ['finlet', {}]];
+    for (const [width, height, reducedMotion] of [[1280, 800, 'no-preference'], [390, 844, 'reduce']]) {
+      const touch = width < 1000, g = await pair(t, { width, height, touch, query: '&seed=2', speed: 6, reducedMotion }), swapping = touch ? 'swipe' : 'drag';
+      g.name = 'Maximiliana-Bern';
+      await skip(g, bot(3), (x) => x.phase === 'battle');
+      /** Writes down what the health and the spikes of both players become from now on, every large word and every line of news. */
+      const watching = () => Promise.all(g.seats.map((page) => page.evaluate(() => {
+        const root = document.querySelector('.g-monsters'), q = (x) => root.querySelector(x), came = window.__told = [], follow = (name, node, read) => { let was = read(); new MutationObserver(() => { const now = read(); if (now !== was) came.push(`${name} ${was = now}`); }).observe(node, { childList: true, characterData: true, subtree: true }); };
+        for (const side of ['mine', 'theirs']) { follow(`health ${side}`, q(`[data-testid="hp-${side}"]`), () => q(`[data-testid="hp-${side}"]`).textContent); follow(`spikes ${side}`, q(`.mm-hud.is-${side}`), () => q(`.mm-hud.is-${side} .mm-chip.is-spikes`)?.textContent ?? '0'); }
+        follow('news', q('.mm-news'), () => q('.mm-news').textContent);
+        new MutationObserver((list) => { for (const { addedNodes } of list) for (const n of addedNodes) came.push(`large ${n.textContent}`); }).observe(q('.mm-pops'), { childList: true });
+      })));
+      const told = async () => { await settled(g); return Promise.all(g.seats.map((page) => page.evaluate(() => window.__told))); }, sides = (seat) => (seat ? ['theirs', 'mine'] : ['mine', 'theirs']); // for either page: [whose spikes these are, the other one]
+
+      // With spikes, and once more by Encore. The number goes down in steps, and only then the enemy is hit.
+      let s = await put(g, battle([['tockling', full('tockling'), 1], ['beatkin', full('beatkin')]], foes, { turn: 0, swaps: 2, board: quiet }, { spikes: had, berries: EVOLVE_COST[1] }, { hp: 200, max: 210 }));
+      await watching();
+      s = await play(g, s, storm);
+      const { n: shot, spikes: left } = s.last.steps.find((e) => e.t === 'shoot'), { n: hurt } = s.last.steps.find((e) => e.t === 'hit');
+      assert.ok(shot > 0 && left === had - shot, `${shot} of ${had}`);
+      for (const [seat, list] of (await told()).entries()) {
+        const [own, foe] = sides(seat), gone = list.indexOf(`spikes ${own} ${left || 0}`), hit = list.findIndex((x) => x.startsWith(`health ${foe}`)), what = `${reducedMotion}, seat ${seat}: ${list.join(', ')}`;
+        assert.ok(gone >= 0 && hit > gone, what);
+        assert.ok(list.includes(`large −${shot}`) && list.some((x) => x.startsWith(`large −${hurt}`)), what);
+        assert.equal(list[hit], `health ${foe} ${200 - hurt}`, what);
+      }
+      await compare(g, s);
+      await watching();
+      s = await play(g, s, { type: 'fire', m: 1, k: 1 });
+      assert.deepEqual([s.last.steps.find((e) => e.t === 'echo').shot, s.last.steps.some((e) => e.t === 'shoot'), s.players[0].spikes], [shot, false, left], 'Encore shoots as many, and none of them is lost');
+      for (const [seat, list] of (await told()).entries()) assert.ok(!list.some((x) => x.startsWith('spikes')) && list.some((x) => x.startsWith(`health ${sides(seat)[1]}`)), list.join(', '));
+      await compare(g, s);
+
+      // The last form. Both are told what it does, and for whom.
+      await watching();
+      s = await play(g, s, { type: 'evolve', m: 0 });
+      assert.equal(s.players[0].ticks, TICKS);
+      for (const [seat, list] of (await told()).entries()) assert.ok(list.includes(`large ${seat ? 'Your swaps give them' : 'Their swaps give you'} spikes`), `${reducedMotion}, seat ${seat}: ${list.join(', ')}`);
+      await compare(g, s);
+      // My own swap brings nothing. Both of the enemy do, the one that matches nothing as well.
+      s = await play(g, s, { type: 'swap', a, b }, swapping);
+      assert.ok(s.last.steps.every((e) => e.from !== 'swap'));
+      if (s.turn === 0) s = await play(g, s, { type: 'end' });
+      for (const large of [true, false]) {
+        s = await put(g, (x) => Object.assign(x, { board: quiet, swaps: 2, frost: null, thin: [] }));
+        const cells = decode(quiet), before = s.players[0].spikes, [from, to] = large ? [a, b] : swaps(cells).find((x) => !matching(cells).some((y) => String(y) === String(x)));
+        await watching();
+        s = await play(g, s, { type: 'swap', a: from, b: to }, swapping);
+        assert.deepEqual([s.last.steps.some((e) => e.t === 'clear'), s.players[0].spikes], [large, before + TICKS]);
+        for (const [seat, list] of (await told()).entries()) {
+          const [own] = sides(seat), what = `${reducedMotion}, seat ${seat}: ${list.join(', ')}`;
+          for (const x of [`spikes ${own} ${before + TICKS}`, `large +${TICKS}`, `news ${ROSTER.tockling.names[LAST_FORM]}: +${TICKS} ${TICKS > 1 ? 'spikes' : 'spike'}`]) assert.ok(list.includes(x), `"${x}" is missing for ${what}`);
+        }
+        await compare(g, s);
+      }
+      // The past turns say it as well: how many it was, with the dot of whoever got them.
+      const { ticks } = s.log.at(-1);
+      for (const [seat, page] of g.seats.entries()) {
+        await click(page, 'history');
+        const own = page.locator(`${ROOT} .mm-turn-of:first-child .mm-given`);
+        assert.equal(await own.innerText(), `+${ticks}`);
+        assert.equal(await own.locator(`.mm-dot.is-${sides(seat)[0]}`).count(), 1);
+        if (!touch) await hover(page, `${ROOT} .mm-turn-of:first-child .mm-given`, pastCard('given', ticks).title);
+        await snap(page, `quills-past-${width}-${seat}`);
+        await click(page, 'history');
+      }
+    }
+  },
+
+  /** The bite of a wave. The rows have left the board before it lands, their water larger than the rest, and nothing of them comes to a stock. What falls after them counts as always. */
+  async 'a row that is eaten'(t) {
+    const bite = { type: 'fire', m: 0, k: 1 }, full = (id) => Object.fromEntries(Object.entries(ROSTER[id].full).map(([c, n]) => [c, 2 * n])), foes = [['coilbit', {}], ['twigator', {}]];
+    const upper = 'EWEBCEBBFBWWBFLFFCBCCFELEBFC', lower = { none: 'FFCCFLFELBCEBE', one: 'FFCCFLFELWCEBE', five: 'FFCCFLFWWLWWEW', ten: 'WWFWWLWWWLWWEW', frozen: 'FFCcFLFwLWCeWE' }, alone = (steps) => steps.every((e) => e.by !== 'match'), LAST_BITE = 1;
+    for (const [width, height, reducedMotion] of [[1280, 800, 'no-preference'], [390, 844, 'reduce']]) {
+      const g = await pair(t, { width, height, touch: width < 1000, query: '&seed=2', speed: 6, reducedMotion }), calm = reducedMotion === 'reduce';
+      await skip(g, bot(3), (x) => x.phase === 'battle');
+      /** Writes down which gems lie on the board at the moment the enemy is hit, how they are marked, and how many gems are on their way to a heap at most. */
+      const watching = () => Promise.all(g.seats.map((page, seat) => page.evaluate((hp) => {
+        const root = document.querySelector('.g-monsters'), node = root.querySelector(hp), was = node.textContent, seen = window.__bite = { came: 0 };
+        new MutationObserver((_, eye) => { if (node.textContent === was) return; eye.disconnect(); seen.gems = [...root.querySelectorAll('.mm-gem[data-cell]')].map((n) => [Number(n.dataset.cell), n.classList.contains('is-match') ? 'counts' : n.classList.contains('is-gone') ? 'goes' : 'stays']); }).observe(node, { childList: true, characterData: true, subtree: true });
+        new MutationObserver(() => { seen.came = Math.max(seen.came, root.querySelectorAll('.mm-pile .is-coming').length); }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      }, `[data-testid="hp-${seat ? 'mine' : 'theirs'}"]`)));
+      /** Both have seen that, and the board is right again. `before`: the board it was. */
+      const eaten = async (s, before, low, what) => {
+        await settled(g);
+        for (const [seat, page] of g.seats.entries()) {
+          const { gems, came } = await page.evaluate(() => window.__bite), rows = CELLS - low * W, says = `${what}, ${width}×${height}, ${reducedMotion}, seat ${seat}`;
+          assert.deepEqual(gems.filter(([i]) => i < rows).map(([, x]) => x), Array(rows).fill('stays'), `${says}: all others are where they were`);
+          assert.deepEqual(gems.filter(([i]) => i >= rows).sort(([a], [b]) => a - b), calm ? [...before].slice(rows).map((char, i) => [rows + i, char.toUpperCase() === 'W' ? 'counts' : 'goes']) : [], `${says}: the rows have gone into the bite`);
+          if (alone(s.last.steps)) assert.equal(came, 0, `${says}: nothing of them flies to a heap`);
+          assert.equal(await page.locator(`${ROOT} .mm-gem.is-match, ${ROOT} .mm-gem.is-gone`).count(), 0, `${says}: no mark stays behind`);
+        }
+        await compare(g, s);
+      };
+      for (const [name, rows] of Object.entries(lower)) {
+        const form = name === 'ten' || name === 'frozen' ? LAST_FORM : 1, { low } = effectsOf({ id: 'finlet', evolved: form }, 1).find((e) => e.eat), board = upper + rows;
+        let s = await put(g, lucky(battle([['finlet', full('finlet'), form], ['beatkin', full('beatkin')]], foes, { turn: 0, swaps: 2, board, frost: name === 'frozen' ? 0 : null }, {}, { hp: 200, max: 210 }), bite, alone));
+        await watching();
+        s = await play(g, s, bite);
+        await eaten(s, board, low, name);
+        const [mon] = s.players[0].team, price = askOf(mon, 1).pay.W;
+        assert.equal(mon.charge.W, full('finlet').W - price, `${name}: the monster has paid, and got nothing for its own water`);
+        if (name !== 'five') continue; // more of them never lie in one row: three side by side would match
+        // Encore eats what is there now, whoever has bitten first.
+        const { board: next } = s;
+        await watching();
+        s = await play(g, s, { type: 'fire', m: 1, k: 1 });
+        assert.ok(s.last.steps.some((e) => e.by === 'eaten'), 'Encore bites as well');
+        await eaten(s, next, effectsOf({ id: 'finlet', evolved: s.last.steps.find((e) => e.t === 'echo').evolved }, 1).find((e) => e.eat).low, 'Encore');
+      }
+      // Matches that follow charge as always, and those of four or more wake the arena.
+      const chain = lucky(battle([['finlet', full('finlet'), LAST_FORM], ['beatkin', {}]], foes, { turn: 0, swaps: 2, board: upper + lower.ten }, {}, { hp: 200, max: 210 }), bite, (steps) => steps.some((e) => e.by === 'match' && e.groups.some(([, at]) => at.length >= LARGE)));
+      let s = await put(g, chain);
+      await watching();
+      s = await play(g, s, bite);
+      await eaten(s, upper + lower.ten, 2, 'a large match after it');
+      // The match ends with the bite: there is no step for the rows, but they go all the same, and lie there again once it is over.
+      s = await put(g, battle([['finlet', full('finlet'), 1], ['beatkin', {}]], foes, { turn: 0, swaps: 2, board: upper + lower.one }, {}, { hp: LAST_BITE, max: 210 }));
+      await watching();
+      s = await play(g, s, bite);
+      assert.deepEqual([s.phase, s.board, s.last.steps.some((e) => e.t === 'clear')], ['over', upper + lower.one, false]);
+      await eaten(s, upper + lower.one, 1, 'the last bite');
+    }
+  },
+
   /** Nothing up to a lot of everything, on every screen, in the real page: all of it can be seen, and nothing lies on anything else. */
   async 'small and big piles at every size'(t) {
     const g = await pair(t, { width: 1280, height: 800, query: '&seed=2', speed: 40 });
@@ -1498,7 +1650,7 @@ const parts = {
     for (let i = 0; i < IDS.length; i += 6) {
       const offer = IDS.slice(i, i + 6);
       await put(g, (s) => { s.offer = offer; });
-      for (const [width, height, ...least] of [...SCREENS, ...SQUARE]) {
+      for (const [width, height, ...least] of [...SCREENS, [360, 592], [375, 619], ...SQUARE]) { // a small phone as well, with the bars of its browser
         await page.setViewportSize({ width, height });
         wrong.push(...(await page.evaluate(layout, least)).map((x) => `${offer.join(', ')} at ${width}×${height}: ${x}`));
       }
@@ -1694,11 +1846,11 @@ const parts = {
 function battle(mine, theirs, change = {}, me = {}, foe = {}) {
   return (s) => {
     const [plain] = setup({ seed: 'plain', options: {} }).players; // whatever belongs to a player, as it is before anything has happened
-    Object.assign(s, { turns: 9, lastMove: null, board: s.board.toUpperCase(), fresh: 0, overtime: 0, less: 0, frost: null, thin: [] }, change);
+    Object.assign(s, { turns: 9, lastMove: null, board: s.board.toUpperCase(), fresh: 0, less: 0, frost: null, thin: [] }, change);
     s.players = [[mine, me], [theirs, foe]].map(([team, p]) => {
       const lasting = {}; // some moves have a part that is there from the start
       for (const [id] of team) for (const { does } of ROSTER[id].moves) for (const e of does) if (e.from) lasting[kindOf(e)] = (lasting[kindOf(e)] ?? 0) + e.from;
-      return { ...plain, past: [plain.max], ...lasting, ...p, team: team.map(([id, charge, evolved = 0, more = {}]) => ({ id, evolved, used: 0, warm: 0, fired: [0, 0], charge: { ...Object.fromEntries(ROSTER[id].gems.map((g) => [g, 0])), ...charge }, ...more })) };
+      return { ...plain, ...lasting, ...p, team: team.map(([id, charge, evolved = 0, more = {}]) => ({ id, evolved, used: 0, warm: 0, fired: [0, 0], charge: { ...Object.fromEntries(ROSTER[id].gems.map((g) => [g, 0])), ...charge }, ...more })) };
     });
   };
 }
@@ -1708,6 +1860,8 @@ const lucky = (change, action, test) => (s) => { change(s); for (let i = 0; !tes
 const alone = (steps) => !!steps.at(-1).arena && steps.filter((e) => e.t === 'power').length < 2;
 /** Boards without a match, and the one swap that makes a large one: in the middle, at the bottom, and standing at either side. [how many gems, the board, from, to] */
 const LARGE_ONES = [[4, 'FWEECBFCECBFWBBFWLECBWLLELFWECBFWFEFWBECBF', 17, 24], [5, 'FWEECBFCECBFWBBFWEECBWFECBFWECBLWBEFLLWLLF', 31, 38], [4, 'LWEECBFLECBFWCBLWEECBLFECBFWECBFWBEFWWECBF', 15, 14], [5, 'LLBCEFLBBFLWFLCFCCFLELEEFBWLBEEWFCLWCBFEBF', 19, 20]];
+/** How many spikes a swap gives to the enemy, once that one has the last form of the owl. */
+const { ticks: TICKS } = ROSTER.tockling.evolve[LAST_FORM - 1].once.find((e) => e.ticks);
 /** Another one, where a swap matches so many berries and nothing else. */
 function berryMatch(n) {
   const random = chance(n);
@@ -1720,7 +1874,8 @@ function berryMatch(n) {
 const iced = (board, cells = [...board].map((_, i) => i)) => [...board].map((g, i) => (cells.includes(i) ? g.toLowerCase() : g)).join('');
 /**
  * From nothing at all to more than anybody ever has; swaps 0, 1, 2 and 8, and places held by anchors; a shield of 0, 2, 15 and 114, with full and with low health; the longest signs that arenas
- * have, once beside the longest name and double gems; monsters that have their last form, so that berries heal; everything that can run at the same time; ice; and moves that are used up.
+ * have, once beside the longest name and double gems; monsters that have their last form, so that berries heal; everything that can run at the same time; ice; moves that are used up; moves
+ * that cost health, once for their price and once for running into spikes; and the longest prices beside spikes and a bridge.
  */
 const SCENES = {
   'small-2-swaps': battle([['cinderpaw', { F: 5 }], ['voltray', { W: 4, E: 1 }]], [['voidling', { C: 3 }], ['snaplet', {}]], { turn: 0, swaps: 2, turns: 3, arena: 'castle', fresh: 1 }, { hp: 132, max: 132, berries: 1 }, { shield: 2 }),
@@ -1731,10 +1886,12 @@ const SCENES = {
   'last-forms': battle([['tockling', { C: 9 }, 2], ['kilnling', { F: 4, L: 2 }, 2]], [['prismite', { F: 1, W: 2, L: 3, E: 2, C: 1 }, 2], ['narlet', { W: 7 }, 2]], { turn: 0, swaps: 3, turns: 24, arena: 'aurora' }, { hp: 64, next: 12, rage: 4, burn: 7, spikes: 6 }, { hp: 101, shield: 12, next: 4, slow: 1, rage: 3, firm: 1 }),
   'everything-runs': battle([['kilnling', { F: 6, L: 2 }, 2], ['tockling', { C: 9 }, 2]], [['embercrow', { F: 4, C: 3 }, 2], ['narlet', { W: 7 }, 2]], { turn: 0, swaps: 2, turns: 26, arena: 'castle', frost: 1, board: iced(LARGE_ONES[0][1], [0, 1, 2, 9, 16, 17, 18, 30, 31, 41]) }, { hp: 98, burn: MAX_BURN, grows: 1, hot: 2, held: 2, spikes: 16, next: 112, rage: 15, again: 1, shield: 114 }, { hp: 120, burn: 21, firm: 1, spikes: 4, berries: 3, slow: 2, bridge: 1 }),
   'used-up': battle([['nebkit', { E: 14, C: 9 }, 1, { fired: [USES, 1], used: 9, warm: 1 }], ['sporling', { L: 9 }, 2, { fired: [1, USES] }]], [['fusling', { F: 8, E: 9 }, 1], ['voltray', { E: 9, W: 5 }, 2]], { turn: 0, swaps: 2, turns: 14, arena: 'lava', frost: 0, board: iced(LARGE_ONES[0][1]) }, { hp: 58, berries: 5, matched: 7 }, { hp: 140, zaps: 12, burn: 3, sparks: 1, spikes: 2, bridge: 2 }),
+  'costs-health': battle([['fusling', { F: 5, E: 8 }, 1], ['tockling', { C: 14 }, 2]], [['fusling', { F: 14, E: 12 }, 2], ['tockling', { C: 3 }, 1]], { turn: 0, swaps: 2, turns: 19, arena: 'swamp' }, { hp: 61, berries: 4, spikes: 14, ticks: TICKS }, { hp: 33, max: 240, berries: 12, spikes: 28, ticks: TICKS, rage: 2 }),
+  'spikes-and-bridge': battle([['inkpip', { W: 12, C: 7 }, 1], ['nebkit', { E: 5, C: 12 }, 2, { used: 9, warm: 1 }]], [['voidling', { C: 24 }, 2], ['fusling', { F: 7, E: 6 }, 2]], { turn: 0, swaps: 1, turns: 22, arena: 'crystals' }, { hp: 104, berries: 5, spikes: 23, bridge: 1 }, { hp: 88, berries: 2, spikes: 23, bridge: 1 }),
 };
 
 /** Windows, with 48px of the height for the bar on top. */
-const SCREENS = [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [820, 1180], [716, 851], [390, 844], [390, 797], [360, 740], [360, 640], [844, 390], [667, 375]];
+const SCREENS = [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [820, 1180], [768, 1024], [716, 851], [390, 844], [390, 797], [360, 740], [360, 640], [844, 390], [667, 375], [640, 360]];
 /** The game has areas about as wide as high beside an open chat, or low ones: the board has to stay the main thing in them. With how large a gem and a button are at least. */
 const SQUARE = [[740, 700, 40, 40], [784, 700, 40, 40], [784, 768, 40, 40], [768, 684, 40, 40], [920, 820, 40, 40], [1000, 896, 40, 40], [700, 840, 40, 40], [640, 800, 40, 40], [560, 700, 40, 40], [640, 600, 40, 40], [560, 528, 35, 40], [830, 528, 40, 40], [1100, 528, 40, 40]];
 
@@ -1770,7 +1927,7 @@ async function layout([gem = 36, button = 34] = []) {
   if (document.documentElement.scrollHeight > innerHeight + 1 || document.documentElement.scrollWidth > innerWidth + 1) wrong.push('the page scrolls');
   for (const n of all('.mm-move__name, .mm-mon__name, .mm-plate[data-side="mine"], .mm-plate[data-side="mine"] .mm-plate__who, .mm-history, .mm-act')) if (n.scrollWidth > n.clientWidth + 1) wrong.push(`${name(n)} is cut off`);
   const needs = (n) => { const edge = [...n.querySelectorAll('.mm-uses, .mm-chains')]; for (const x of edge) x.style.setProperty('display', 'none'); const own = [n.scrollWidth, n.scrollHeight]; for (const x of edge) x.style.removeProperty('display'); return own; }; // the lights stand on the edge of a move on purpose, and the chains on that of the board
-  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__words, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-power, .mm-power > span, .mm-more, .mm-venue, .mm-venue__text, .mm-venue__line, .mm-each, .mm-slot, .mm-uses > i, .mm-meter, .mm-streak, .mm-sting:not([hidden]), .mm-tag:not([hidden]), .mm-blood, .mm-rank, [data-testid="result"]')) {
+  for (const n of all('.mm-card, .mm-card__name, .mm-row, .mm-mon__name, .mm-move, .mm-move__does, .mm-marks, .mm-evolve, .mm-hp, .mm-hp__text, .mm-hp__shield:not(.is-none), .mm-battle .mm-chip, .mm-board, .mm-tray, .mm-coin, .mm-pile, .mm-pile__n, .mm-pile > i, .mm-end, .mm-plate, .mm-news, .mm-night, .mm-place, .mm-power, .mm-power > span, .mm-more, .mm-venue, .mm-venue__text, .mm-venue__line, .mm-each, .mm-slot, .mm-uses > i, .mm-meter, .mm-streak, .mm-sting:not([hidden]), .mm-tag:not([hidden]), .mm-blood, .mm-rank, [data-testid="result"]')) {
     const r = n.getBoundingClientRect();
     if (r.left < R.left - 1 || r.right > R.right + 1 || r.top < R.top - 1 || r.bottom > R.bottom + 1) wrong.push(`${name(n)} sticks out`);
     const [wide, high] = needs(n);
@@ -1787,13 +1944,17 @@ async function layout([gem = 36, button = 34] = []) {
   for (const n of all('.mm-offer .mm-card')) { const r = n.getBoundingClientRect(), own = [...n.querySelectorAll('.mm-row')].flatMap(lines).filter((q) => q.width), out = Math.max(r.top - Math.min(...own.map((q) => q.top)), Math.max(...own.map((q) => q.bottom)) - r.bottom); if (out > -1) wrong.push(`the words of ${name(n)} reach ${Math.round(out + 1)}px over its edge`); }
   // Nor does a price, a sign or a light on a move lie on its words, or on each other. And all of it stays on the move, at its upper edge as well.
   for (const n of all('.mm-move')) {
-    const parts = [...n.querySelectorAll('.mm-uses > i, .mm-marks > *, .mm-sting:not([hidden]), .mm-tag:not([hidden]), .mm-streak > *, .mm-rank > *')].filter((x) => x.getClientRects().length).map((x) => [x.closest('.mm-uses, .mm-marks, .mm-sting, .mm-tag, .mm-streak, .mm-rank').className, x.getBoundingClientRect()]), texts = [...n.querySelectorAll('.mm-move__name, .mm-move__words')].flatMap((x) => (x.getClientRects().length ? lines(x).map((r) => [x.className, r]) : []));
+    const parts = [...n.querySelectorAll('.mm-uses > i, .mm-marks > *, .mm-sting:not([hidden]), .mm-tag:not([hidden]), .mm-streak > *, .mm-rank > *')].filter((x) => x.getClientRects().length).map((x) => [x.closest('.mm-uses, .mm-marks, .mm-sting, .mm-tag, .mm-streak, .mm-rank').className, x.getBoundingClientRect()]), texts = [...n.querySelectorAll('.mm-move__name, .mm-move__does')].flatMap((x) => (x.getClientRects().length ? lines(x).map((r) => [x.className, r]) : []));
     const meet = (r, q, by) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > by && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > by + 1;
     parts.forEach(([what, r], i) => { for (const [text, q] of texts) if (meet(r, q, 1)) wrong.push(`${what} lies on ${text} of ${name(n)}`); for (const [other, q] of parts.slice(i + 1)) if (other !== what && meet(r, q, 1)) wrong.push(`${what} lies on ${other} of ${name(n)}`); });
     const r = n.getBoundingClientRect(), over = Math.max(...[...texts, ...parts.filter(([what]) => !/mm-uses/.test(what))].map(([, q]) => Math.max(r.top - q.top, q.bottom - r.bottom)));
     if (over > 1.5) wrong.push(`what stands on ${name(n)} reaches ${Math.round(over)}px over its edge`);
   }
-  for (const sign of all('.mm-frost .mm-chip')) { const r = sign.getBoundingClientRect(); for (const n of all('.mm-move__name, .mm-move__words')) if (lines(n).some((q) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 4)) wrong.push(`the frost lies on ${name(n)}`); }
+  for (const sign of all('.mm-frost .mm-chip')) { const r = sign.getBoundingClientRect(); for (const n of all('.mm-move__name, .mm-move__does')) if (lines(n).some((q) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 4)) wrong.push(`the frost lies on ${name(n)}`); }
+  // A name is there as a whole, or not at all.
+  for (const n of all('.mm-move__name')) { const { height } = n.getBoundingClientRect(); if (height < parseFloat(getComputedStyle(n).fontSize)) wrong.push(`${name(n)} is squeezed to ${height.toFixed(1)}px`); }
+  // What costs health says so exactly once: with the price, or in front of the words where the price has no room for it.
+  for (const n of all('.mm-move, .mm-row')) { const every = [...n.querySelectorAll('.mm-blood, .is-blood, .mm-toll')].filter((x) => x.innerHTML), there = every.filter((x) => x.getClientRects().length); if (every.length && (there.length !== 1 || !there[0].querySelector('svg')?.getClientRects().length)) wrong.push(`the price in health stands ${there.length} times on ${name(n)}`); }
   // Where evolving has a box of its own, its words and its price stay in it. On a phone they can be longer. They never reach what stands below or beside them.
   if (R.width >= 560) for (const n of all('.mm-evolve')) { const r = n.getBoundingClientRect(), out = Math.max(...[...lines(n.querySelector('.mm-evolve__words')), ...[...n.querySelectorAll('.mm-marks > *')].map((x) => x.getBoundingClientRect())].filter((q) => q.width).map((q) => Math.max(r.top - q.top, q.bottom - r.bottom))); if (out > 1.5) wrong.push(`what stands on ${name(n)} reaches ${Math.round(out)}px over its edge`); }
   for (const n of all('.mm-evolve__words')) for (const b of all('.mm-move, .mm-board, .mm-hp, .mm-mon__name, .mm-news, .mm-end')) { const r = b.getBoundingClientRect(); if (lines(n).some((q) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1)) wrong.push(`${name(n)} runs over ${name(b)}`); }

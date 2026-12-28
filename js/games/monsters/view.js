@@ -93,9 +93,10 @@ export function mount(root, api) {
   const allSame = (cost) => Object.keys(cost).length > 2; // every colour, and the same number of each
   /** A gem, or any gem as long as nobody knows which colour it will be. */
   const gemOr = (g) => (GEM_NAMES[g] ? gem(g) : SIGNS.gems);
+  const inBlood = (n) => `−${n}${SIGNS.heart}`;
   /** What a move asks for, see `askOf` in roster.js: '8+' takes everything from there on, and a trade gives something for it. */
   function askTag({ pay, all, get, health }) {
-    const blood = health > 0 && el('b', { class: 'is-blood', html: `−${health}${SIGNS.heart}` });
+    const blood = health > 0 && el('b', { class: 'is-blood', html: inBlood(health) });
     if (allSame(pay)) return el('span', { class: 'mm-price is-all' }, el('b', { html: `${Object.values(pay)[0]}×` }), Object.keys(pay).map((g) => el('i', { html: gem(g) })), blood);
     const sum = (cost, more = '') => Object.entries(cost).map(([g, n]) => el('b', { html: `${n}${more}${gemOr(g)}` }));
     return el('span', { class: `mm-price${get ? ' is-trade' : ''}` }, sum(pay, all ? '+' : ''), get && [el('i', { html: SIGNS.to }), sum(get)], blood);
@@ -126,12 +127,12 @@ export function mount(root, api) {
   function card(id, props) {
     const { names } = ROSTER[id], mon = { id, evolved: 0 }, tone = toneOf(id).main, reader = { mine: true, arena: shown.arena };
     const node = el('button', { ...props, type: 'button', class: 'mm-card', style: tones(id) });
-    const row = (price, name, words, about, cls = '') => tips.set(el('span', { class: `mm-row ${cls}` }, price, el('span', {}, el('b', {}, name), ' ', words.replace(/(\d) /g, '$1\u00a0'))), about, { by: 'mouse', beside: true, clear: () => node, tone });
+    const row = (price, name, words, about, cls = '', first = null) => tips.set(el('span', { class: `mm-row ${cls}` }, price, el('span', {}, first, el('b', {}, name), ' ', words.replace(/(\d) /g, '$1\u00a0'))), about, { by: 'mouse', beside: true, clear: () => node, tone });
     node.append(
       el('span', { class: 'mm-card__stage' }, portrait(id, LAST_FORM, 'is-shadow'), portrait(id, 0)), // what it can become looms on the wall behind it
       nameLine(id, 0),
       el('span', { class: 'mm-card__text' },
-        movesOf(mon).map((m, k) => row(askTag(askOf(mon, k)), m.name, moveLine(mon, k), () => moveCard(mon, k, null, reader))),
+        movesOf(mon).map((m, k) => row(askTag(askOf(mon, k)), m.name, moveLine(mon, k), () => moveCard(mon, k, null, reader), '', askOf(mon, k).health > 0 && el('span', { class: 'mm-toll', html: inBlood(askOf(mon, k).health) }))), // small cards show the price in health in front of the words, larger ones below the rest of it
         row(priceTag({ B: EVOLVE_COST[0] }), names[1], nextLine(mon), () => evolveCard(mon, null, reader), 'is-evolve'),
         row(priceTag({ B: EVOLVE_COST[1] }), names[LAST_FORM], nextLine({ id, evolved: 1 }), () => lastCard(mon, null, reader), 'is-evolve is-last')),
       el('span', { class: 'mm-card__owner' }));
@@ -227,8 +228,11 @@ export function mount(root, api) {
     b.sums = all || long ? Object.entries(pay).map(([g, need]) => ({ g, need, has: -1, full: null, node: el('i', {}), fill: all && el('span', { class: 'mm-meter' }, el('i', {})), number: el('b', {}) })) : [];
     b.price.classList.toggle('is-many', b.marks.length > 8);
     b.price.classList.toggle('is-long', long);
-    render(b.price, b.marks.map((x) => x.node), b.sums.map((x) => [x.node, x.fill, x.number]), get && [el('i', { class: 'mm-marks__to', html: SIGNS.to }), marksOf(get).map(([g]) => el('i', { html: gem(g) }))], health > 0 && el('span', { class: 'mm-blood' }, el('i', { html: SIGNS.heart }), el('b', {}, `−${health}`)));
+    render(b.price, b.marks.map((x) => x.node), b.sums.map((x) => [x.node, x.fill, x.number]), get && [el('i', { class: 'mm-marks__to', html: SIGNS.to }), marksOf(get).map(([g]) => el('i', { html: gem(g) }))], health > 0 && el('span', { class: 'mm-blood' }, inHealth(health)));
+    render(b.toll, health > 0 && inHealth(health)); // the same in front of the words, where the row of the price has no room
   }
+
+  const inHealth = (n) => [el('i', { html: SIGNS.heart }), el('b', {}, `−${n}`)];
 
   /** One monster with its two moves. Mine are buttons, theirs show the same without being any. */
   function fighter(seat, m, mon) {
@@ -244,15 +248,15 @@ export function mount(root, api) {
     }, el('span', { class: 'mm-rock', html: ROCK_SVG }), el('span', { class: 'mm-stand' }, art, gate), stock.node, label, plate);
     tips.set(body, () => (mine || !terse() ? growCards : allCards)(now(), shown, who(seat)), { beside: true, tone });
     const buttons = movesOf(mon).map((move, k) => {
-      const words = el('span', { class: 'mm-move__words' }), price = el('span', { class: 'mm-marks' }), row = streak && !k ? el('span', { class: 'mm-streak' }) : null; // how often it was used in a row
+      const words = el('span', { class: 'mm-move__words' }), toll = el('span', { class: 'mm-blood is-lead' }), does = el('span', { class: 'mm-move__does' }, toll, words), price = el('span', { class: 'mm-marks' }), row = streak && !k ? el('span', { class: 'mm-streak' }) : null; // how often it was used in a row
       const blocked = el('i', { class: 'mm-tag', html: SIGNS.bridge, hidden: true }), stings = el('span', { class: 'mm-sting', hidden: true }, el('i', { html: SIGNS.spikes }), el('b', {})), mark = el('span', { class: 'mm-rank', 'aria-hidden': 'true' }); // the bridge of the enemy is up; what its spikes cost; so many evolutions have made it better
       const uses = el('span', { class: 'mm-uses', 'aria-hidden': 'true' }, Array.from({ length: MARKS }, () => el('i', {})));
       const node = el(mine ? 'button' : 'div', {
         class: `mm-move${k ? ' is-big' : ''}`, 'data-testid': `${mine ? 'move' : 'enemy-move'}-${m}-${k}`, ...(mine ? { type: 'button', onclick: (ev) => { if (taken(ev) && !act({ type: 'fire', m, k })) shake(node); } } : { role: 'img', tabindex: '0' }),
         style: tones(mon.id),
-      }, el('b', { class: 'mm-move__name' }, move.name), words, el('span', { class: 'mm-cost' }, price, el('span', { class: 'mm-also' }, row, stings, blocked, mark)), uses);
+      }, el('b', { class: 'mm-move__name' }, move.name), does, el('span', { class: 'mm-cost' }, price, el('span', { class: 'mm-also' }, row, stings, blocked, mark)), uses);
       tips.set(node, () => moveCard(now(), k, shown, who(seat)), { tone });
-      return { node, words, price, streak: row, blocked, stings, mark, uses, left: null, marks: [], sums: [], ask: '' };
+      return { node, words, does, toll, price, streak: row, blocked, stings, mark, uses, left: null, marks: [], sums: [], ask: '' };
     });
     const frost = el('span', { class: 'mm-frost', hidden: true }); // over moves that are frozen
     const node = el('article', { class: 'mm-mon', 'data-monster': mon.id, 'aria-label': names[0] }, body, el('div', { class: 'mm-moves' }, buttons.map((b) => b.node), frost));
@@ -297,7 +301,7 @@ export function mount(root, api) {
   /** Small screens show only the marks of an enemy. A click on it brings up everything. */
   const terse = () => stage.clientWidth < 560;
   /** Where a card is low, the name of the move gives way to a text of two lines (see .is-long). */
-  const weigh = ({ node, words }) => node.classList.toggle('is-long', words.offsetHeight > 1.6 * parseFloat(getComputedStyle(words).lineHeight));
+  const weigh = ({ node, does }) => node.classList.toggle('is-long', does.offsetHeight > 1.6 * parseFloat(getComputedStyle(does).lineHeight));
   const fit = () => { pickPlate.fit(); turnPlate.fit(); teams[other].forEach((f) => f.body.setAttribute('aria-disabled', String(!terse()))); teams.flat().forEach((f) => f.buttons.forEach(weigh)); };
   const sizes = new ResizeObserver(fit);
   sizes.observe(stage);
@@ -399,10 +403,10 @@ export function mount(root, api) {
         b.words.textContent = words;
         b.words.classList.toggle('is-boosted', mon.fired[k] < USES && words !== moveLine({ id: mon.id, evolved: form }, k));
         weigh(b);
-        if (old && grew(words, old)) pace.run(b.words, [{ scale: 1.13 }, { scale: 1 }], { duration: 300, easing: 'ease-out' });
+        if (old && grew(words, old)) pace.run(b.does, [{ scale: 1.13 }, { scale: 1 }], { duration: 300, easing: 'ease-out' });
       }
       const left = USES - mon.fired[k];
-      if (old !== words || b.left !== left) b.node.setAttribute('aria-label', `${movesOf(mon)[k].name}: ${words}${left > 0 && left < USES ? `. Used ${mon.fired[k]} of ${USES} this turn` : ''}`);
+      if (old !== words || b.left !== left) b.node.setAttribute('aria-label', `${movesOf(mon)[k].name}: ${words}${ask.health > 0 ? `. Costs ${ask.health} health` : ''}${left > 0 && left < USES ? `. Used ${mon.fired[k]} of ${USES} this turn` : ''}`);
       usesOf(b, left);
       draw(b, ask);
       for (const x of b.marks) {

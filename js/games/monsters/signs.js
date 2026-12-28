@@ -12,8 +12,9 @@ const RUNNING = {
   grows: (n, p) => ['grows', '', 0, 'The burn grows', `After its damage the burn on ${p.you} goes up by ${n} every turn, not down by 1.`],
   hot: (n, p) => ['hot', `+${n}`, 0, 'Hot berries', `Every berry ${p.you} ${p.mine ? 'collect' : 'collects'} adds ${n} burn to ${p.mine ? 'you' : 'them'}.`],
   spikes: (n, p) => ['spikes', `${n}`, 0, count(n, 'spike'), `Every hit ${p.foe} ${p.mine ? 'lands' : 'land'} on ${p.you} costs ${p.mine ? 'them' : 'you'} ${n} damage.`],
+  ticks: (n, p) => ['ticks', `+${n}`, 0, `+${count(n, 'spike')} per swap`, `${p.You} ${p.get} ${count(n, 'spike')} every time ${p.foe} ${p.mine ? 'swaps' : 'swap'} two gems.`],
   stand: (n, p) => ['stand', '', 0, 'Last stand', `Once, at 0 health, ${p.you} ${p.mine ? 'are' : 'is'} not beaten, but back with ${n}% of ${p.own} maximum.`],
-  firm: (n, p) => ['firm', '', 0, 'The ice stays', `Ice of ${p.your} monsters does not melt. It stays until somebody collects the gem in it.`],
+  firm: (n, p) => ['firm', '', 0, 'The ice stays', `Ice of ${p.your} monsters does not melt. It stays until the gem in it is gone.`],
   zaps: (n, p) => ['zaps', `${n}`, 0, `Matches zap for ${n}`, `Every match of 4 or more zaps ${p.foe} for ${n} damage, and so does every match of a chain reaction.`],
   sparks: (n, p) => ['sparks', `+${n}`, 0, `+${n} burn per hit`, `Every hit of ${p.your} monsters adds ${n} burn to ${p.foe}.`],
   bridge: (n, p) => ['bridge', '', 0, n > 1 ? 'The bridge is down' : 'The bridge is up', `The first hit in each of ${p.foes} turns does nothing at all.`, ...(n > 1 ? [`It has stopped one, and goes up again when ${p.foes} next turn begins.`] : [])],
@@ -38,7 +39,7 @@ export function chip(key, n) {
 const GIVES = {
   heal: ({ heal }) => ['heart', `+${heal}`], max: ({ max }) => ['heart', `+${max}`], hold: ({ hold }) => ['snow', '', hold], shield: ({ shield }) => ['shield', `+${shield}`], blast: ({ blast }) => (blast.per ? ['spikes', ''] : ['burst', `−${blast}`]), spikes: ({ spikes }) => ['spikes', `+${spikes}`], bridge: () => ['bridge', ''], burn: ({ burn }) => ['flame', `+${burn}`],
   charge: ({ charge }) => ['charge', `+${charge}`], tap: ({ tap }) => [tap, '+'], slow: ({ slow }) => ['swap', `−${slow}`], paint: ({ paint, n }) => [paint === 'same' ? 'spread' : paint, `${n}`], drain: ({ drain, keep }) => ['drain', keep && drain !== 'all' ? `+${drain}` : drain === 'all' ? '' : `−${drain}`],
-  bleed: ({ bleed }) => ['heart', `−${bleed}`], grows: () => ['grows', ''], sparks: ({ sparks }) => ['sparks', `+${sparks}`], stand: () => ['stand', ''], firm: () => ['firm', ''], zaps: ({ zaps }) => ['zaps', `+${zaps}`],
+  ticks: ({ ticks }) => ['ticks', `+${ticks}`], grows: () => ['grows', ''], sparks: ({ sparks }) => ['sparks', `+${sparks}`], stand: () => ['stand', ''], firm: () => ['firm', ''], zaps: ({ zaps }) => ['zaps', `+${zaps}`],
   next: ({ next }) => ['sword', `+${next}`], rage: ({ rage }) => ['sword', `+${rage}`], swaps: ({ swaps }) => ['swap', `+${swaps}`], again: () => ['again', ''], double: () => ['double', ''],
   freeze: ({ freeze }) => ['snow', `${freeze}`], clear: ({ clear, n, gem }) => (clear in SIGNS ? [clear, n > 1 ? `×${n}` : ''] : [clear === 'some' && gem ? gem : 'gems', clear === 'area' ? `${n}×${n}` : n ? `${n}` : '']), steal: ({ steal }) => ['B', `+${steal}`],
 };
@@ -55,7 +56,7 @@ export function signCard(key, n, who) {
 /** The same for the history, where it is only a word for what it was. */
 const WAS = {
   steal: (n) => `${n} ${n === 1 ? 'berry' : 'berries'} stolen`, drain: (n) => `${n} charge taken away`, rob: (n) => `${n} charge stolen`, ice: (n) => `${count(n, 'gem')} frozen`,
-  heat: (n) => `${n} burn from hot berries`, zap: (n) => `${n} damage from zaps`, charge: (n) => `${n} charge`, swaps: (n) => count(n, 'more swap'), gems: (n) => `${count(n, 'gem')} collected`,
+  heat: (n) => `${n} burn from hot berries`, given: (n) => `${count(n, 'spike')} for the other side, from swaps`, zap: (n) => `${n} damage from zaps`, charge: (n) => `${n} charge`, swaps: (n) => count(n, 'more swap'), gems: (n) => `${count(n, 'gem')} collected`,
 };
 for (const [g, name] of Object.entries(GEM_NAMES)) WAS[g] = (n) => `${count(n, 'gem')} turned into ${g !== '*' ? name : n === 1 ? 'a rainbow gem' : 'rainbow gems'}`;
 /** What happened by itself, for the history. */

@@ -10,6 +10,7 @@
 // after(at, e)  optional: how things stand after it, as far as a number of a later effect depends on that
 //
 // How things stand is always `at`: { me, foe, move: { used, paid }, cells or board }. `move`: how often this move was used before, and what is paid for it.
+// Only what Encore repeats has `was` there as well: how much there was of everything that it counts.
 import { CELLS, GEMS, GEM_NAMES, H, ICE, LARGE, RAINBOW, SWAPS, W, gemAt, isFrozen } from './board.js';
 
 export const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
@@ -48,17 +49,19 @@ const PER = {
   charge: { now: ({ move }) => total(move.paid), one: () => 'charge used', each: () => 'charge it uses', many: (n) => `${n} charge`, tail: () => ', uses all charge', rule: (a) => (a.copied ? 'The charge is copied, so none is used up.' : 'It always uses all the charge there is.') },
   /** How often it was used before, in a row if a turn without it starts that again: `streak` beside it. */
   used: { now: ({ move }) => move.used, one: ({ streak }) => (streak ? 'use in a row' : 'use') },
+  /** Spikes that this move has shot, see `shoot`. */
+  shot: { now: ({ move }) => move.shot ?? 0, one: () => 'spike', each: () => 'spike it shoots', many: (n) => count(n, 'spike'), rule: (a) => a.copied && 'The spikes are copied, so none are used up.' },
   spikes: { now: ({ me }) => me.spikes, one: () => 'spike', whole: () => 'your spikes', all: (a) => `${a.you} ${a.have} spikes` },
-  shield: { now: ({ me }) => me.shield, one: () => 'shield', whole: () => 'your shield', each: (a) => `point of ${a.your} shield`, all: (a) => `${a.your} shield`, tail: () => ' with your shield', rule: (a) => `${a.Your} shield stays.` },
-  /** In hundredths, so that `plus` is a percentage. */
-  max: { now: ({ me }) => me.max / 100, share: 'of your max health', all: (a) => `of ${a.your} maximum health`, tail: () => ', grows with max health' },
+  shield: { now: ({ me }) => me.shield, one: () => 'shield', whole: () => 'your shield', each: (a) => `point of ${a.your} shield`, all: (a) => `${a.your} shield`, tail: () => ' with your shield', rule: (a) => !a.copied && `${a.Your} shield stays.` },
+  /** `plus` is a percentage of it. */
+  max: { now: ({ me }) => me.max, share: 'of your max health', all: (a) => `of ${a.your} maximum health`, tail: () => ', grows with max health' },
   /** Health that both players together are away from their maximum. */
-  missing: { now: ({ me, foe }) => me.max - me.hp + foe.max - foe.hp, one: () => 'missing health', each: () => 'health the two players are missing' },
+  missing: { now: ({ me, foe }) => me.max - me.hp + foe.max - foe.hp, one: () => 'missing health', each: () => 'health the two players are missing', tail: ({ plus, of }) => `, +${plus} per ${of} missing health` },
   /** Maximum health that came in this battle. */
   gained: { now: ({ me }) => me.gained, whole: () => 'all max health gained', all: (a) => `all the maximum health ${a.you} gained in this battle` },
-  burn: { now: ({ foe }) => foe.burn, one: () => 'burn', whole: () => 'all burn', all: (a) => `all the burn on ${a.foe}`, rule: () => 'The burn stays.' },
+  burn: { now: ({ foe }) => foe.burn, one: () => 'burn', whole: () => 'all burn', all: (a) => `all the burn on ${a.foe}`, rule: (a) => !a.copied && 'The burn stays.' },
   /** What every hit of the next attack gets on top. */
-  bonus: { now: ({ me }) => me.next + me.rage, whole: () => 'your bonus per hit', all: (a) => `every hit of ${a.your} next attack gets on top` },
+  bonus: { now: ({ me }) => me.next + me.rage, whole: () => 'your bonus per hit', all: (a) => `every hit of ${a.your} next attack gets on top`, tail: (x) => `, ${inWords(x)}` },
   /** Matches in this turn. While it is not its turn a player has none. */
   matched: { now: ({ me }) => me.matched, one: () => 'match this turn', each: () => 'match of this turn', many: (n) => `${n} match${n === 1 ? '' : 'es'} this turn`, tail: ({ plus }) => `, +${plus} per match` },
   ice: { now: iceOn, one: () => 'frozen gem', each: () => 'frozen gem on the board', many: (n) => count(n, 'frozen gem') },
@@ -68,8 +71,13 @@ const perOf = (key) => PER[key] ?? { now: (at, { low }) => gemsOn(at, key, low),
 /** What a number counts, after 'per' on a card and after 'for' in a sentence: '2 leaf gems', 'every 2 leaf gems on the board'. `e`: the effect it belongs to. */
 const oneOf = (x, e = x) => { const { one } = PER[x.per] ?? {}; return one ? `${x.of > 1 ? `${x.of} ` : ''}${one(e)}` : gemsIn1(x.of ?? 1, x.per, x.low).replace(/^1 /, ''); };
 const everyOne = (x, a) => { const { each } = PER[x.per] ?? {}; return each ? `${x.of > 1 ? `every ${x.of}` : 'each'} ${each(a)}` : `every ${oneOf(x)}${x.low ? '' : ' on the board'}`; };
+/** How much there is of what a number counts. What Encore repeats is as strong as it was. */
+const countOf = (x, at) => at.move?.was?.[x.per] ?? perOf(x.per).now(at, x);
+/** All that the numbers of an effect count, and what there can be of that. */
+export const counted = (e, at) => Object.fromEntries(Object.values(e).filter((x) => x?.per).map((x) => [x.per, countOf(x, at)]));
+export const COUNTED = [...Object.keys(PER), ...GEMS];
 /** What `per` adds to a number right now. */
-const share = (x, at) => { const n = perOf(x.per).now(at, x); return x.plus * (x.of ? Math.floor(n / x.of) : n); };
+const share = (x, at) => { const n = countOf(x, at) / (perOf(x.per).share ? 100 : 1); return x.plus * (x.of ? Math.floor(n / x.of) : n); };
 /** A number of an effect right now. */
 export const amount = (x, at) => (typeof x === 'object' ? Math.round(x.base + share(x, at)) : x);
 /** The same for words: null while nobody can know it yet. */
@@ -101,8 +109,6 @@ const PATTERNS = {
     words: ({ n }) => (n === 1 ? 'collects the column' : `collects ${n} columns`), full: ({ n }) => (n === 1 ? 'You collect the whole column of the match.' : `You collect ${n} whole columns: that of the match and a random one.`),
     cells: ({ r, place }, { n }) => { const own = place % W, other = n === 1 ? own : another(own, W, r); return EVERYWHERE.filter((i) => i % W === own || i % W === other); },
   },
-  /** The lowest row, or so many of them. */
-  bottom: { words: ({ low }) => `collects ${lowest(low)}`, taken: ({ low }) => lowest(low), full: ({ low }) => `Takes ${lowest(low)} off the board: ${low * W} gems.`, cells: (_, { low }) => EVERYWHERE.slice(-low * W) },
   /** For a move anywhere and next to each other, for the arena where the match was, and another one anywhere. */
   rows: {
     words: ({ n }, { placed }) => (n === 1 ? `collects ${placed ? 'the' : 'a'} row` : `collects ${n} rows`), taken: ({ n }) => (n === 1 ? 'a random row' : `${n} rows`),
@@ -148,14 +154,14 @@ const PATTERNS = {
 
 // ---------------------------------------------------------------- pieces of sentences
 
-const healthBefore = (me, turns) => me.past.at(-1 - turns) ?? me.past[0] ?? 0;
 const turned = ({ paint, n, low }) => {
-  const [a, s] = n === 1 ? ['a ', ''] : ['', 's'];
+  const [a, s] = n === 1 ? [paint === 'E' ? 'an ' : 'a ', ''] : ['', 's'];
   if (low) return n === 'all' ? `all of ${lowest(low)} into ${GEM_NAMES[paint]} gems` : `${count(n, 'random gem')} in ${lowest(low)} into ${a}${GEM_NAMES[paint]} gem${s}`;
   if (paint === 'same') return `${count(n, 'random gem')} into the kind you matched`;
   return `${count(n, 'random gem')} into ${a}${paint === '*' ? `rainbow gem${s}, which match${s ? '' : 'es'} with any colour` : `${GEM_NAMES[paint]} gem${s}`}`;
 };
-const oneMore = ({ s, me }) => s.overtime > 0 || me.again > 0; // an extra turn, or one that is coming already
+/** So many spikes a move shoots. */
+const half = ({ spikes }) => Math.ceil(spikes / 2);
 const matchesCount = (a) => `If that makes matches, they count for ${a.you} at once.`, theyCount = (a, one) => (one ? `It charges ${a.your} monsters, and so do the matches that follow.` : `They charge ${a.your} monsters and bring berries, and so do the matches that follow.`);
 /** Those two, among all sentences. */
 export const EXPLAINS = /^(If that makes matches|They charge|It charges|Deep freeze:)| cannot swap a frozen gem/;
@@ -163,10 +169,10 @@ export const EXPLAINS = /^(If that makes matches|They charge|It charges|Deep fre
 const whole = ({ plus, per }, a) => { const { share: part, all } = perOf(per); return part ? `${plus}% ${all(a)}` : `${plus === 1 ? '' : plus === 2 ? 'twice ' : `${plus} times `}as much as ${all(a)}`; };
 /** Why a hit is stronger than what the roster says. */
 function countedIn({ hit }, a) {
-  const { next, rage, first, twice, at } = a, moving = typeof hit === 'object' && at, own = moving ? Math.round(share(hit, at)) : 0, { now: left, many, all, share: percent } = moving ? perOf(hit.per) : {};
+  const { next, rage, first, twice, at } = a, moving = typeof hit === 'object' && at && !(a.copied && !['charge', 'shot'].includes(hit.per)), own = moving ? Math.round(share(hit, at)) : 0, left = moving && countOf(hit, at), { many, all, share: percent } = moving ? perOf(hit.per) : {};
   const more = [first > 0 && `+${first} for the first attack of a turn`, next > 0 && `+${next} for the next attack`, rage > 0 && `+${rage} for every attack`].filter(Boolean);
   return [
-    own > 0 && (many ? (hit.base || more.length ? `That includes ${own} for ${many(left(at, hit), hit)}.` : `That is for ${many(left(at, hit), hit)}${left(at, hit) > 1 ? `, ${hit.plus} each` : ''}.`) : hit.base || more.length ? `That includes ${own} for ${percent ? `${hit.plus}% ` : ''}${all(a)}.` : `That is ${whole(hit, a)}.`),
+    own > 0 && (many ? (hit.base || more.length ? `That includes ${own} for ${many(left, hit)}.` : `That is for ${many(left, hit)}${left > 1 ? `, ${hit.plus} each` : ''}.`) : hit.base || more.length ? `That includes ${own} for ${percent ? `${hit.plus}% ` : ''}${all(a)}.` : `That is ${whole(hit, a)}.`),
     moving && !own && many && `It deals ${hit.plus} more for ${everyOne(hit, a)}.`,
     more.length > 0 && `${own > 0 ? 'It also includes' : 'That includes'} ${and(more)}.`,
     twice && `The red moon has doubled ${own > 0 || more.length ? 'all of it' : 'it'}.`,
@@ -195,9 +201,9 @@ export const EFFECTS = {
   hit: {
     words(e, a) {
       const { hit, times: often = 1, each = [], pierce } = e, { extra = 0, first = 0, twice = false, stopped = false } = a, f = twice ? 2 : 1, per = typeof hit === 'object' && perOf(hit.per);
-      if (a.counted) return hit.low ? `collects ${lowest(hit.low)}, ${hit.plus} damage per ${GEM_NAMES[hit.per]} gem` : `${hit.base} through shields, shatters all ice: +${hit.plus} each`;
+      if (a.counted) return hit.low ? `eats ${hit.low > 1 ? `${hit.low} rows` : lowest(1)}: ${hit.base ? `${hit.base} damage, +${hit.plus}` : `${hit.plus} damage`} per ${GEM_NAMES[hit.per]} gem` : hit.per === 'shot' ? `shoots half your spikes: ${hit.base} damage, +${hit.plus} each` : `${hit.base} through shields, shatters all ice: +${hit.plus} each`;
       const n = known(often, a) ?? often.base, one = known(hit, a), many = typeof often === 'object', row = n > 1 || many, strength = one === null ? null : one + extra;
-      const damage = strength === null ? (per.share ? `${inWords(hit)} as damage` : !hit.base ? (per.whole ? `damage equal to ${inWords(hit)}` : `${hit.plus} damage per ${oneOf(hit)}`) : hit.plus === 1 && per.whole ? `${hit.base} damage plus ${per.whole()}` : `${hit.base} damage, +${hit.plus} per ${oneOf(hit)}`)
+      const damage = strength === null ? (per.share ? (hit.base ? `${hit.base} damage, +${hit.plus}% ${per.share}` : `${inWords(hit)} as damage`) : !hit.base ? (per.whole ? `damage equal to ${inWords(hit)}` : `${hit.plus} damage per ${oneOf(hit)}`) : hit.plus === 1 && per.whole ? `${hit.base} damage plus ${per.whole()}` : `${hit.base} damage, +${hit.plus} per ${oneOf(hit)}`)
         : stopped && !(n > 1) ? '0 damage' : `${row ? `${count(n, 'hit')} of\u00a0${strength * f}` : `${(strength + first) * f} damage`}${a.at && per?.tail ? per.tail(hit) : ''}`;
       const begins = strength === null || !row ? '' : n > 1 ? (stopped ? ', first 0' : first ? `, first +${first * f}` : '') : first && !stopped ? ` +${first * f}` : '';
       const brings = stopped && !(n > 1) ? [] : each.some((x) => x.burn) ? bringsOf(e, a.at?.me) : each; // burn from elsewhere is only in the full text, or it would stand on every card
@@ -207,11 +213,11 @@ export const EFFECTS = {
       const { hit, times: often = 1, pierce, streak } = e, f = a.twice ? 2 : 1, n = known(often, a) ?? often.base, one = known(hit, a), per = typeof hit === 'object' && perOf(hit.per), many = typeof often === 'object', to = a.mine ? '' : ' to you';
       const first = a.first * f, strength = one === null ? null : (one + a.extra) * f + (n > 1 ? 0 : first), spikes = a.at?.foe.spikes ?? 0;
       return [
-        strength === null ? (per.share ? `Deals ${whole(hit, a)} as damage${to}.` : hit.base ? `Deals ${hit.base} damage${to}, and ${hit.plus} more for ${everyOne(hit, a)}.` : per.all ? `Deals ${hit.plus === 1 ? 'as' : `${times(hit.plus)} as`} much damage${to} as ${per.all(a)}.` : `Deals ${hit.plus} damage${to} for ${everyOne(hit, a)}.`)
+        strength === null ? (per.share ? (hit.base ? `Deals ${hit.base} damage${to}, and ${whole(hit, a)} on top.` : `Deals ${whole(hit, a)} as damage${to}.`) : hit.base ? `Deals ${hit.base} damage${to}, and ${hit.plus} more for ${everyOne(hit, a)}.` : per.all ? `Deals ${hit.plus === 1 ? 'as' : `${times(hit.plus)} as`} much damage${to} as ${per.all(a)}.` : `Deals ${hit.plus} damage${to} for ${everyOne(hit, a)}.`)
           : n > 1 ? `Hits ${times(n)} for ${strength} damage each${to}${a.stopped ? '' : first ? `, the first time for ${strength + first}` : ''}.` : a.stopped ? `Deals no damage${to} now.` : `Deals ${strength} damage${to}.`,
         ...(a.stopped && n === 1 ? [] : countedIn(e, a)),
         a.stopped && `The first hit in each of ${a.your} turns does nothing at all.`,
-        many && (often.per === 'used' ? `Every use makes it hit once more, until ${streak ? 'a turn passes without it' : 'the battle ends'}.` : `It hits once more for ${everyOne(often, a)}${n > often.base ? `: ${n - often.base} more now` : ''}.`),
+        many && !a.copied && (often.per === 'used' ? `Every use makes it hit once more, until ${streak ? 'a turn passes without it' : 'the battle ends'}.` : `It hits ${often.plus === 1 ? 'once' : `${often.plus} times`} more for ${everyOne(often, a)}${n > often.base ? `: ${n - often.base} more now` : ''}.`),
         per?.rule?.(a),
         pierce && 'It goes straight through a shield.',
         ...(a.stopped && n === 1 ? [] : bringsOf(e, a.at?.me).flatMap((x) => WITH[kindOf(x)].full(x, n, a))),
@@ -234,25 +240,23 @@ export const EFFECTS = {
       : `Deals ${blast.plus === 1 ? 'as' : `${times(blast.plus)} as`} much damage to ${a.foe} as ${perOf(blast.per).all(a)}.`],
     run: (c, { blast }) => { const n = amount(blast, c); if (n) c.blast(n); },
   },
-  /** Paid with health and not with the shield, but never with the last of it. A move that does nothing else cannot be used. */
+  /** Paid with health and not with the shield, but never with the last of it. It stands with the price of the move, so not in its short words. A move that does nothing else cannot be used. */
   self: {
-    words: ({ self }) => `costs ${self} health`, full: ({ self }, a) => [`Costs ${a.you} ${self} health, past ${a.own} shield, but never the last of it.`],
+    words: () => '', full: ({ self }, a) => [`Costs ${a.you} ${self} health, past ${a.own} shield, but never the last of it.`],
     run: (c, { self }) => c.pay(self), idle: () => true, after: (at, { self }) => ({ ...at, me: { ...at.me, hp: Math.max(1, at.me.hp - self) } }),
   },
-  /** Both players lose health, past their shields, and the enemy does first. */
-  bleed: { words: ({ bleed }) => `both players lose ${bleed} health`, full: ({ bleed }, a) => [`Both players lose ${bleed} health, ${a.foe} first. Shields do not stop that.`], run: (c, { bleed }) => c.bleed(bleed) },
 
   // ---- burn: one pile. It deals as much damage as it is high at the start of a turn, and is 1 lower after that
   /** `spend`: what waits for the next attack is used up for it. */
   burn: {
-    words: ({ burn }, a) => { const n = known(burn, a); return n !== null ? `${n} burn` : burn.base ? `${burn.base}+ burn` : `burn equal to ${inWords(burn)}`; },
+    words: ({ burn }, a) => { const n = known(burn, a); return n === null && !burn.base ? `burn equal to ${inWords(burn)}` : `${n ?? burn.base} burn${perOf(burn.per).tail?.(burn) ?? ''}`; },
     full({ burn, spend }, a) {
       const n = known(burn, a), { all } = perOf(burn.per), adds = `Adds ${n ?? burn.base} burn to ${a.foe}: ${burns(n ?? burn.base, a)}`;
       if (n === 0) return ['There is no bonus yet, so it cannot be used.'];
       return [
-        n === null && all ? `Adds as much burn to ${a.foe} as ${all(a)}.` : adds,
-        burn.base > 0 && `That is ${burn.base}, and ${burn.plus} more for ${everyOne(burn, a)}${n !== null ? `: ${n - burn.base} now` : ''}.`,
-        n !== null && all && `That is as much as ${all(a)}.`,
+        n === null && all ? `Adds ${burn.plus > 1 ? `${times(burn.plus)} ` : ''}as much burn to ${a.foe} as ${all(a)}.` : adds,
+        burn.base > 0 && !a.copied && `That is ${burn.base}, and ${burn.plus} more for ${everyOne(burn, a)}${n !== null ? `: ${n - burn.base} now` : ''}.`,
+        n !== null && all && `That is ${whole(burn, a)}.`,
         a.at?.foe.burn > 0 && `Together with what is burning already: ${heaped(a.at.foe, n)}.`,
         spend && `What waits for ${a.your} next attack is used up by that.`,
       ];
@@ -294,6 +298,16 @@ export const EFFECTS = {
     full: ({ spikes }, a) => [`Gives ${a.you} ${count(spikes, 'spike')} for the whole battle.`, `Every hit ${a.foe} ${a.mine ? 'lands' : 'land'} on ${a.you} costs ${a.mine ? 'them' : 'you'} as much damage as ${a.you} ${a.have} spikes${a.at ? `: ${a.at.me.spikes + spikes} then` : ''}.`],
     since: ({ spikes }, a) => `${a.you} ${a.have} ${count(spikes, 'more spike')}`, run: (c, { spikes }) => c.status(c.me, 'spikes', c.me.spikes + spikes, spikes), after: (at, { spikes }) => ({ ...at, me: { ...at.me, spikes: at.me.spikes + spikes } }),
   },
+  /** Half of them fly off and are gone. What comes after that can count them: `per: 'shot'`. */
+  shoot: {
+    words: (_, a) => (a.counted ? '' : a.at.me.spikes ? `shoots ${count(half(a.at.me), 'spike')}` : 'no spikes to shoot'), full: (_, a) => [`Shoots half of ${a.your} spikes, rounded up${now(a, ({ me }) => half(me))}. They are gone after that.`],
+    run: (c) => c.shoot(half(c.me)), after: (at) => ({ ...at, me: { ...at.me, spikes: at.me.spikes - half(at.me) }, move: { ...at.move, shot: half(at.me) } }),
+  },
+  /** Lasting: so many more of them whenever the enemy swaps two gems. */
+  ticks: {
+    words: ({ ticks }) => `+${count(ticks, 'spike')} per enemy swap`, full: ({ ticks }, a) => [`From now on ${EFFECTS.ticks.since({ ticks }, a)}.`],
+    since: ({ ticks }, a) => `${a.you} ${a.get} ${count(ticks, 'spike')} every time ${a.foe} ${a.mine ? 'swaps' : 'swap'} two gems`, run: (c, { ticks }) => c.status(c.me, 'ticks', c.me.ticks + ticks),
+  },
   /** Lasting: 1 while it is up. The hit it stops takes it down, 2, until the next turn of the enemy. */
   bridge: {
     words: () => 'first enemy hit each turn does nothing', full: (_, a) => [`From now on the first hit in each of ${a.foes} turns does nothing at all.`], since: (_, a) => `the first hit in each of ${a.foes} turns does nothing at all`,
@@ -304,18 +318,16 @@ export const EFFECTS = {
     words: ({ stand }) => `last stand with ${stand}% health`, full: ({ stand }, a) => [`Once in this battle, at 0 health, ${a.you} ${a.mine ? 'are' : 'is'} not beaten, but back with ${stand}% of ${a.own} maximum${now(a, ({ me }) => standsWith(me.max, stand))}.`],
     did: ({ stand }, a) => `gave ${a.you} a last stand: once, at 0 health, ${stand}% of ${a.own} maximum comes back`, run: (c, { stand }) => c.status(c.me, 'stand', stand),
   },
-  /** `past` ends with the start of this turn. */
-  rewind: {
-    words: ({ rewind }) => `back to your health ${count(rewind, 'turn')} ago`,
-    full: ({ rewind }, a) => [`Brings ${a.your} health back to what it was ${count(rewind, 'turn')} ago, if that was more${a.at ? `: ${healthBefore(a.at.me, rewind)}` : ''}.`],
-    did: ({ rewind }, a) => `brought ${a.your} health back to what it was ${count(rewind, 'turn')} earlier, if that was more`,
-    run: (c, { rewind }) => c.mend(healthBefore(c.me, rewind) - c.me.hp, { back: true }),
-  },
 
   // ---- the board
   clear: {
     words: (e, a) => (a.counted ? '' : PATTERNS[e.clear].words(e, a)), full: (e, a) => [PATTERNS[e.clear].full(e, a), theyCount(a, e.clear === 'some' && e.n === 1)],
     did: (e) => `collected ${PATTERNS[e.clear].taken(e)}`, run: (c, e) => c.remove(PATTERNS[e.clear].cells(c, e), e.clear),
+  },
+  /** The lowest row, or so many of them, for damage only: nobody gets anything out of these gems. */
+  eat: {
+    words: ({ low }, a) => (a.counted ? '' : `eats ${lowest(low)}`), full: ({ low }) => [`Eats ${lowest(low)}: ${low * W} gems.`, 'Nothing it eats charges anybody or brings berries, but the matches that follow do.'],
+    did: ({ low }) => `ate ${lowest(low)}`, run: (c, { low }) => c.remove(EVERYWHERE.slice(-low * W), 'eaten'),
   },
   /** `n`: so many gems, or 'all'. `low`: only those in the lowest so many rows. */
   paint: {
@@ -344,8 +356,8 @@ export const EFFECTS = {
       c.board('ice', { cells: at });
     },
   },
-  /** Lasting: ice stays until somebody collects the gem in it. */
-  firm: { words: () => 'ice stays', full: () => ['From now on ice does not melt any more. It stays until somebody collects the gem in it.'], since: () => 'ice stays until somebody collects the gem in it', run: (c) => c.firm() },
+  /** Lasting: ice stays until the gem in it is gone. */
+  firm: { words: () => 'ice stays', full: () => ['From now on ice does not melt any more. It stays until the gem in it is gone.'], since: () => 'ice stays until the gem in it is gone', run: (c) => c.firm() },
   double: {
     words: () => 'double matches this turn', full: () => ['Until this turn ends every matched gem counts twice, for charge and for berries.'],
     did: () => 'made every matched gem of that turn count twice', run: (c) => c.status(c.me, 'double', 1),
@@ -404,12 +416,12 @@ export const EFFECTS = {
     since: ({ zaps }, a) => `matches of ${LARGE} or more and chain reactions zap ${a.foe} for ${zaps} more damage`,
     run: (c, { zaps }) => c.status(c.me, 'zaps', c.me.zaps + zaps, zaps), after: (at, { zaps }) => ({ ...at, me: { ...at.me, zaps: at.me.zaps + zaps } }),
   },
-  /** Never two of them, and none out of an extra turn: with that some turns did not end any more. */
+  /** Only for what happens once in a battle: with a move that brings it, some turns did not end any more. */
   again: {
     words: () => 'another turn',
-    full: (_, a) => [`After this turn ${a.you} ${a.have} another one.`, (a.overtime || a.at?.me.again > 0) && `${a.overtime ? 'This is an extra turn' : `${a.You} ${a.have} one`} already, so ${a.growing ? 'that brings none' : 'it cannot be used'}.`],
-    did: (_, a) => `gave ${a.you} another turn, unless that was an extra one itself`,
-    run: (c) => { if (!oneMore(c)) c.status(c.me, 'again', 1); }, idle: oneMore,
+    full: (_, a) => [`After this turn ${a.you} ${a.have} another one.`],
+    did: (_, a) => `gave ${a.you} another turn`,
+    run: (c) => c.status(c.me, 'again', 1),
   },
   next: {
     words: ({ next }) => `next attack +${next} per hit`, full: ({ next }, a) => [`Every hit of ${a.your} next attack deals ${next} more damage, whichever monster makes it.`, a.at?.me.next > 0 && `Together with what is waiting already: ${a.at.me.next + next}.`],
@@ -419,10 +431,10 @@ export const EFFECTS = {
     words: ({ rage }) => `+${rage} per hit`, each: ({ rage }) => `+${rage} more per hit`, full: ({ rage }, a) => [`${a.every ? 'Every' : 'From now on every'} hit of ${a.your} monsters deals ${rage} more damage${a.every ? ', and that adds up' : ''}.`], since: ({ rage }, a) => `every hit of ${a.your} monsters deals ${rage} more damage`,
     run: (c, { rage }) => c.status(c.me, 'rage', c.me.rage + rage), after: (at, { rage }) => ({ ...at, me: { ...at.me, rage: at.me.rage + rage } }),
   },
-  /** As strong as it was: as often, and with as much charge. Everything else counts anew, for whoever repeats it. */
+  /** With all of its numbers as they were then. Only the bonuses are those of now, of whoever repeats it. */
   echo: {
     words: (_, a) => (a.last ? `repeats ${a.last.name}` : 'repeats the last attack'),
-    full: (_, a) => ['Repeats the last attack that anybody used, as if it were its own.', ...(a.last ? [`Right now that is ${a.last.name}.`, ...sentencesFor(a.last.effects, { ...a, copied: true, at: { ...a.at, move: a.last.move } })] : [a.at && 'Nobody has used one yet, so it cannot be used.'])],
+    full: (_, a) => ['Repeats the last attack that anybody used, as strong as it was.', ...(a.last ? [`Right now that is ${a.last.name}.`, ...sentencesFor(a.last.effects, { ...a, copied: true, at: { ...a.at, move: a.last.move } })] : [a.at && 'Nobody has used one yet, so it cannot be used.'])],
     run: (c) => c.echo(), idle: ({ s }) => !s.lastMove,
   },
 };
@@ -447,7 +459,7 @@ const RAISED = {
   times(u, a) {
     const { times: had = 1 } = a.moves?.[u.k]?.does.find((e) => 'hit' in e) ?? {}, name = both(u, a);
     if (u.plus) return [`${which(u)}: +${count(u.plus, 'hit')} per ${oneOf(u)}`, `${name} hits ${times(u.plus)} more for ${everyOne(u, a)}${now(a, (at) => `${share(u, at)} more`)}`];
-    return had === 1 && u.k !== undefined ? [`${which(u)}: ${1 + u.by} hits`, `${name} hits ${times(1 + u.by)} at once`] : [`${which(u)}: ${count(u.by, 'more hit')}`, `${name} hit${does(u)} ${count(u.by, 'more time')}`];
+    return had === 1 && u.k !== undefined ? [`${which(u)}: ${1 + u.by} hits`, `${name} hits ${times(1 + u.by)} at once`] : [`${which(u)}: ${count(u.by, 'more hit')}`, `${name} hit${does(u)} ${u.by === 1 ? 'once more' : `${u.by} more times`}`];
   },
   heal: (u, a) => (u.k === undefined ? [`every hit heals ${u.by} more`, `every hit of both moves heals ${a.you ?? 'you'} by ${u.by} more`] : [`${which(u)} heals ${u.by} more`, `${both(u, a)} heals ${a.you ?? 'you'} by ${u.by} more`]),
   hit: (u, a) => {
@@ -456,8 +468,8 @@ const RAISED = {
     if (per && perOf(per).whole) { const n = had + u.plus; return [`${which(u)} ×${n}`, `${name} deals ${times(n)} as much damage as ${perOf(per).all(a)}`]; }
     return [`${a.short ? '' : `${which(u)}: `}+${u.plus} per charge`, `${name} deals ${u.plus} more damage for ${everyOne({ per }, a)}`];
   },
-  /** Rows at the bottom, for a move that takes them. */
-  low: (u, a) => { const n = (a.moves?.[u.k]?.does.find((e) => 'low' in e)?.low ?? 1) + u.by; return [`${which(u)}: ${n} rows`, `${both(u, a)} takes ${lowest(n)}`]; },
+  /** Rows at the bottom, for a move that eats them. */
+  low: (u, a) => { const n = (a.moves?.[u.k]?.does.find((e) => 'low' in e)?.low ?? 1) + u.by; return [`${which(u)}: ${n} rows`, `${both(u, a)} eats ${lowest(n)}`]; },
 };
 /**
  * on(form, u)   changes what a monster is, see `forms` in roster.js
@@ -487,10 +499,10 @@ function inOrder(effects, a, look) {
   return effects.map((e) => { const said = look(e, at === a.at ? a : { ...a, at }); if (at) at = EFFECTS[kindOf(e)].after?.(at, e) ?? at; return said; });
 }
 /** The same effects with every number as it is right now. */
-export const sized = (effects, at) => inOrder(effects, { at }, (e, a) => Object.fromEntries(Object.entries(e).map(([key, x]) => [key, x?.per ? amount(x, a.at) : x])));
+export const sized = (effects, at) => inOrder(effects, { at }, (e, a) => (Object.values(e).some((x) => x?.per) ? Object.fromEntries(Object.entries(e).map(([key, x]) => [key, x?.per ? amount(x, a.at) : x])) : e));
 
-/** The words for a list of effects, as they follow a colon. `counted`: a hit that counts what the move collects says both at once, as long as there is nothing to count. */
-export const phraseFor = (effects, a = {}) => inOrder(effects, { ...a, counted: !a.at && effects.some((e) => e.hit?.low || e.hit?.per === 'ice') }, (e, about) => EFFECTS[kindOf(e)].words(e, about)).filter(Boolean).join(', ');
+/** The words for a list of effects, as they follow a colon. `counted`: a hit that counts what the move collects or shoots says both at once, as long as there is nothing to count. */
+export const phraseFor = (effects, a = {}) => inOrder(effects, { ...a, counted: !a.at && effects.some((e) => e.hit?.low || ['ice', 'shot'].includes(e.hit?.per)) }, (e, about) => EFFECTS[kindOf(e)].words(e, about)).filter(Boolean).join(', ');
 /** The same on their own, first letter large. */
 export const wordsFor = (effects, a) => large(phraseFor(effects, a));
 /** What comes with every turn, as it begins or as it `ends`: 'Every turn: heals 5'. It is about all of them, so no number of the moment is in it. */
@@ -508,8 +520,8 @@ export const lastsFor = ({ once, always }, a = {}) => [...once.filter((e) => EFF
 
 /** Both players, as the reader calls them: on the card of an enemy monster `you` is my partner and `foe` is me. `own` and `their` stand for `your` and `foes`. */
 export const people = (mine, name) => (mine
-  ? { mine, you: 'you', You: 'You', your: 'your', Your: 'Your', own: 'your', have: 'have', take: 'take', foe: 'the enemy', Foe: 'The enemy', foes: 'the enemy\'s', Foes: 'The enemy\'s', their: 'their' }
-  : { mine, you: name, You: name, your: `${name}'s`, Your: `${name}'s`, own: 'their', have: 'has', take: 'takes', foe: 'you', Foe: 'You', foes: 'your', Foes: 'Your', their: 'your' });
+  ? { mine, you: 'you', You: 'You', your: 'your', Your: 'Your', own: 'your', have: 'have', get: 'get', take: 'take', foe: 'the enemy', Foe: 'The enemy', foes: 'the enemy\'s', Foes: 'The enemy\'s', their: 'their' }
+  : { mine, you: name, You: name, your: `${name}'s`, Your: `${name}'s`, own: 'their', have: 'has', get: 'gets', take: 'takes', foe: 'you', Foe: 'You', foes: 'your', Foes: 'Your', their: 'your' });
 
 /**
  * Everything a list of effects does, one sentence each, with the numbers of this moment. `a`:
@@ -518,7 +530,7 @@ export const people = (mine, name) => (mine
  *   extra, next, rage, first, twice   damage added to every hit, the two parts of it, damage added to the first hit, and whether the red
  *                       moon doubles it all
  *   stopped             whether the first hit will do nothing, because the enemy has its bridge up
- *   overtime, growing, every   whether this is an extra turn; whether it is about evolving, which is possible even if it brings nothing; or about every turn
+ *   every               whether it is about every turn
  *   firm                whether ice stays by now, for what comes every turn
  *   placed              whether a match says where on the board it happens
  *   ask                 what Glint would trade, see `askOf` in roster.js

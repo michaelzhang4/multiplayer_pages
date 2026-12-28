@@ -180,27 +180,62 @@ export function createFx(canvas, pace) {
     }, delay);
     burst(x, y, { n: 18, colors: ['#6b5f8f', '#8b80ad', '#4a4070'], shape: 'dot', speed: [size * 0.6, size * 2.6], size: [size * 0.12, size * 0.3], life: [600, 1100], drag: 3, grow: 1.5, delay });
   }
-  /** The face of a clock whose hands go round so many times. */
-  const dial = ({ x, y }, r, tone, ms, turns) => scene(ms, (c, k) => {
-    c.globalAlpha = Math.min(1, k * 6, (1 - k) * 4); c.translate(x, y); c.lineCap = 'round';
-    for (const [color, w] of [[INK, r * 0.13], [tone.main, r * 0.07]]) { c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); }
-    for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; c.strokeStyle = tone.light; c.lineWidth = r * (i % 3 ? 0.035 : 0.07); c.beginPath(); c.moveTo(Math.cos(a) * r * 0.84, Math.sin(a) * r * 0.84); c.lineTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72); c.stroke(); }
-    for (const [len, w, v] of [[0.62, 0.06, 1], [0.42, 0.09, 1 / 6]]) { const a = -Math.PI / 2 + (k * k * (3 - 2 * k)) * TAU * turns * v; for (const [color, extra] of [[INK, 0.06], ['#fffbe9', 0]]) { c.strokeStyle = color; c.lineWidth = r * (w + extra); c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(a) * r * len, Math.sin(a) * r * len); c.stroke(); } }
+  /**
+   * A clock as large as the board opens its eye: the lid goes up, the hand ticks on three times and then goes once round, and every hour it passes puts up its spike. After that all of
+   * it flies `to` its sign. When all that is, in ms: `tick`, the first one, `beat` from one to the next, `round` to `full`, and `there`.
+   */
+  const clockwork = ({ x, y }, to, r, tone, { tick, beat, round, full, there }) => scene(there, (c, _, t) => {
+    const gold = '#ffd469', pale = '#fff0b8', back = (q) => 1 + 2.4 * (q - 1) ** 3 + 1.4 * (q - 1) ** 2, step = Math.floor((t - tick) / beat), open = out((t - 40) / 190), go = clamp((t - full - 110) / (there - full - 110));
+    const hour = t < tick ? 0 : t < round ? Math.min(2, step) + (step > 2 ? 1 : back(clamp((t - tick - step * beat) / 90))) : 3 + 9 * clamp((t - round) / (full - round)) ** 0.8, s = lerp(1, to.r / r, go ** 1.3), rim = (radius, color, w) => { c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(0, 0, radius, 0, TAU); c.stroke(); };
+    const lid = (side) => { const edge = side * lerp(0.1, 1.3, open); c.beginPath(); c.moveTo(-1.2, side * 1.3); c.lineTo(-1.2, edge); c.quadraticCurveTo(0, edge - side * 0.34 + 0.3 * (1 - open), 1.2, edge); c.lineTo(1.2, side * 1.3); c.closePath(); c.fillStyle = side < 0 ? tone.main : tone.dark; c.fill(); c.lineWidth = 0.05; c.strokeStyle = INK; c.stroke(); };
+    c.globalAlpha = Math.min(1, t / 60); c.translate(lerp(x, to.x, go ** 1.5), lerp(y, to.y, go ** 1.5) - Math.sin(go * Math.PI) * r * 0.3); c.scale(r * s, r * s); c.lineCap = c.lineJoin = 'round';
+    const iris = c.createRadialGradient(0, 0, 0.12, 0, 0, 1);
+    [[0, '#130f2b'], [0.26 + 0.1 * open, '#1b1440'], [0.42, tone.main], [0.72, tone.dark], [0.98, '#1b1440']].forEach(([at, color]) => iris.addColorStop(at, color)); // his eye is a clock, and the pupil gets wider
+    c.save(); c.globalAlpha *= 0.84; c.fillStyle = iris; c.beginPath(); c.arc(0, 0, 1, 0, TAU); c.fill();
+    c.strokeStyle = tone.light; c.globalAlpha *= 0.3; c.lineWidth = 0.02; for (let i = 0; i < 36; i++) { const q = (i / 36) * TAU; c.beginPath(); c.moveTo(Math.cos(q) * 0.42, Math.sin(q) * 0.42); c.lineTo(Math.cos(q) * (i % 2 ? 0.6 : 0.68), Math.sin(q) * (i % 2 ? 0.6 : 0.68)); c.stroke(); } c.restore();
+    for (let i = 1; i <= 12; i++) {
+      const on = clamp((hour - i + 0.35) / 0.35), flare = t > full ? 1 + 0.3 * Math.max(0, 1 - (t - full) / 160) : 1;
+      c.save(); c.rotate((i / 12) * TAU);
+      c.strokeStyle = on ? gold : tone.light; c.lineWidth = i % 3 ? 0.035 : 0.06; c.beginPath(); c.moveTo(0, -0.86); c.lineTo(0, -0.74); c.stroke();
+      if (on) { c.translate(0, -1 - 0.2 * out(on)); c.scale(0.155 * flare, 0.155 * out(on) * flare); c.lineWidth = 0.42; c.strokeStyle = INK; c.stroke(SHAPES.hand); c.fillStyle = i % 2 ? pale : gold; c.fill(SHAPES.hand); }
+      c.restore();
+    }
+    for (const [turn, length, wide, color] of [[hour / 12 - 2 / 12, 0.21, 0.24, pale], [hour, 0.34, 0.26, gold]]) { c.save(); c.rotate((turn / 12) * TAU * (length > 0.3 ? 1 : 12)); c.translate(0, -0.72 * length); c.scale(wide * 0.8, length); c.lineWidth = 0.4; c.strokeStyle = INK; c.stroke(SHAPES.hand); c.fillStyle = color; c.fill(SHAPES.hand); c.restore(); }
+    c.fillStyle = INK; c.beginPath(); c.arc(0, 0, 0.09, 0, TAU); c.fill(); c.fillStyle = pale; c.beginPath(); c.arc(0, 0, 0.055, 0, TAU); c.fill();
+    if (open < 1) { c.save(); c.beginPath(); c.arc(0, 0, 0.98, 0, TAU); c.clip(); lid(1); lid(-1); c.restore(); }
+    rim(1, INK, 0.13); rim(1, gold, 0.07);
   });
+  /** A fuse from here to there: its cord is laid in no time, and a spark runs along and burns it up. */
+  function fuse(from, to, ms, delay = 0) {
+    const far = Math.hypot(to.x - from.x, to.y - from.y) || 1, nx = (from.y - to.y) / far, ny = (to.x - from.x) / far, n = 26, at = Array.from({ length: n + 1 }, (_, i) => { const k = i / n, off = Math.sin(k * Math.PI) * far * 0.1 + Math.sin(k * Math.PI * 5) * Math.min(12, far * 0.035); return { x: lerp(from.x, to.x, k) + nx * off, y: lerp(from.y, to.y, k) + ny * off }; });
+    let last = -99;
+    scene(ms, (c, _, t) => {
+      const lies = Math.ceil(clamp(t / 80) * n), burnt = clamp((t - 50) / (ms - 50)) ** 1.15 * n, i = Math.min(n - 1, Math.floor(burnt)), head = { x: lerp(at[i].x, at[i + 1].x, burnt - i), y: lerp(at[i].y, at[i + 1].y, burnt - i) };
+      c.lineCap = c.lineJoin = 'round';
+      for (const [color, w] of [[INK, 8.5], ['#e8d3a0', 4]]) { c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.moveTo(head.x, head.y); for (let k = i + 1; k <= lies; k++) c.lineTo(at[k].x, at[k].y); c.stroke(); }
+      if (t - last > 18) { last = t; burst(head.x, head.y, { n: 2, colors: ['#fff8df', '#ffd23f', '#ff8a3c'], shape: 'star', speed: [40, 220], size: [2.5, 6], life: [160, 360], gravity: 300 }); }
+      glow(head.x, head.y, 30, '#ffd23f');
+      c.translate(head.x, head.y); c.rotate(t / 30); piece('star', 10 + 3 * Math.sin(t / 13), '#fff8df')(c, 0);
+    }, delay);
+  }
   /** A splash of ink that runs down. */
   const blot = ({ x, y }, size, ms = 900, delay = 0) => scene(ms, (c, k) => {
     const dark = '#3b2a8c', s = size * out(k * 6), p = new Path2D();
     for (let i = 0; i < 18; i++) { const a = (i / 18) * TAU, r = s * (i % 2 ? 0.66 : 0.95 + 0.2 * Math.sin(i * 7)); p[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r + (i % 2 ? 0 : k * s * 0.25 * (Math.sin(a) > 0))); }
     p.closePath(); c.globalAlpha = k > 0.55 ? 1 - (k - 0.55) / 0.45 : 1; c.translate(x, y); c.lineJoin = 'round'; for (const [color, wide] of [[INK, 0.46], ['#9c8bff', 0.36], [dark, 0.24]]) { c.lineWidth = s * wide; c.strokeStyle = color; c.stroke(p); } c.fillStyle = dark; c.fill(p); c.fillStyle = '#7d66ec'; c.beginPath(); c.ellipse(-s * 0.3, -s * 0.35, Math.max(0.1, s * 0.26), Math.max(0.1, s * 0.15), -0.6, 0, TAU); c.fill(); c.fillStyle = '#e5deff'; c.beginPath(); c.ellipse(-s * 0.38, -s * 0.42, Math.max(0.1, s * 0.1), Math.max(0.1, s * 0.06), -0.6, 0, TAU); c.fill();
   }, delay);
-  /** A wave runs along the ground, `y`, from x0 to x1, and is h high. */
-  function wave(x0, x1, y, h, tone, ms, delay = 0) {
+  /** A wave that is about to break, 1 high and standing on 0. */
+  function surf(c, wide, tall, tone, line = 0.13) {
+    c.scale(wide, tall); c.lineJoin = 'round'; c.lineWidth = line; c.strokeStyle = INK; c.stroke(SURF.wave); c.fillStyle = tone.main; c.fill(SURF.wave); c.fillStyle = tone.dark; c.globalAlpha = 0.45; c.fill(SURF.under); c.globalAlpha = 1; c.fillStyle = '#f2fdff'; c.fill(SURF.foam);
+  }
+  /** A wave runs along the ground, `y`, from x0 to x1. It is `low` high, and after t ms `swell(t)` times that. */
+  function wave(x0, x1, y, low, tone, ms, delay = 0, swell = () => 1) {
     const d = Math.sign(x1 - x0) || 1;
     let last = -99;
     scene(ms, (c, k, t) => {
-      const x = lerp(x0, x1, k), up = Math.min(1, k * 7, (1 - k) * 7), tall = h * up * (1 + 0.06 * Math.sin(t / 40));
-      if (t - last > 28) { last = t; burst(x + d * h * 0.6, y - tall * 0.85, { n: 3, colors: [tone.light, '#f2fdff', tone.main], shape: ['drop', 'dot'], speed: [h, h * 3.4], angle: d > 0 ? [-2, -0.2] : [-2.94, -1.14], size: [h * 0.04, h * 0.1], gravity: h * 7, drag: 0.8, life: [320, 640] }); }
-      c.translate(x, y); c.scale(d * h, tall); c.lineJoin = 'round'; c.lineWidth = 0.13; c.strokeStyle = INK; c.stroke(SURF.wave); c.fillStyle = tone.main; c.fill(SURF.wave); c.fillStyle = tone.dark; c.globalAlpha = 0.45; c.fill(SURF.under); c.globalAlpha = 1; c.fillStyle = '#f2fdff'; c.fill(SURF.foam);
+      const h = low * swell(t), x = lerp(x0, x1, k), up = Math.min(1, k * 7, (1 - k) * 7), tall = h * up * (1 + 0.06 * Math.sin(t / 40));
+      if (t - last > 28) { last = t; burst(x + d * h * 0.6, y - tall * 0.85, { n: 3, colors: [tone.light, '#f2fdff', tone.main], shape: ['drop', 'dot'], speed: [h, h * 3.4], angle: d > 0 ? [-2, -0.2] : [-2.94, -1.14], size: [low * 0.04, low * 0.1], gravity: h * 7, drag: 0.8, life: [320, 640] }); }
+      c.translate(x, y - (h - low) * 0.12); surf(c, d * h, tall, tone, 0.13 * Math.sqrt(low / h));
     }, delay);
   }
   /** A line through these places that grows from the first to the last one: `reach` from 0 to 1. */
@@ -251,14 +286,14 @@ export function createFx(canvas, pace) {
     c.fillStyle = fall; c.beginPath(); c.moveTo(-far * 0.02, 0); c.lineTo(far * 0.02, 0); c.lineTo(far * 0.2, far); c.lineTo(-far * 0.2, far); c.closePath(); c.fill();
   }, delay);
 
-  const box = { scene, burst, light, ring, slash, jaws, zigzag, beam, throwIt, piece, ink, glow, impact, boom, dial, blot, wave, loop, vine, frame: frame_, cone, clouds, wait: pace.wait, any, out, inn, lerp };
+  const box = { scene, burst, light, ring, slash, jaws, zigzag, beam, throwIt, piece, ink, glow, impact, boom, clockwork, fuse, blot, surf, wave, loop, vine, frame: frame_, cone, clouds, wait: pace.wait, any, out, inn, lerp };
   return {
     ...box,
     shapeOf: (gem) => OF_GEM[gem] ?? 'dot',
     /**
      * Plays a move up to its first impact. `c`: from, to {x, y, r}; tone and gem of the attacker; tones of all its gems; board (a box); stage {w, h}; for every
      * hit its place in `spots` and in `beats` how many ms after the first one it lands; `helpers`: gems on the board that throw the last ones, as [[place], [place]];
-     * `power`: what the first hit takes, or how much burn it brings; `heat`: burn that comes with a hit; `pile`: where the burn of the enemy is; `paid`: how many gems it has cost; `friends`: where both monsters of the attacker stand; `into`: the tone of what it gets; `tail`: where the end of its tail is.
+     * `power`: what the first hit takes, or how much burn it brings; `heat`: burn that comes with a hit; `pile`: where the burn of the enemy is; `paid`: how many gems it has cost; `friends`: where both monsters of the attacker stand; `into`: the tone of what it gets; `tail`: where the end of its tail is; `bite`: how a wave eats its rows, see tideOf() in moves.js.
      * Unknown names throw a plain ball of the attacker's element.
      */
     async move(name, c) {

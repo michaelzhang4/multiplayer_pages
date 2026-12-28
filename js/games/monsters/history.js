@@ -71,7 +71,7 @@ export function createHistory({ sheet, me, nameOf, who, tips, toneOf, onToggle }
     return all;
   }
   const turn = (t, forms) => el('li', { class: `mm-turn-of is-${t.seat === me ? 'mine' : 'theirs'}`, 'data-turn-n': t.n },
-    el('header', {}, el('b', { class: 'mm-turn-of__n' }, t.n), el('span', { class: 'mm-turn-of__who' }, nameOf(t.seat)), t.burn && el('b', { class: 'mm-sum is-own' }, `−${t.burn}`, el('i', { html: SIGNS.flame })), t.heat && tips.set(signOf('hot', t.heat), () => pastCard('heat', t.heat), { beside: true }), t.zap && tips.set(count('is-hurt', SIGNS.zaps, -t.zap), () => pastCard('zap', t.zap), { beside: true }), t.fed && el('b', { class: 'mm-sum is-heal' }, `+${t.fed}`, el('i', { html: SIGNS.heart }))),
+    el('header', {}, el('b', { class: 'mm-turn-of__n' }, t.n), el('span', { class: 'mm-turn-of__who' }, nameOf(t.seat)), t.burn && el('b', { class: 'mm-sum is-own' }, `−${t.burn}`, el('i', { html: SIGNS.flame })), t.heat && tips.set(signOf('hot', t.heat), () => pastCard('heat', t.heat), { beside: true }), t.zap && tips.set(count('is-hurt', SIGNS.zaps, -t.zap), () => pastCard('zap', t.zap), { beside: true }), t.ticks && tips.set(el('span', { class: 'mm-given' }, el('i', { class: `mm-dot is-${t.seat === me ? 'theirs' : 'mine'}` }), count('', SIGNS.ticks, t.ticks)), () => pastCard('given', t.ticks), { beside: true }), t.fed && el('b', { class: 'mm-sum is-heal' }, `+${t.fed}`, el('i', { html: SIGNS.heart }))),
     el('div', { class: 'mm-turn-of__gems' }, ORDER.filter((g) => t.gems[g]).map((g) => el('span', { 'data-gem': g }, el('i', { html: gemSVG(sheet, g) }), t.gems[g]))),
     t.acts.map((a) => act(a, t.seat, forms.get(a))));
 

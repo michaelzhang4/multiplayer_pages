@@ -88,9 +88,21 @@ export function isDead(cells) {
   return !pays1() && !PAIRS.some(([a, b]) => free(board, a, b) && tried(board, a, b, pays1));
 }
 
+/** Do these three match? A rainbow gem goes with any other, but there has to be another one. */
+const alike = (a, b, c) => { const g = a !== RAINBOW ? a : b !== RAINBOW ? b : c; return g !== RAINBOW && (a === g || a === RAINBOW) && (b === g || b === RAINBOW) && (c === g || c === RAINBOW); };
+/** Is there no match at all? Most boards that are asked have none, and this is much quicker than looking for groups. */
+function quiet(cells) {
+  for (let i = 0; i < CELLS; i++) {
+    const c = plain(cells[i]);
+    if (i % W < W - 2 && alike(c, plain(cells[i + 1]), plain(cells[i + 2]))) return false;
+    if (i < CELLS - 2 * W && alike(c, plain(cells[i + W]), plain(cells[i + 2 * W]))) return false;
+  }
+  return true;
+}
 /** Everything that matches now, as groups of touching gems of one colour: [{ gem: 'F', cells: [3, 4, 5] }]. */
 export function matches(cells) {
   const groups = [];
+  if (quiet(cells)) return groups;
   for (let g = 0; g < RAINBOW; g++) {
     let hit = null;
     const run = (start, step, length) => {

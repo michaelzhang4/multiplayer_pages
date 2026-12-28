@@ -2,7 +2,7 @@
 // come, lets the planner of monsters-balance.mjs finish the turn, and takes the one after which it stands best. How good a position is it has
 // learned from battles of the planner. It plays by the real rules, so nobody has to teach it a new one.
 //   node dev/monsters-ahead.mjs [--games=600] [--workers=3] [--with=finlet,sporling] [--against=planner] [--arena=lava] [--mind=<file>]
-// A battle takes it about seven seconds of one processor, so it is for the last look at a balance that suits the quicker players already. `--with`:
+// A battle takes it one to three seconds of one processor, so first find numbers that suit the quicker players, and then ask this one. `--with`:
 // this monster or this pair on one side, against everybody. `--against=planner`: against that one, with the same pairs, to see how much stronger it
 // is. `--mind`: it keeps what it has learned in this file, and the next time it knows it at once, as long as the rules are the same.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -10,9 +10,9 @@ import { constants, setPriority } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { ARENA_IDS } from '../js/games/monsters/arenas.js';
-import { decode, matching } from '../js/games/monsters/board.js';
+import { W, decode, matching } from '../js/games/monsters/board.js';
 import { EVOLVE_COST, isOver, legal, matchesLeft, openFor, reduce, setup } from '../js/games/monsters/logic.js';
-import { IDS, ROSTER } from '../js/games/monsters/roster.js';
+import { IDS, ROSTER, movesOf } from '../js/games/monsters/roster.js';
 import { decide, healthOf, measure, suddenly } from './monsters-balance.mjs';
 
 const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
@@ -22,23 +22,24 @@ const squash = (x) => 1 / (1 + Math.exp(-x));
 
 // ---------------------------------------------------------------- what a position is worth
 
-const FORMS = 3 * IDS.length, PLAIN = 26, SIDE = PLAIN + 2 * FORMS, SHARED = 8;
+const FORMS = 3 * IDS.length, PLAIN = 28, SIDE = PLAIN + 2 * FORMS, SHARED = 7;
 /** A position at the start of a turn as numbers: what whoever moves has more than the other one, and what is so for both. */
 function describe(s) {
   const x = new Float32Array(SIDE + SHARED), seats = [s.players[s.turn], s.players[1 - s.turn]], body = seats.map((p) => p.hp + p.shield), long = Math.min(1, Math.min(...body) / 150);
   seats.forEach((p, i) => {
     const sign = i ? -1 : 1, add = (at, n) => { x[at] += sign * n; }, has = p.hp + p.shield;
-    [p.hp / 100, p.shield / 100, Math.min(1, has / 40), Math.min(1, has / 90), p.max / 100, p.next / 10, p.rage / 5, p.sparks, p.zaps / 3, p.spikes / 3, p.bridge ? 1 : 0, p.stand / 25, p.firm, p.burn / 10, (p.burn * p.burn) / 400, p.grows ? 1 + p.burn / 10 : 0, p.hot, p.slow, p.held, p.gained / 20].forEach((n, at) => add(at, n));
+    [p.hp / 100, p.shield / 100, Math.min(1, has / 40), Math.min(1, has / 90), p.max / 100, p.next / 10, p.rage / 5, p.sparks, p.zaps / 3, p.spikes / 3, p.bridge ? 1 : 0, p.stand / 25, p.firm, p.burn / 10, (p.burn * p.burn) / 400, p.grows ? 1 + p.burn / 10 : 0, p.hot, p.slow, p.held, p.gained / 20, p.ticks * long].forEach((n, at) => add(at, n));
     const need = sum(p.team, (mon) => sum(EVOLVE_COST.slice(mon.evolved), (n) => n));
-    add(20, Math.min(p.berries, need) / 6);
+    add(21, Math.min(p.berries, need) / 6);
     p.team.forEach((mon) => {
       const [quick, big] = ROSTER[mon.id].moves.map(({ cost }) => (cost.most ? Math.min(1, Math.max(...Object.values(mon.charge)) / cost.most) : Math.min(...Object.entries(cost).map(([g, n]) => Math.min(1, mon.charge[g] / n))))), form = 3 * IDS.indexOf(mon.id) + mon.evolved;
-      add(21, quick); add(22, big); add(23, big === 1 ? 1 : 0); add(24, sum(Object.values(mon.charge), (n) => n) / 10); add(25, mon.used / 3);
+      add(22, quick); add(23, big); add(24, big === 1 ? 1 : 0); add(25, sum(Object.values(mon.charge), (n) => n) / 10); add(26, mon.used / 3);
+      for (const { does: [{ hit }] } of movesOf(mon)) if (hit?.low) add(27, sum([...s.board.slice(-hit.low * W)], (g) => +(g.toUpperCase() === hit.per)) / 5); // so much there is for it to bite
       add(PLAIN + form, 1); add(PLAIN + FORMS + form, long);
     });
   });
   const ice = s.frost === null ? 0 : s.board.replace(/[^a-z]/g, '').length / 10, left = s.frost === null ? 99 : matchesLeft(s);
-  x.set([1, s.swaps - 2, s.overtime, s.frost === s.turn ? ice : 0, s.frost === 1 - s.turn ? ice : 0, s.frost === null ? 0 : (s.frost === s.turn ? 1 : -1) / (1 + left), long, s.board.split('*').length - 1], SIDE);
+  x.set([1, s.swaps - 2, s.frost === s.turn ? ice : 0, s.frost === 1 - s.turn ? ice : 0, s.frost === null ? 0 : (s.frost === s.turn ? 1 : -1) / (1 + left), long, s.board.split('*').length - 1], SIDE);
   return x;
 }
 /** How likely whoever moves is to win, by weights that it has learned. */
@@ -63,27 +64,34 @@ function learn(rows, random, rounds = 12) {
 
 const planner = (style, random) => (s) => decide(s, (id) => style[id], random);
 
-/** Tries what there is to do. `wide`: once, `deep`: so many more times for the best few of them. */
-function thinker(style, random, w, { wide = 2, deep = 6, few = 4 } = {}) {
+/** Tries everything there is to do, always with the same gems to come for all of it. `rounds`: so many more times each, and how many of them go on after that. */
+function thinker(style, random, w, rounds = [[2, 4], [4, 2], [4, 1]]) {
   const plan = planner(style, random);
-  /** My chances if I do this, with these gems to come, and the planner goes on for me until the turn is over. */
-  const after = (s, action, rng) => {
-    const seat = s.turn;
-    let x = reduce({ ...s, rng }, action, { seat });
-    for (let k = 0; !isOver(x) && x.turns === s.turns && k < 200; k++) x = reduce(x, plan(x), { seat: x.turn });
-    return isOver(x) ? +(x.winner === seat) : x.turn === seat ? judge(x, w) : 1 - judge(x, w);
+  /** My chances with these gems to come, if I begin like that and the planner goes on for me until the turn is over. What happens before the first new gem is the same every time, so `t` keeps it. */
+  const after = (t, { turns, turn }, rng) => {
+    if (t.sure !== undefined) return t.sure;
+    let x = { ...t.at, rng }, { action } = t, same = true;
+    for (let k = 0; k < 200; k++) {
+      x = reduce(x, action, { seat: turn });
+      same &&= x.rng === rng;
+      if (isOver(x) || x.turns !== turns) break;
+      action = plan(x);
+      if (same) Object.assign(t, { at: x, action });
+    }
+    const won = isOver(x) ? +(x.winner === turn) : x.turn === turn ? judge(x, w) : 1 - judge(x, w);
+    if (same) t.sure = won;
+    return won;
   };
   return (s) => {
-    const first = plan(s), same = (a, b) => a.type === b.type && a.a === b.a && a.b === b.b && a.m === b.m && a.k === b.k;
-    const list = [first, ...(s.swaps > 0 ? matching(openFor(s, s.turn, decode(s.board))).map(([a, b]) => ({ type: 'swap', a, b })) : []), ...legal(s).filter((a) => a.type !== 'swap')].filter((a, i, all) => all.findIndex((b) => same(a, b)) === i);
-    if (list.length === 1) return first;
-    const tried = list.map((action) => ({ action, won: 0, n: 0 })), rate = (t) => t.won / t.n;
-    const go = (some, times) => { for (let i = 0; i < times; i++) { const rng = Math.floor(random() * 4294967296); for (const t of some) { t.won += after(s, t.action, rng); t.n++; } } };
-    go(tried, wide);
-    const best = [...tried].sort((a, b) => rate(b) - rate(a)).slice(0, few);
-    if (!best.includes(tried[0])) best.push(tried[0]);
-    go(best, deep);
-    return best.reduce((a, b) => (rate(b) > rate(a) + (a === tried[0] ? 0.004 : 0) ? b : a), tried[0]).action; // without a good reason it does what the planner says
+    const alike = (a, b) => a.type === b.type && a.a === b.a && a.b === b.b && a.m === b.m && a.k === b.k;
+    const list = [plan(s), ...(s.swaps > 0 ? matching(openFor(s, s.turn, decode(s.board))).map(([a, b]) => ({ type: 'swap', a, b })) : []), ...legal(s).filter((a) => a.type !== 'swap')].filter((a, i, all) => all.findIndex((b) => alike(a, b)) === i);
+    let some = list.map((first) => ({ first, at: s, action: first, won: 0 }));
+    for (const [times, stay] of rounds) {
+      if (some.length === 1) break;
+      for (let i = 0; i < times; i++) { const rng = Math.floor(random() * 4294967296); for (const t of some) t.won += after(t, s, rng); }
+      some = some.sort((a, b) => b.won - a.won).slice(0, stay);
+    }
+    return some[0].first;
   };
 }
 

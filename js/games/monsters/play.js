@@ -8,17 +8,18 @@ import { createBloom } from './bloom.js';
 import { GEMS, GEM_NAMES, H, W } from './board.js';
 import { count, kindOf } from './effects.js';
 import { BERRY_HEALS, EVOLVE_COST, LARGE, grown } from './logic.js';
-import { blade, feeding } from './moves.js';
+import { blade, feeding, quillsOf, tideOf } from './moves.js';
 import { createPowers } from './powers.js';
 import { LAST_FORM, ROSTER, effectsOf, everyOf, movesOf } from './roster.js';
 import { beatsOf, createStrikes, ends, fan, rowOf } from './strikes.js';
 import { coinPiece } from './tray.js';
 
 const MELEE = new Set(['claws', 'scratch', 'slash', 'bite', 'bark', 'snap', 'nip', 'fizz', 'slam', 'lance', 'crush']);
-const ON_SELF = new Set(['clock', 'wall', 'stoke', 'hole', 'comet', 'encore', 'glint', 'drill', 'spikes', 'horizon', 'bass', 'furnace', 'tide', 'storm', 'zap']);
+const ON_SELF = new Set(['quills', 'wall', 'stoke', 'hole', 'comet', 'encore', 'glint', 'drill', 'spikes', 'horizon', 'bass', 'furnace', 'tide', 'storm', 'zap']);
 const FAR = new Set(['lance']); // these run all the way
 const SOUND = { F: 'flame', W: 'splash', L: 'leaves', E: 'zap', C: 'cosmos' };
 const FLASH_MS = 340; // at most three flashes a second
+const FLOOD = 4; // so much water in the rows that a move eats, and the whole board feels it
 /** Which of its two moves a monster does better since it has become this form. */
 export function sharpened(id, form) {
   const [now, was] = [form, form - 1].map((evolved) => movesOf({ id, evolved }));
@@ -74,6 +75,7 @@ export function createPlayer(v) {
     const x = down ? 0 : Math.random() * 24 - 12;
     run(node, [{ transform: `translate(-50%, ${y[0]}%) scale(.3)`, opacity: 0 }, { transform: `translate(calc(-50% + ${x}px), ${y[1]}%) scale(1.25)`, opacity: 1, offset: 0.16 }, { transform: `translate(calc(-50% + ${x}px), ${y[2]}%) scale(1)`, opacity: 1, offset: 0.7 }, { transform: `translate(calc(-50% + ${x}px), ${y[3]}%) scale(.9)`, opacity: 0 }], { duration: 1050, easing: 'ease-out', fill: 'both' });
     wait(1100).then(() => node.remove());
+    return node;
   }
   const canFlash = () => { const now = performance.now(); if (now - flashed < FLASH_MS) return false; flashed = now; return true; };
   const quake = (px, delay = 0) => run(wrap.querySelector('.mm-battle'), [0, -1, 0.8, -0.6, 0.4, -0.2, 0].map((k, i) => ({ translate: `${k * px}px ${(i % 2 ? 0.6 : -0.5) * k * px}px` })), { duration: 360, delay });
@@ -265,11 +267,12 @@ export function createPlayer(v) {
    */
   const STEP = {
     async swap(e, c) {
-      const paid = c.steps[c.i + 1]?.t === 'clear'; // otherwise it was a move towards something
-      const [a, b] = [e.a, e.b].map(cellSpot);
-      spendCoin({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: a.r });
+      const gift = c.steps[c.i + 1]?.from === 'swap' ? c.steps[++c.i] : null, paid = c.steps[c.i + 1]?.t === 'clear'; // otherwise it was a move towards something
+      const [a, b] = [e.a, e.b].map(cellSpot), middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: a.r };
+      spendCoin(middle);
       if (!c.mine) { tiles.mark([e.a, e.b], 'theirs'); await wait(400); }
       api.sound(paid ? 'swap' : 'click');
+      if (gift) beside(c, ticked(gift, middle));
       await tiles.swap(e.a, e.b, e.board, !c.mine);
       if (!c.mine && !paid) await wait(260); // there is nothing else to see
       tiles.mark([e.a, e.b], 'theirs', false);
@@ -301,14 +304,16 @@ export function createPlayer(v) {
       if (e.arena) return turnOver(e, c);
       if (!e.cells.length) return;
       if (e.by === 'bottom' && c.actor?.big) return flow(e, c);
-      const { main, light } = toneOf(e.gem), big = c.actor?.big, drill = c.actor?.fx === 'drill', from = body(c.seat, c.actor?.m ?? 0), fly = pace.calm ? 0 : big ? 330 : 200, step = big ? 110 : 45, r = boardBox().w / W;
-      if (!drill || (c.hits ?? 0) < 2) api.sound(SOUND[e.gem] ?? 'cosmos');
+      const { main, light } = toneOf(e.gem), big = c.actor?.big, drill = c.actor?.fx === 'drill', lit = e.gem === 'E' && !big && !drill, m = c.actor?.m ?? 0, from = lit ? tailOf(fighter(c.seat, m)) : body(c.seat, m); // electric ones get theirs over a fuse, from the end of its tail
+      const fly = pace.calm ? 0 : big ? 330 : lit ? 270 : 200, step = big ? 110 : 45, r = boardBox().w / W;
+      if (lit) wait(fly - 30).then(() => api.sound('zap')); else if (!drill || (c.hits ?? 0) < 2) api.sound(SOUND[e.gem] ?? 'cosmos');
       if (pace.calm) { tiles.mark(e.cells, 'match'); await wait(420); }
       e.cells.forEach((i, k) => {
         const to = cellSpot(i), delay = k * step;
-        fx.throwIt(from, to, fly, fx.piece(drill ? 'chevron' : fx.shapeOf(e.gem), r * (big ? 0.36 : 0.24), light, drill ? 0 : 7), { delay, lift: 0.2 });
+        if (lit) { fx.fuse(from, to, fly, delay); fx.ring(to.x, to.y, r * 0.2, r * 0.95, light, 320, 7, delay + fly); }
+        else fx.throwIt(from, to, fly, fx.piece(drill ? 'chevron' : fx.shapeOf(e.gem), r * (big ? 0.36 : 0.24), light, drill ? 0 : 7), { delay, lift: 0.2 });
         if (big) { fx.light(to.x, to.y, r * 1.5, light, 420, delay + fly - 10); fx.ring(to.x, to.y, r * 0.3, r * 1.25, light, 420, 7, delay + fly); }
-        fx.burst(to.x, to.y, { n: big ? 12 : 5, colors: [main, light, '#ffffff'], shape: fx.shapeOf(e.gem), speed: [30, big ? 300 : 160], size: [3, big ? 10 : 7], delay: delay + fly + 20 });
+        fx.burst(to.x, to.y, { n: big || lit ? 12 : 5, colors: [main, light, '#ffffff'], shape: fx.shapeOf(e.gem), speed: [30, big || lit ? 300 : 160], size: [3, big ? 10 : 7], delay: delay + fly + 20 });
       });
       const ms = tiles.change(e.cells, e.board, (i, k) => fly + k * step);
       if (drill) wait(ms - 60).then(() => tiles.hop(e.cells)); // they stand to attention
@@ -371,7 +376,7 @@ export function createPlayer(v) {
       if (ends(e)) return fall(e.seat);
       await wait(next?.t === 'hit' && next.why === e.why ? 150 : pace.calm ? 650 : c.mine ? 330 : 520);
     },
-    async heal(e, c) { if (e.back) await rewind(e, c); else await gainHealth(e, c, `+${e.n}`); },
+    async heal(e, c) { await gainHealth(e, c, `+${e.n}`); },
     async max(e, c) { await gainHealth(e, c, `+${e.n}`); },
     async shield(e, c) {
       const at = body(e.seat, c.actor?.m ?? 0), { shield } = huds[e.seat], to = silver(e.seat);
@@ -402,37 +407,40 @@ export function createPlayer(v) {
       if (!e.lost.length) return;
       const got = e.got ?? [], big = c.actor?.big, places = {}, left = {};
       for (const [, g, n] of e.lost) left[g] = Math.max(left[g] ?? 0, ...got.filter(([, own]) => own === g).map(([, , k]) => Math.min(k, n)), 0);
-      if (big && !pace.calm) { flood(c); await wait(430); }
+      if (big && !pace.calm) { flood(c); await wait(300); } // all of them leave in the middle of it, and arrive one after the other
       lose(c.foe, e.lost, (heap, n) => heap.take(n, (x) => spot(x)).forEach((s, i) => {
-        if (i < (left[heap.gem] ?? 0)) return void (places[heap.gem] ??= []).push({ ...s, late: i * 26 });
+        if (i < (left[heap.gem] ?? 0)) return void (places[heap.gem] ??= []).push({ ...s, late: big ? 0 : i * 26 });
         fx.burst(s.x, s.y, { n: 5, colors: [toneOf(heap.gem).main, toneOf(heap.gem).dark], shape: fx.shapeOf(heap.gem), speed: [40, 220], size: [4, 8], gravity: 500 });
       }));
       api.sound('drain');
       await Promise.all(got.map(([m, g, n]) => load(c.seat, m, g, n, places[g] ?? [body(c.foe, c.actor?.m ?? 0)], 460)));
-      await wait(pace.calm ? 650 : got.length ? 160 : 480);
+      await wait(pace.calm ? 650 : !got.length ? 480 : big ? 60 : 160);
     },
     /** What a monster cannot keep goes up in the air. The turn passes only after that. */
     async fade(e, c) {
       lose(c.seat, e.lost, rise);
       await wait(pace.calm ? 700 : 300);
     },
+    /** So many spikes are gone. They are seen flying off together with their hit, see `launch`. */
+    async shoot(e, c) { c.shot = e; },
     async status(e, c) {
       const p = v.shown.players[e.seat], was = p[e.key] ?? 0, from = body(c.seat, c.actor?.m ?? 0), big = c.actor?.big;
       const paint = () => {
         p[e.key] = e.n;
         v.paintHud(e.seat);
-        [0, 1].forEach((m) => v.paintMonster(e.seat, m)); // ice over the moves, new numbers on them, and Overtime is off
+        [0, 1].forEach((m) => v.paintMonster(e.seat, m)); // ice over the moves, and new numbers on them
         if (e.key === 'double') v.paintTurn();
-        if (e.key === 'bridge') [0, 1].forEach((m) => v.paintMonster(1 - e.seat, m)); // attacks say that it is up
+        if (e.key === 'bridge' || e.key === 'spikes') [0, 1].forEach((m) => v.paintMonster(1 - e.seat, m)); // attacks say that it is up, and what they cost
       };
       if (e.key === 'burn') return hits.kindle(e, c, ['furnace', 'kaboom'].includes(c.actor?.fx) ? [body(e.seat, c.actor.m)] : undefined);
       if (e.key === 'hot') { paint(); return heat(e, c); }
       if (e.key === 'bridge') { const up = e.n === 1; paint(); return bridge(e.seat, up, big); }
-      if (e.n > was && (e.key === 'next' || e.key === 'rage')) return forge(e, c, was, paint);
+      if (e.n > was && (e.key === 'next' || e.key === 'rage')) return Promise.all([forge(e, c, was, paint), c.actor?.fx === 'bomb' && c.steps[c.i + 1]?.t === 'max' && show(c.steps[++c.i], c)]); // an evolution brings both at once
       if (e.n > was && e.key === 'spikes') return toSign(e.seat, 'spikes', paint, { from: (i) => ({ x: from.x + (i - 1) * from.r * 0.6, y: from.y - from.r * 0.8 }), n: Math.min(6, e.add ?? e.n - was), draw: (i, to) => fx.piece('hand', Math.max(8, to.r), i % 2 ? '#ffd469' : '#dcb8ff', 6), land: () => { api.sound('clink'); run(huds[e.seat].bar, [{ scale: 1 }, { scale: 1.05, offset: 0.4 }, { scale: 1 }], { duration: 300 }); } });
       if (e.n > was && e.key === 'slow') { const at = body(e.seat, c.actor?.m ?? 0); return toSign(e.seat, 'slow', paint, { from: () => at, n: 1, ms: 380, draw: (i, to) => fx.piece('anchor', to.r * 1.1, '#a9b4d8', 0), lift: 0.35, land: () => api.sound('thump') }); }
       if (e.n > was && e.key === 'stand') return hope(e, from, paint);
       if (e.key === 'zaps') return charged(e, c, paint);
+      if (e.n > was && e.key === 'ticks') return rouse(e, c, paint);
       if (e.n && Object.hasOwn(omens, e.key) && big && !pace.calm) await omens[e.key](c);
       paint();
       if (!e.n) return;
@@ -507,11 +515,7 @@ export function createPlayer(v) {
           for (let k = 0; k < 3; k++) fx.throwIt(at, to, 220, flying(gem, at.r * 0.34), { delay: k * 30, lift: 0.2 });
           await wait(230);
         }
-        for (let j = 0; j < does.length; j++) {
-          const k = does[j], x = { ...of, i: k }, both = steps[k].t === 'hit' && steps[does[j + 1]]?.why === 'self' ? steps[does[++j]] : null; // it hurts both sides, and at once
-          if (both) await hiss(c.seat, m, tone);
-          if (steps[k].board) await (board = board.then(() => show(steps[k], x))); else await Promise.all([show(steps[k], x), both && show(both, { ...of, i: does[j] })]);
-        }
+        for (const k of does) await (steps[k].board ? (board = board.then(() => show(steps[k], { ...of, i: k }))) : show(steps[k], { ...of, i: k }));
       }));
     },
     async charge(e, c) {
@@ -525,7 +529,7 @@ export function createPlayer(v) {
     async turn(e, c) {
       await wait(c.mine ? 160 : 260);
       const { seat, swaps, status, less = 0 } = e, other = 1 - seat, flat = v.shown.turn === other || v.shown.players[other].bridge === 2; // while it is their own turn, nobody has to be kept out
-      Object.assign(v.shown, { turn: seat, swaps, less, turns: v.shown.turns + 1, fresh: 1, overtime: e.again ? 1 : 0 });
+      Object.assign(v.shown, { turn: seat, swaps, less, turns: v.shown.turns + 1, fresh: 1 });
       for (const p of v.shown.players) { p.matched = 0; for (const mon of p.team) Object.assign(mon, { warm: 0, fired: [0, 0] }); }
       Object.assign(c, { seat, foe: 1 - seat, mine: seat === me, actor: null }); // what their evolutions bring every turn comes after this
       tray.set(0, less); // the coins of the next turn are all new
@@ -549,9 +553,9 @@ export function createPlayer(v) {
 
   // ---------------------------------------------------------------- what evolutions and some moves do
 
-  /** Large words over the board. */
-  function text(words, cls, ms) {
-    const b = boardBox(), node = el('b', { class: `mm-num is-words ${cls}`, style: { left: `${b.x + b.w / 2}px`, top: `${b.y + b.h / 2}px`, maxWidth: `${b.w * 0.94}px` } }, words);
+  /** Large words over the board, in the middle or at `high`, from 0 to 1. */
+  function text(words, cls, ms, high = 0.5) {
+    const b = boardBox(), node = el('b', { class: `mm-num is-words ${cls}`, style: { left: `${b.x + b.w / 2}px`, top: `${b.y + b.h * high}px`, maxWidth: `${b.w * 0.94}px` } }, words);
     pops.append(node);
     run(node, [{ transform: 'translate(-50%, -50%) scale(.4)', opacity: 0 }, { transform: 'translate(-50%, -50%) scale(1.1)', opacity: 1, offset: 0.18 }, { transform: 'translate(-50%, -50%) scale(1)', opacity: 1, offset: 0.78 }, { transform: 'translate(-50%, -70%) scale(1)', opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'both' });
     wait(pace.calm ? Math.max(ms, 1200) : ms).then(() => node.remove());
@@ -688,6 +692,47 @@ export function createPlayer(v) {
       await wait(420);
     },
   };
+  /** The clock wakes up over the whole board, goes round, and takes its place beside the name. One can play again as soon as it runs. */
+  async function rouse(e, c, paint) {
+    const says = `${e.seat === me ? 'Their swaps give you' : 'Your swaps give them'} spikes`, when = { tick: 200, beat: 160, round: 660, full: 960, there: 1360 };
+    if (pace.calm || !c.actor?.big) { paint(); pop(chipOf(e.seat, 'ticks')); api.sound('tick'); if (c.actor?.big) text(says, 'is-tick', 1400); return wait(pace.calm ? 1100 : 300); }
+    const b = boardBox(), s = b.w / W, at = { x: b.x + b.w / 2, y: b.y + b.h * 0.41 };
+    paint();
+    const chip = chipOf(e.seat, 'ticks'), to = chip ? spot(chip) : silver(e.seat);
+    chip?.classList.add('is-coming');
+    fx.clockwork(at, to, b.h * 0.3, c.actor.tone, when);
+    text(says, 'is-tick', 1500, 0.91);
+    wait(when.tick).then(() => { api.sound('tick'); for (let i = 0; i < 3; i++) tiles.ripple((at.x - b.x) / s - 0.5, (at.y - b.y) / s - 0.5, { ms: 16, high: 0.09, delay: i * when.beat }); });
+    wait(when.full).then(() => { api.sound('bells'); quake(7); tiles.ripple((at.x - b.x) / s - 0.5, (at.y - b.y) / s - 0.5, { ms: 26, high: 0.24 }); fx.ring(at.x, at.y, b.h * 0.3, b.w * 0.75, '#ffd469', 520, 14); fx.burst(at.x, at.y, { n: 24, colors: ['#ffd469', '#fff0b8', c.actor.tone.light], shape: 'star', speed: [b.h * 0.8, b.h * 2.2], size: [4, 12], life: [420, 820], drag: 2 }); });
+    alone(wait(when.there).then(() => { const now = chipOf(e.seat, 'ticks'); now?.classList.remove('is-coming'); pop(now); api.sound('clink'); fx.ring(to.x, to.y, to.r * 0.6, to.r * 4, '#ffd469', 400, 6); }));
+    await wait(when.round - 140);
+  }
+  /** What a swap of the other side brings: a hand of a clock flies from between the two gems to the number of the spikes, and the sign for that ticks on. All of it beside the match. */
+  async function ticked(e, at) {
+    const p = v.shown.players[e.seat], own = p.team.find(({ id }) => ROSTER[id].evolve[LAST_FORM - 1].once.some((x) => x.ticks)), add = e.add ?? 1;
+    const paint = () => { p.spikes = e.n; v.paintHud(e.seat); for (const m of [0, 1]) { v.paintMonster(e.seat, m); v.paintMonster(1 - e.seat, m); } }, tell = () => spikesBy(e.seat, add);
+    if (own) say(e.seat, `${ROSTER[own.id].names[own.evolved]}: +${count(add, 'spike')}`);
+    if (pace.calm) { paint(); return tell(); }
+    fx.ring(at.x, at.y, at.r * 0.4, at.r * 1.3, '#ffd469', 260, 6);
+    await toSign(e.seat, 'spikes', paint, {
+      from: () => at, n: Math.min(3, add), ms: 300, step: 60, lift: 0.16, draw: (i, to) => (g, k) => { g.rotate(Math.PI * 2 * k); fx.piece('hand', at.r * 0.75 * (1 - k) + Math.max(8, to.r) * k, i % 2 ? '#ffe9a8' : '#ffd469')(g, 0); },
+      land: () => { tell(); api.sound('clink'); run(chipOf(e.seat, 'ticks'), [{ rotate: '0deg' }, { rotate: '-18deg', offset: 0.25 }, { rotate: '10deg', offset: 0.6 }, { rotate: '0deg' }], { duration: 280, easing: 'ease-out' }); },
+    });
+  }
+  /** So many spikes more, or fewer, beside their number. */
+  function spikesBy(seat, n) {
+    const chip = chipOf(seat, 'spikes'), at = chip ? spot(chip) : silver(seat), node = number(at, [n > 0 ? `+${n}` : `−${-n}`, el('i', { html: SIGNS.spikes })], 'is-spikes', true), half = node.offsetWidth / 2 + 3;
+    const b = wrap.getBoundingClientRect(), hp = huds[seat].bar.querySelector('.mm-hp__text').getBoundingClientRect(), left = hp.left - b.left, right = hp.right - b.left, over = hp.top - b.top > at.y && at.x + half > left && at.x - half < right; // where the signs stand above the health, it goes beside that
+    node.style.left = `${Math.max(half, Math.min(b.width - half, !over ? at.x : left + right < b.width ? right + half : left - half))}px`; // and it is often close to the edge
+  }
+  /** Spikes that are shot leave their number as fast as they leave the bar. */
+  async function shed({ n, spikes }, seat) {
+    const p = v.shown.players[seat], { n: drawn, step } = quillsOf(n), times = pace.calm ? 1 : Math.min(6, drawn);
+    spikesBy(seat, -n);
+    for (let i = 1; i <= times; i++) { p.spikes = spikes + Math.round(n * (1 - i / times)); v.paintHud(seat); await wait(pace.calm ? 0 : (step * drawn) / times); }
+    pop(chipOf(seat, 'spikes'));
+    for (const m of [0, 1]) { v.paintMonster(seat, m); v.paintMonster(1 - seat, m); }
+  }
   /** Both monsters can keep more from now on: light goes round, and their heaps get room. */
   async function roomier(n, c) {
     const at = body(c.seat, c.actor?.m ?? 0), tones = ['F', 'E', 'L', 'W', 'C'].map((g) => TONES[g].light), to = [0, 1].map((m) => fighter(c.seat, m));
@@ -724,16 +769,6 @@ export function createPlayer(v) {
     api.sound('jelly');
     quake(8);
   }
-  /** It hisses to all sides, and nobody is spared: neither the enemy nor whoever it fights for. */
-  async function hiss(seat, m, tone) {
-    const at = body(seat, m);
-    api.sound('sting');
-    if (pace.calm) return;
-    const far = Math.max(...[0, 1].map((k) => { const to = body(1 - seat, k); return Math.hypot(to.x - at.x, to.y - at.y); }));
-    for (let i = 0; i < 2; i++) fx.ring(at.x, at.y, at.r * 0.6, far, i ? TONES.E.light : tone.light, 420, 9, i * 80);
-    fx.burst(at.x, at.y, { n: 22, colors: [TONES.F.light, TONES.E.main, '#fff8df'], shape: ['star', 'flame'], speed: [at.r * 2, at.r * 7], size: [at.r * 0.05, at.r * 0.13], life: [300, 640] });
-    await wait(240);
-  }
   /** Another turn is coming. One can go on with this one while the stars still go round. */
   async function onceMore(seat, big) {
     const chip = chipOf(seat, 'again'), b = boardBox(), mid = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
@@ -746,23 +781,6 @@ export function createPlayer(v) {
     fx.loop(mid, Math.min(b.w, b.h) * 0.4, TONES.C, 1250);
     wait(470).then(() => { api.sound('bells'); quake(6, 120); fx.frame(b, TONES.C.main, 620, 0, b.w * 0.1); fx.burst(mid.x, mid.y, { n: 40, colors: [TONES.C.light, '#ffffff', '#ffe9a8'], shape: 'star', speed: [b.w * 0.5, b.w * 1.7], size: [4, 13], life: [600, 1200], drag: 2 }); });
     await wait(420);
-  }
-  /** Time runs backwards over the whole board, and the health bar with it. */
-  async function rewind(e, c) {
-    const p = v.shown.players[e.seat], b = boardBox(), mid = { x: b.x + b.w / 2, y: b.y + b.h / 2 }, was = p.hp, ms = 700, h = huds[e.seat];
-    api.sound('tick');
-    if (!pace.calm) {
-      fx.dial(mid, b.h * 0.42, c.actor?.tone ?? TONES.C, ms + 260, -3);
-      for (let i = 1; i <= 6; i++) wait((ms / 6) * i).then(() => { p.hp = Math.round(fx.lerp(was, e.hp, i / 6)); v.paintHud(e.seat); if (i % 2) api.sound('tick'); });
-      await wait(ms);
-    }
-    leaves(e, c);
-    pop(h.heart);
-    const at = body(e.seat, c.actor?.m ?? 0);
-    number(at, `+${e.n}`, 'is-heal is-great');
-    fx.light(at.x, at.y, at.r * 2.4, '#7dea7c', 560, 0, 0.55);
-    api.sound('bells');
-    await wait(pace.calm ? 700 : 160);
   }
   /** A flood of ink goes over the enemy before their charge comes along. */
   function flood(c) {
@@ -799,7 +817,7 @@ export function createPlayer(v) {
   /** Its zaps are stronger from here on: lightning jumps from its tail to the number, which goes up. That stands on the move for it, whatever has made it stronger. */
   async function charged(e, c, paint) {
     const { team } = v.shown.players[e.seat], actor = c.actor?.m ?? 0, all = [actor, 1 - actor].flatMap((m) => [0, 1].map((k) => [m, k])), [m, k] = all.find(([m, k]) => team[m] && effectsOf(team[m], k).some((x) => x.zaps)) ?? all[0];
-    const f = fighter(e.seat, actor), b = fighter(e.seat, m).buttons[k], goal = spot(b.words.offsetParent ? b.words : b.node), from = tailOf(f), at = where(f), n = 1 + Math.min(3, Math.floor(e.n / 3)), { main, light } = TONES.E;
+    const f = fighter(e.seat, actor), b = fighter(e.seat, m).buttons[k], goal = spot(b.does.offsetParent ? b.does : b.node), from = tailOf(f), at = where(f), n = 1 + Math.min(3, Math.floor(e.n / 3)), { main, light } = TONES.E;
     number({ x: at.x, y: at.y - at.r * 0.1 }, [el('i', { html: SIGNS.zaps }), String(e.n)], 'is-charge');
     api.sound('zap');
     if (!pace.calm) {
@@ -807,7 +825,7 @@ export function createPlayer(v) {
       await wait(90);
     }
     paint();
-    run(b.words, [{ scale: 1 }, { scale: 1.12, offset: 0.35 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
+    run(b.does, [{ scale: 1 }, { scale: 1.12, offset: 0.35 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
     fx.burst(goal.x, goal.y, { n: 12, colors: [main, light, '#fffdf0'], shape: 'bolt', speed: [goal.r * 4, goal.r * 13], size: [goal.r * 0.2, goal.r * 0.5], life: [260, 520] });
     await wait(pace.calm ? 800 : 260);
   }
@@ -965,6 +983,7 @@ export function createPlayer(v) {
   async function take(e, c) {
     const cells = e.groups.flatMap(([, at]) => at), { actor } = c;
     if (!cells.length) return;
+    if (e.by === 'eaten') { tiles.burst(cells); return void await wait(tiles.fall(e.board)); } // they went into the bite, see swallow()
     if (pace.calm || !e.arena) tiles.mark(cells, 'match');
     if (pace.calm) await wait(700);
     const box = boardBox(), s = box.w / W, X = (k) => box.x + (k + 0.5) * s, Y = (k) => box.y + (k + 0.5) * s, name = actor?.big && e.by === 'colour' ? 'swallow' : actor?.fx;
@@ -1054,14 +1073,14 @@ export function createPlayer(v) {
 
   /** Gems on the board that throw something themselves, for the last hits of a move that counts them: [[cells of the one hit], [of the next]]. */
   function throwers({ does, k }, n) {
-    const { per, of = 1 } = effectsOf(does, k).find((x) => x.hit !== undefined)?.times ?? {}, cells = GEM_NAMES[per] ? [...tiles.shown.toUpperCase()].flatMap((g, i) => (g === per ? [i] : [])) : [];
-    return Array.from({ length: Math.min(n - 1, Math.floor(cells.length / of)) }, (_, i) => cells.slice(i * of, (i + 1) * of));
+    const { base = 1, per, of = 1 } = effectsOf(does, k).find((x) => x.hit !== undefined)?.times ?? {}, cells = GEM_NAMES[per] ? [...tiles.shown.toUpperCase()].flatMap((g, i) => (g === per ? [i] : [])) : [];
+    return Array.from({ length: Math.min(n - base, Math.floor(cells.length / of)) }, (_, i) => cells.slice(i * of, (i + 1) * of));
   }
 
   /** What a move does before its first hit is seen before that: then the attack waits for it. */
   async function begin(c) {
     let k = c.i + 1;
-    while (c.steps[k]?.t === 'status') k++;
+    while (['status', 'shoot'].includes(c.steps[k]?.t)) k++;
     c.waits = k > c.i + 1 && strikes(c.steps[k]);
     if (c.waits && c.actor.fx === 'kaboom') return blast(c, k);
     if (!c.waits) await launch(c);
@@ -1076,21 +1095,40 @@ export function createPlayer(v) {
     quake(14);
     tiles.ripple((to.x - b.x) / s - 0.5, (to.y - b.y) / s - 0.5, { ms: 34, high: 0.34 });
   }
+  /**
+   * A wave eats some rows, and every gem goes as it gets there: what is water leaps out of it at the enemy, the others are washed away, and nothing flies to a heap. See `tide` in moves.js.
+   * `eaten`: the step that tells which. After a blow that ends the match there is none: then it is what the move would eat, and paintAll puts it back, because the rules have left it there.
+   */
+  function swallow({ actor: { m, does }, seat, mine }, eaten) {
+    const low = effectsOf(does, does.k).find((x) => x.eat)?.low ?? 1, cells = [...new Set(eaten?.groups.flatMap(([, at]) => at) ?? Array.from({ length: low * W }, (_, i) => (H - low) * W + i))], water = cells.filter((i) => tiles.shown[i].toUpperCase() === 'W'), others = cells.filter((i) => !water.includes(i));
+    const { dir, run, fly, when, hit: due } = tideOf(mine ? 1 : -1), own = body(seat, m), more = Math.max(0, (does.was?.W ?? 0) - water.length); // Encore bites as hard as the first time, with less water it has to bring the rest
+    if (pace.calm) { tiles.mark(water, 'match'); tiles.mark(others, 'gone'); if (!eaten) wait(900).then(() => { tiles.mark(water, 'match', false); tiles.mark(others, 'gone', false); }); return null; }
+    shatter(others.map((i) => [tiles.shown[i].toUpperCase(), [i]]), when);
+    water.filter((i) => tiles.frozen.includes(i)).forEach((i) => chips(cellSpot(i), 5, when(i)));
+    if (water.length >= FLOOD) { wait(120).then(() => api.sound('quake')); quake(6, 240); tiles.hop([...tiles.shown].flatMap((_, i) => (cells.includes(i) ? [] : [i])), (i) => when(i) + 20, 0.2); }
+    const drops = [...water.map((i) => ({ ...cellSpot(i), late: when(i) })), ...Array.from({ length: more }, (_, k) => ({ ...own, r: own.r * 0.5, late: (run * k) / more }))], hit = due(drops);
+    wait(hit - 60).then(() => api.sound('crunch'));
+    tiles.burst(cells, (i) => (water.includes(i) ? { ms: 60, delay: when(i), way: [{}, { opacity: 0 }] } : { ms: 300, delay: when(i), way: [{}, { x: dir * 0.6, y: -0.5, turn: dir * 70, size: 0.92, offset: 0.4 }, { x: dir * 1.5, y: -0.15, turn: dir * 200, size: 0.2, opacity: 0 }] }));
+    return { dir, run, fly, hit, drops, deep: new Set(cells.map((i) => Math.floor(i / W))).size };
+  }
+
   /** The attack itself, up to its first impact. `i`: the step that begins it. `heat`: the burn that comes with it. */
   async function launch(c, i = c.i + 1, heat = 0) {
     const { actor, seat, foe, steps } = c, f = fighter(seat, actor.m), from = body(seat, actor.m), to = body(foe, actor.m), after = steps.slice(i), burn = after.find((e) => e.key === 'burn'), chip = chipOf(foe, 'burn');
     const cleared = after.find((e) => e.t === 'clear' && e.by !== 'match' && !e.arena), cells = cleared?.groups.flatMap(([, at]) => at) ?? [], targets = cleared && cells.map(cellSpot), { row } = rowOf(steps, i), n = Math.max(1, row.length), beats = beatsOf(n), given = after[0]?.t === 'charge' ? after[0].gain[0] : null;
     const spots = c.spots = fan(n).map(([x, y]) => ({ x: to.x + x * to.r, y: to.y + y * to.r, r: to.r })), helpers = actor.does ? throwers(actor, n) : [];
     if (ON_SELF.has(actor.fx)) cheer(f); else lunge(f, to, actor.fx);
-    api.sound({ bite: 'crunch', bark: 'crunch', snap: 'crunch', claws: 'slash', scratch: 'slash', slash: 'slash', thorns: 'slash', spikes: 'clink', wall: 'guard', crush: 'thump', bomb: 'swap', shards: 'ice', lance: 'ice', nip: 'crunch', fizz: 'crunch', tide: 'splash', storm: 'thunder', kaboom: 'swap', clock: 'tick', sonic: 'bass', bass: 'bass', encore: 'bass', drill: 'stampede', stoke: 'clink', glint: 'twinkle', horizon: 'drain' }[actor.fx] ?? SOUND[actor.gem] ?? 'cosmos');
+    api.sound({ bite: 'crunch', bark: 'crunch', snap: 'crunch', claws: 'slash', scratch: 'slash', slash: 'slash', thorns: 'slash', spikes: 'clink', wall: 'guard', crush: 'thump', bomb: 'swap', shards: 'ice', lance: 'ice', nip: 'crunch', fizz: 'crunch', tide: 'splash', storm: 'thunder', kaboom: 'swap', quills: 'tick', sonic: 'bass', bass: 'bass', encore: 'bass', drill: 'stampede', stoke: 'clink', glint: 'twinkle', horizon: 'drain' }[actor.fx] ?? SOUND[actor.gem] ?? 'cosmos');
     if (!ON_SELF.has(actor.fx) && !pace.calm) await wait(FAR.has(actor.fx) ? 60 : 170);
     if (cleared?.by === 'ice' && !pace.calm) cells.forEach((k, j) => wait(j * Math.min(26, 200 / cells.length)).then(() => tiles.crack([k])));
     helpers.forEach((cells, k) => tiles.hop(cells, () => 60 + beats[n - helpers.length + k]));
-    const paid = Object.values(actor.paid ?? {}).reduce((sum, k) => sum + k, 0);
+    const paid = Object.values(actor.paid ?? {}).reduce((sum, k) => sum + k, 0), quills = c.shot?.n ?? actor.does?.shot ?? 0; // Encore only copies them, and then nobody has fewer
+    if (c.shot) beside(c, shed(c.shot, seat));
+    if (actor.fx === 'quills' && !pace.calm) { const { stand, go } = quillsOf(quills); wait(stand - 80).then(() => api.sound('whoosh')); wait(go).then(() => api.sound('slash')); }
     if (actor.fx === 'horizon') { const b = boardBox(), s = b.w / W, { much, feed } = feeding(paid); tiles.lean((to.x - b.x) / s - 0.5, (to.y - b.y) / s - 0.5, feed + 130, much); }
     await fx.move(actor.fx, {
       from, to, tone: actor.tone, tones: actor.tones, gem: actor.gem, board: boardBox(), targets, strong: actor.k === 1, stage: { w: wrap.clientWidth, h: wrap.clientHeight }, friends: [0, 1].map((m) => body(seat, m)),
-      spots, beats, helpers: helpers.map((cells) => cells.map(cellSpot)), power: row[0]?.[0].n ?? burn?.add ?? after.find((e) => e.key === 'zaps')?.n ?? 0, tail: actor.fx === 'zap' ? tailOf(f) : null, heat, pile: chip && spot(chip), own: cleared?.groups.flatMap(([g, at]) => (g === actor.gem || g === '*' ? at : [])).map(cellSpot), paid, into: given && toneOf(given[1]),
+      spots, beats, quills, homes: c.shot && hits.along(seat, quillsOf(quills).n), helpers: helpers.map((cells) => cells.map(cellSpot)), power: row[0]?.[0].n ?? burn?.add ?? after.find((e) => e.key === 'zaps')?.n ?? 0, tail: actor.fx === 'zap' ? tailOf(f) : null, heat, pile: chip && spot(chip), bite: actor.fx === 'tide' ? swallow(c, cleared) : null, paid, into: given && toneOf(given[1]),
     });
   }
 

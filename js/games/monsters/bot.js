@@ -6,16 +6,17 @@
 //   Then it evolves, if that is worth the swap it takes. A last form always is.
 //   Of the other matches it takes the one with the most gems its monsters have room for. It likes it when a second one falls out of the first, and when
 //   the enemy needs those gems too. It breaks the enemy's ice, and all the more when there is hardly a match left. Its own ice it keeps, once it stays.
-//   What paints or collects gems it uses before its other swaps, because new matches come out of it. After its swaps come the other moves: those that
+//   Where a swap gives the enemy spikes, it leaves those that bring less than that costs.
+//   What paints, collects or eats gems it uses before its other swaps, because new matches come out of it. After its swaps come the other moves: those that
 //   help first, then the big ones. A quick one only if it makes about as much of its gems, or if a row of uses would end without it.
-//   A bonus that waits for the next attack goes to the one that hits most often. Encore waits for a good attack.
+//   A bonus that waits for the next attack goes to the one that hits most often. Encore waits for a good attack. Spikes are shot when the battle is nearly over.
 //   Nobody likes to wait: when its turn gets long, it thinks faster, then leaves the swaps, uses one or two moves that bring the most, and ends it.
 //
 // It thinks no further than its next action, and never looks at `state.rng`, which knows the gems to come. Pure, like logic.js.
 import { BERRY, SWAPS, W, collapse, decode, isFrozen, matches, matching, swapped, swaps } from './board.js';
 import { EFFECTS, attacks, bringsOf, kindOf, pile, sized, standsWith } from './effects.js';
 import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, LARGE, RED_MOON, USES, canFire, canGrow, grown, matchesLeft, mostOf, openFor } from './logic.js';
-import { LAST_FORM, ROSTER, askOf, effectsOf, priceOf } from './roster.js';
+import { LAST_FORM, ROSTER, askOf, effectsOf, priceOf, repeatOf } from './roster.js';
 
 const sum = (list, f) => list.reduce((n, x) => n + (f(x) || 0), 0);
 /** The one with the highest score, or undefined. */
@@ -26,12 +27,12 @@ const chargeOf = (player) => sum(player.team, (mon) => sum(Object.values(mon.cha
 
 /** Who does well in an arena, and who does badly: 54 % or more and 46 % or less, on average over the two players of dev/monsters-balance.mjs. After a change of the balance, look there again. */
 const KNOWN = {
-  springs: ['prismite', 'cinderpaw'],
-  lava: ['nebkit voltray', 'coilbit twigator cinderpaw'],
-  castle: ['nebkit voltray', 'cinderpaw'],
-  crystals: ['voidling narlet beatkin twigator cinderpaw tockling', 'prismite embercrow kilnling voltray'],
-  aurora: ['voltray', 'narlet'],
-  swamp: ['finlet sporling embercrow twigator', 'snipkin nebkit inkpip tockling'],
+  springs: ['prismite', 'narlet voidling'],
+  lava: ['prismite', 'narlet'],
+  castle: ['snaplet prismite', 'narlet'],
+  crystals: ['cinderpaw sporling beatkin snaplet twigator', 'voltray embercrow kilnling nebkit tockling'],
+  aurora: ['voltray tockling', 'narlet finlet'],
+  swamp: ['cinderpaw embercrow tockling twigator coilbit', 'voidling narlet nebkit beatkin'],
 };
 
 function pick(s, me, random) {
@@ -49,13 +50,14 @@ const part = (n, of) => (n === 'all' ? of : Math.min(n, of));
 const on = (board, gem) => [...board.toUpperCase()].filter((g) => g === gem).length;
 /** More burn on top of what is there. Some of it will be left when the battle is over, unless it grows: then all of it burns every turn. */
 const burnt = (n, foe) => (foe.grows ? 5 * n + (foe.burn ? 0 : 10) : n * Math.min(foe.burn, 6) + pile(Math.min(n, 8)));
+/** So many more of what lasts and hurts a little every time. The longer the battle goes on, the more often it will. */
+const chips = (n, { me, foe }) => (n * Math.min(me.hp, foe.hp)) / 15;
 
 /** By kind of effect, see effects.js, with its numbers as they are right now. Rough ones, the way people would say them. */
 const WORTH = {
   hit: (e, about) => damage(e, about) + hits(e, about) * worth(bringsOf(e, about.me), about) + (e.streak ? 3 * e.hit : 0), // a row makes the next ones stronger
   blast: (e) => e.blast,
   self: (e, { me }) => (me.hp > e.self + 10 ? -e.self : -99),
-  bleed: (e, { me, foe }) => (me.hp + 40 > foe.hp ? 5 * e.bleed : 0),
   burn: (e, { foe }) => burnt(e.burn, foe),
   grows: (e, { foe }) => 20 + 5 * foe.burn,
   sparks: () => 30,
@@ -63,10 +65,10 @@ const WORTH = {
   heal: (e, { me }) => part(e.heal, me.max - me.hp),
   max: (e) => e.max / 2,
   shield: (e) => e.shield,
-  spikes: (e, { me, foe }) => (e.spikes * Math.min(me.hp, foe.hp)) / 15, // the longer the battle still lasts, the more hits they will answer
+  spikes: (e, about) => chips(e.spikes, about),
+  shoot: (e, about) => -chips(Math.ceil(about.me.spikes / 2), about),
   bridge: () => 40,
   stand: (e, { me }) => standsWith(me.max, e.stand),
-  rewind: (e, { me }) => (me.past.at(-1 - e.rewind) ?? me.past[0]) - me.hp,
   steal: (e, { foe }) => 5 * part(e.steal, foe.berries),
   drain: (e, { foe }) => (e.keep ? 3 : 2) * part(e.drain, chargeOf(foe)),
   slow: (e, { foe }) => 12 * part(e.slow, SWAPS - foe.slow),
@@ -76,11 +78,11 @@ const WORTH = {
   again: () => 40,
   next: (e) => 1.5 * e.next,
   rage: (e) => 8 * e.rage,
-  clear: (e, { s, me }) => 2 * (e.clear === 'colour' ? on(s.board, e.gem) : e.clear === 'some' ? e.n : e.clear === 'area' ? e.n * e.n : e.clear === 'ice' ? s.board.replace(/[^a-z]/g, '').length : e.clear === 'bottom' ? W * e.low : 6) * (e.gem ? sum(me.team, (mon) => e.gem in mon.charge) : 1),
+  clear: (e, { s, me }) => 2 * (e.clear === 'colour' ? on(s.board, e.gem) : e.clear === 'some' ? e.n : e.clear === 'area' ? e.n * e.n : e.clear === 'ice' ? s.board.replace(/[^a-z]/g, '').length : 6) * (e.gem ? sum(me.team, (mon) => e.gem in mon.charge) : 1),
   paint: (e) => (e.paint === '*' ? 5 : e.low ? 4 : 2) * part(e.n, W),
   freeze: (e) => 2 * e.freeze,
   firm: () => 20,
-  zaps: (e, { me, foe }) => (e.zaps * Math.min(me.hp, foe.hp)) / 15, // the longer the battle still lasts, the more of them will come
+  zaps: (e, about) => chips(e.zaps, about),
   charge: (e) => 6 * e.charge,
   tap: (e, { s, me }) => 3 * on(s.board, e.tap) * me.team.filter((mon) => e.tap in mon.charge).length,
   trade: (e, { mon }) => { // good for the other move, as soon as only this colour is missing for it
@@ -95,9 +97,10 @@ function movesFor(about) {
   const { s, me, foe } = about, last = s.lastMove;
   return me.team.flatMap((mon, m) => [0, 1].map((k) => {
     const paid = priceOf(mon, k) ?? askOf(mon, k).pay, cost = Object.entries(paid), at = { ...about, board: s.board, move: { used: mon.used, paid } }, echo = effectsOf(mon, k).some((e) => e.echo);
-    const does = echo ? (last ? sized(effectsOf(last, last.k), { ...at, move: last }) : []) : sized(effectsOf(mon, k), at), often = sum(does, (e) => (e.hit === undefined ? 0 : e.times ?? 1));
-    const hurts = Math.max(0, often * foe.spikes - me.shield), all = worth(does, { ...about, mon }) - hurts / 2;
-    const feeds = does.some((e) => e.clear || e.paint || e.each?.some((x) => x.paint));
+    const does = echo ? (last ? sized(repeatOf(last), { ...at, move: last }) : []) : sized(effectsOf(mon, k), at), often = sum(does, (e) => (e.hit === undefined ? 0 : e.times ?? 1));
+    const hurts = Math.max(0, often * foe.spikes - me.shield), row = !echo && does.find((e) => e.streak); // a streak: one more hit every time, as long as no turn passes without it
+    const all = worth(does, { ...about, mon }) - hurts / 2 + (row ? 2 * (row.hit + me.rage) : 0);
+    const feeds = does.some((e) => e.clear || e.eat || e.paint || e.each?.some((x) => x.paint));
     return { m, k, cost, echo, often, feeds, now: canFire(s, m, k) && hurts < me.hp, attack: attacks(does), damage: sum(does, (e) => damage(e, about)), all, each: all / sum(cost, ([, n]) => n) };
   }));
 }
@@ -153,14 +156,15 @@ function turn(s, me, foe, random) {
   const due = moves.filter((x) => {
     const mon = me.team[x.m], partner = moves[2 * (1 - x.m) + 1];
     if (!x.now || x.each < 1.2) return false;
-    if (x.echo) return x.all >= 0.7 * partner.all;
+    if (x.echo) return x.all >= 0.7 * partner.all || !partner.attack || partner.cost.some(([g, n]) => me.team[partner.m].charge[g] < n / 2); // it waits for the big move of the other one, if that is not far away
     if (me.firm && s.frost === s.turn && matchesLeft(s) < 4 && effectsOf(mon, x.k).some((e) => e.clear === 'ice')) return false; // very soon all of it shatters
-    return x.k || x.each >= 0.8 * moves[2 * x.m + 1].each || (ROSTER[mon.id].streak && mon.used > 1 && !mon.warm);
+    const big = moves[2 * x.m + 1], shared = sum(x.cost, ([g, n]) => (big.cost.some((c) => c[0] === g) ? n : 0)); // what the big move does not need costs nothing
+    return x.k || x.all >= 0.8 * shared * big.each || (ROSTER[mon.id].streak && mon.used > 1 && !mon.warm);
   });
   const rank = (x) => (late ? x.all : !x.attack ? 200 : me.next ? x.often * me.next : x.echo ? 0.5 : x.k);
   const go = (list) => (list.length && soFar(s) <= ENOUGH ? fire(best(list, rank)) : undefined);
 
-  const found = s.swaps > 0 && !late ? match(about, random) : undefined, swap = ([a, b]) => ({ type: 'swap', a, b });
+  const found = s.swaps > 0 && !late ? match(about, random) : undefined, swap = ([a, b]) => ({ type: 'swap', a, b }), costs = chips(foe.ticks, about) / 2.5; // so many gems the spikes are worth that the enemy gets for a swap
   if (found?.n >= FIRST) return swap([found.a, found.b]);
 
   // What comes with every turn or stays for good is always worth it. Everything else has to be worth the swap it takes. With many berries it sooner is, but not
@@ -175,7 +179,7 @@ function turn(s, me, foe, random) {
   if (s.swaps > 0 && !me.next) { const first = go(due.filter((x) => x.feeds)); if (first) return first; }
 
   const ahead = s.swaps > 1 && !late ? prepared(openFor(s, s.turn), found ? LARGE : 0) : undefined;
-  if (ahead || found) return swap(ahead ?? [found.a, found.b]);
+  if (found ? found.n > costs : ahead && 2 * costs < 4) return swap(ahead ?? [found.a, found.b]);
 
   return go(due) ?? { type: 'end' };
 }
@@ -183,19 +187,19 @@ function turn(s, me, foe, random) {
 // ---------------------------------------------------------------- its pace
 
 /** How long play.js shows a step to the one who watches, in ms, if nothing else happens beside it. `next`: the step after it. `second`: the same move has been there before in this turn. */
-const HIT = { zap: 0, self: 0, spikes: 560, burn: 320, every: 1020 }, CLEAR = { some: 980, ice: 1000 };
+const HIT = { zap: 0, self: 0, spikes: 560, burn: 320, every: 1020 }, CLEAR = { some: 980, ice: 1000, eaten: 400 };
 const SHOWN = {
   swap: (e, next) => (next?.t === 'clear' ? 740 : 1080), clear: ({ by, arena, chain, whole }) => (arena ? 950 : by === 'match' ? 760 * (1 - 0.09 * Math.min(4, Math.max(0, chain - 1))) : whole ? 1950 : CLEAR[by] ?? 1150),
   paint: 780, ice: 800, thaw: 230, renew: 900, fire: ({ k }, next, second) => (!k ? 940 : second ? 1200 : 1720), echo: 1180, hit: ({ why }) => HIT[why] ?? 660, stand: 1600, max: 610, shield: 800,
-  heal: ({ back, arena }) => (back ? 1060 : arena ? 0 : 560), charge: ({ arena }) => (arena ? 320 : 900), steal: ({ n }) => (n ? 900 : 100), drain: ({ lost }) => (lost.length ? 920 : 100), fade: 320, status: ({ from }) => (from === 'grow' ? 100 : 700),
+  heal: ({ arena }) => (arena ? 0 : 560), shoot: 160, charge: ({ arena }) => (arena ? 320 : 900), steal: ({ n }) => (n ? 900 : 100), drain: ({ lost }) => (lost.length ? 920 : 100), fade: 320, status: ({ from }) => (from === 'grow' ? 100 : 700),
   swaps: (e, next) => (next?.t === 'power' || next?.key === 'zaps' ? 0 : 680), used: 200, evolve: ({ form }, next) => (form === LAST_FORM ? 2900 : 1700) + (next ? 0 : 180), turn: (e, next) => (next ? 380 : 590),
 };
 /**
  * How long it shows an action: at least what play.js really takes, or nobody could follow. Three things happen at once there: the hits of a row are faster and faster, and what they bring comes
  * along with the next one. The gifts of both monsters come together, only the board takes one after the other.
  */
-export function shown({ steps }, second = false) {
-  const final = steps.findLastIndex((e) => e.why === 'move'), brought = new Set();
+export function shown({ steps: all }, second = false) {
+  const steps = all.filter((e) => e.from !== 'swap'), final = steps.findLastIndex((e) => e.why === 'move'), brought = new Set();
   let ms = 200, hits = 0, gifts = []; // it waits a little before and after
   const open = () => { if (gifts.length) ms += Math.max(...gifts.map((g) => g.all), sum(gifts, (g) => g.board)); gifts = []; };
   steps.forEach((e, i) => {

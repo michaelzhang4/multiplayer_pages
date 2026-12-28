@@ -4,7 +4,7 @@
 import { ARENAS, keepsCharge } from './arenas.js';
 import { EXPLAINS, count, everyTurn, gainFor, gemsIn, lastingFor, lastsFor, pastFor, people, phraseFor, sentencesFor, sized, times, wordsFor } from './effects.js';
 import { BERRY_HEALS, EVOLVE_COST, FIRST_STRIKE, LARGE, RED_MOON, START_SWAPS, SWAPS, USES, mostOf, surplus } from './logic.js';
-import { LAST_FORM, ROSTER, askOf, effectsOf, everyOf, movesOf, priceOf } from './roster.js';
+import { LAST_FORM, ROSTER, askOf, effectsOf, everyOf, movesOf, priceOf, repeatOf } from './roster.js';
 import { signsOf } from './signs.js';
 
 /** What the next hit of a player gets on top. For whoever is not to move it will be the first one of a turn. */
@@ -21,9 +21,9 @@ function standing(s, { seat, mine, name }, mon, k) {
   if (!s || s.phase === 'pick') return { mine, name };
   const { lastMove: last } = s, ask = k === undefined ? null : askOf(mon, k);
   return {
-    mine, name, overtime: s.turn === seat && s.overtime > 0, ...bonuses(s, seat),
+    mine, name, ...bonuses(s, seat),
     at: { me: s.players[seat], foe: s.players[1 - seat], board: s.board, move: { used: mon.used, paid: ask ? priceOf(mon, k) ?? ask.pay : {} } }, ask: ask?.get && ask,
-    last: last && { name: movesOf(last)[last.k].name, effects: effectsOf(last, last.k), move: last },
+    last: last && { name: movesOf(last)[last.k].name, effects: repeatOf(last), move: last },
   };
 }
 
@@ -75,7 +75,7 @@ function formCard(mon, form, s, who) {
   const { names: { [form]: title }, evolve: { [form - 1]: gain }, forms: { [form - 1]: { moves } } } = ROSTER[mon.id], { mine, name } = who;
   const does = sentencesFor(gain.every, { mine, name, every: true, firm: s?.players[who.seat]?.firm > 0 }), always = `at the ${gain.ends ? 'end' : 'start'} of each of ${people(mine, name).your} turns:`, every = (begin) => (does.length ? [begin, ...does] : []);
   if (mon.evolved >= form) return { title, lines: [...pastFor(gain, { ...who, moves }), ...every(`A${always.slice(1)}`)] };
-  const at = { ...standing(s, who, mon), moves, growing: true };
+  const at = { ...standing(s, who, mon), moves };
   return { title, cost: { B: EVOLVE_COST[form - 1] }, swap: 1, lines: [...sentencesFor(gain.once, at), ...lastingFor(gain.always, at), ...every(`${gain.ends || (gain.later && !gain.once.length) ? 'From now on' : gain.later ? 'Then' : 'Now, and'} ${always}`)] };
 }
 export const evolveCard = (mon, s, who) => formCard(mon, 1, s, who);

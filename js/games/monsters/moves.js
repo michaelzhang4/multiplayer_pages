@@ -193,26 +193,35 @@ export const MOVES = {
     });
     await wait(168);
   },
-  /** The water of the row leaps up, becomes a mouth, and that bites: the more water, the larger it is. */
-  async tide({ scene, throwIt, piece, jaws, burst, ring, light, own, from, to, tone, power, lerp, wait }) {
-    const strong = Math.min(1.75, 0.7 + power / 70), drops = own?.length ? own : [from], fly = 330, step = Math.min(38, 260 / drops.length), last = (drops.length - 1) * step;
-    drops.forEach((at, i) => {
-      const goal = { x: to.x + (i / Math.max(1, drops.length - 1) - 0.5) * to.r * 1.1, y: to.y + to.r * 0.2 };
-      ring(at.x, at.y, at.r * 0.4, at.r * 1.4, tone.light, 280, 6, i * step);
-      for (let k = 0; k < 2; k++) throwIt(at, goal, fly, piece('drop', to.r * (0.22 - 0.07 * k), k ? tone.light : tone.main, 0, Math.atan2(goal.y - at.y, goal.x - at.x) - Math.PI / 2), { delay: i * step + k * 45, lift: 0.1 * (k ? 1 : -1) });
+  /** A wave runs over the rows that it eats. All water in its way leaps out of it and at the enemy and makes it higher, and there it becomes a mouth: the more water, the larger the bite. */
+  async tide({ scene, surf, wave, jaws, burst, ring, light, bite, board, to, stage, lerp, out, wait }) {
+    const { run, fly, hit, dir, deep, drops } = bite, tone = TONES.W, s = board.w / W, much = 1 - Math.exp(-drops.length / 6), strong = 0.85 + 0.9 * much, r = to.r * strong;
+    const at = { x: Math.max(r, Math.min(stage.w - r, to.x)), y: Math.max(r, to.y) }, foot = to.y + to.r * 0.75, x = board.x + board.w / 2, half = board.w / 2 + s;
+    const since = (t, ms) => drops.reduce((n, { late }) => n + Math.max(0, Math.min(1, (t - late - ms) / 110)), 0); // how much of the water has jumped, or has arrived
+    wave(x - dir * half, x + dir * half, board.y + board.h, s * (0.45 + 0.7 * deep), tone, run, 0, (t) => 1 + 0.11 * since(t, 0));
+    drops.forEach(({ late, ...gem }, i) => {
+      const goal = { x: to.x + ((i * 0.38) % 1 - 0.5) * to.r * 0.9, y: foot - to.r * 0.5 }, far = Math.hypot(goal.x - gem.x, goal.y - gem.y), over = { x: lerp(gem.x, goal.x, 0.3) + (i % 2 ? 0.1 : -0.1) * far, y: Math.min(gem.y, goal.y) - Math.max(far * 0.12, gem.r * 4) }, small = Math.min(gem.r, to.r) * 0.42;
+      if (drops.length < 5) ring(gem.x, gem.y, gem.r * 0.4, gem.r * 1.5, tone.light, 300, 6, late);
+      scene(fly, (c, k) => {
+        const q = k ** 1.25, u = 1 - q, px = u * u * gem.x + 2 * u * q * over.x + q * q * goal.x, py = u * u * gem.y + 2 * u * q * over.y + q * q * goal.y, dx = u * (over.x - gem.x) + q * (goal.x - over.x), dy = u * (over.y - gem.y) + q * (goal.y - over.y);
+        c.translate(px, py); c.rotate((Math.atan2(dy, dx) - Math.PI / 2) * out(Math.min(1, k * 4)));
+        const size = lerp(gem.r * 0.62, small, q) * (1 + 0.35 * Math.sin(Math.min(1, k * 3) * Math.PI));
+        c.scale(size, size * (1 + 0.5 * q)); c.lineJoin = 'round'; c.lineWidth = 0.36; c.strokeStyle = INK; c.stroke(SHAPES.drop); c.fillStyle = tone.main; c.fill(SHAPES.drop);
+        c.fillStyle = '#d9f3ff'; c.beginPath(); c.ellipse(-0.28, 0.32, 0.17, 0.36, 0.35, 0, TAU); c.fill();
+      }, late);
     });
-    scene(last + fly + 60, (c, _, t) => { // it gathers into a wave before it opens
-      const k = Math.max(0, Math.min(1, (t - fly * 0.7) / (last + fly * 0.3 + 1))), r = to.r * strong * (0.25 + 0.6 * k);
-      if (!k) return;
-      c.translate(to.x, to.y + to.r * 0.25); c.globalAlpha = 0.85; c.fillStyle = INK; c.beginPath(); c.ellipse(0, 0, r * 1.12, r * (0.72 + 0.08 * Math.sin(t / 30)) + 4, 0, 0, TAU); c.fill(); c.fillStyle = tone.main; c.beginPath(); c.ellipse(0, 0, r * 1.08, r * (0.68 + 0.08 * Math.sin(t / 30)), 0, 0, TAU); c.fill();
-      c.fillStyle = tone.light; c.beginPath(); c.ellipse(-r * 0.3, -r * 0.28, r * 0.4, r * 0.16, -0.3, 0, TAU); c.fill();
+    scene(hit + 90, (c, _, t) => { // it piles up in front of the enemy, higher with every gem
+      const n = since(t, fly - 60), k = t > hit - 40 ? Math.max(0, 1 - (t - hit + 40) / 130) : 1;
+      if (!n) return;
+      const h = to.r * (0.75 + 1.35 * (1 - Math.exp(-n / 5)));
+      c.translate(to.x - dir * h * 0.1, foot); surf(c, dir * h, h * (0.95 + 0.07 * Math.sin(t / 34)) * k, tone);
     });
-    await wait(last + fly - 70);
-    jaws(to.x, to.y, to.r * strong, tone, { ms: 520 });
-    await wait(200);
+    await wait(hit - SNAP);
+    jaws(at.x, at.y, r, tone, { ms: SNAP / 0.4 });
+    await wait(SNAP);
     light(to.x, to.y, to.r * 1.7 * strong, tone.glow, 460);
     ring(to.x, to.y, to.r * 0.3, to.r * 1.5 * strong, '#f2fdff', 440, to.r * 0.16);
-    burst(to.x, to.y, { n: Math.round(20 + 18 * strong), colors: [tone.main, tone.light, '#f2fdff'], shape: ['drop', 'dot'], speed: [to.r * 1.5, to.r * 6 * strong], angle: [-3, -0.14], size: [to.r * 0.06, to.r * 0.17], gravity: to.r * 10, drag: 0.7, life: [500, 1050] });
+    burst(to.x, to.y, { n: Math.round(12 + 34 * much), colors: [tone.main, tone.light, '#f2fdff'], shape: ['drop', 'dot'], speed: [to.r * 1.5, to.r * (4 + 6 * much)], angle: [-3, -0.14], size: [to.r * 0.06, to.r * (0.13 + 0.08 * much)], gravity: to.r * 10, drag: 0.7, life: [500, 1050] });
   },
   /** A bite that hisses: fire and sparks by turns. */
   async fizz({ jaws, zigzag, burst, to, tone, tones, spots, beats, wait }) {
@@ -236,13 +245,13 @@ export const MOVES = {
   },
   /** The door of the furnace opens: everything forged so far goes in, and comes out as one blast of fire. `power`: how much burn it is. */
   async furnace({ scene, burst, glow, light, ring, from, to, tone, power, wait }) {
-    const n = Math.max(2, Math.min(9, Math.round(power / 3))), feed = 340, blow = 430, strong = Math.min(1.6, 0.75 + power / 30), a = Math.atan2(to.y - from.y, to.x - from.x), far = Math.hypot(to.x - from.x, to.y - from.y);
+    const much = Math.min(1, power / 60), n = Math.round(2 + 10 * much), flames = Math.round(18 + 16 * much), feed = 340, blow = 430, strong = 0.8 + 1.1 * much, a = Math.atan2(to.y - from.y, to.x - from.x), far = Math.hypot(to.x - from.x, to.y - from.y);
     for (let i = 0; i < n; i++) { const turn = (i / n) * TAU; scene(feed, (c, k) => { const q = 1 - k ** 1.8; blade(c, from.x + Math.cos(turn + k * 4) * from.r * 1.25 * q, from.y + Math.sin(turn + k * 4) * from.r * 1.05 * q, from.r * 0.27 * (0.4 + 0.6 * q), turn + k * 7, tone); }, 0); }
     scene(feed + blow, (_, k, t) => glow(from.x, from.y + from.r * 0.2, from.r * (0.4 + Math.min(1, t / feed) * 1.1 * strong), tone.glow, Math.min(1, k * 3, (1 - k) * 4)));
     await wait(feed);
-    for (let i = 0; i < 26; i++) {
-      const spread = (Math.random() - 0.5) * 0.34, ms = any(210, 330), size = to.r * any(0.16, 0.34) * strong, color = one([tone.main, tone.main, tone.light, '#fff3b0']);
-      scene(ms, (c, k) => { const x = from.x + Math.cos(a + spread * k) * far * k * 1.04, y = from.y + Math.sin(a + spread * k) * far * k * 1.04; c.globalAlpha = k > 0.85 ? (1 - k) / 0.15 : 1; c.translate(x, y); c.rotate(a + Math.PI / 2); const s = size * (0.45 + k); c.scale(s, s * 1.3); c.lineWidth = 0.36; c.lineJoin = 'round'; c.strokeStyle = INK; c.stroke(SHAPES.flame); c.fillStyle = color; c.fill(SHAPES.flame); }, (i / 26) * (blow - 150));
+    for (let i = 0; i < flames; i++) {
+      const spread = (Math.random() - 0.5) * (0.28 + 0.16 * much), ms = any(210, 330), size = to.r * any(0.16, 0.34) * strong, color = one([tone.main, tone.main, tone.light, '#fff3b0']);
+      scene(ms, (c, k) => { const x = from.x + Math.cos(a + spread * k) * far * k * 1.04, y = from.y + Math.sin(a + spread * k) * far * k * 1.04; c.globalAlpha = k > 0.85 ? (1 - k) / 0.15 : 1; c.translate(x, y); c.rotate(a + Math.PI / 2); const s = size * (0.45 + k); c.scale(s, s * 1.3); c.lineWidth = 0.36; c.lineJoin = 'round'; c.strokeStyle = INK; c.stroke(SHAPES.flame); c.fillStyle = color; c.fill(SHAPES.flame); }, (i / flames) * (blow - 150));
     }
     await wait(270);
     light(to.x, to.y, to.r * 2 * strong, tone.glow, 560);
@@ -313,12 +322,46 @@ export const MOVES = {
     await wait(520);
     burst(to.x, to.y, { n: 18, colors: ['#8a6a4a', '#d9b27c', tone.main], shape: ['shard', 'leaf'], speed: [to.r, to.r * 5], size: [to.r * 0.06, to.r * 0.15], gravity: to.r * 7 });
   },
-  async clock({ dial, burst, light, from, tone, wait, strong }) {
-    const r = from.r * (strong ? 1.35 : 1.05);
-    dial(from, r, tone, 820, strong ? 2 : -1.5);
-    light(from.x, from.y, r * 1.5, tone.glow, 800, 0, 0.6);
-    burst(from.x, from.y, { n: 12, colors: sparks(tone), shape: 'star', speed: [r * 0.6, r * 2], size: [4, 9], delay: 300 });
-    await wait(620);
+  /**
+   * One golden quill for each spike that is shot, `quills` in all. They come from where the spikes sit, `homes`, or grow out of nothing if they are only copied, stand round him like the hands
+   * of a clock, turn once, and hit as one blow. Of very many a dozen is drawn, and everything else gets larger. Without any spike it is a small feather of his own.
+   */
+  async quills({ scene, burst, ring, light, glow, lerp, out, from, to, tone, stage, quills: shot, homes, wait }) {
+    const { n, much, step, stand, go, hit } = quillsOf(shot), gold = '#ffd469', size = from.r * (shot ? 0.25 + 0.1 * much : 0.2), far = from.r * (shot ? 1.1 : 0.95), room = far + size * 1.5;
+    const mid = { x: Math.max(room, Math.min(stage.w - room, from.x)), y: Math.max(room, Math.min(stage.h - room, from.y)) }, turned = (t) => Math.max(0, Math.min(1, (t - stand) / (go - stand))) ** 1.6 * TAU;
+    if (shot) scene(hit, (c, _, t) => { // the face of the clock, with a mark for every hour
+      const a = Math.min(1, t / 130, (hit - t) / 150);
+      glow(mid.x, mid.y, far * (1.3 + 0.5 * much), tone.glow, a * (0.16 + 0.22 * much));
+      c.globalAlpha = a; c.translate(mid.x, mid.y); c.lineCap = 'round';
+      for (const [color, w] of [[INK, 0.1], [tone.light, 0.045]]) { c.strokeStyle = color; c.lineWidth = from.r * w; c.beginPath(); c.arc(0, 0, far - size * 0.95, 0, TAU); c.stroke(); }
+      const whirl = t > stand && t < go ? Math.min(TAU / n, ((t - stand) / (go - stand)) * 1.3) * 0.86 : 0;
+      c.rotate(turned(t)); c.strokeStyle = gold;
+      if (whirl) for (let i = 0; i < n; i++) for (const [part, w, alpha] of [[1, 0.35, 0.3], [0.55, 0.6, 0.45]]) { c.globalAlpha = a * alpha; c.lineWidth = size * w; c.beginPath(); c.arc(0, 0, far + size * 0.75, (i / n) * TAU - Math.PI / 2 - whirl * part, (i / n) * TAU - Math.PI / 2); c.stroke(); } // what the points leave behind in the air
+      c.globalAlpha = a;
+      for (let i = 0; i < 12; i++) { c.rotate(TAU / 12); c.lineWidth = from.r * (much ? 0.05 : 0.035); c.beginPath(); c.moveTo(0, -far + size * 0.55); c.lineTo(0, -far - size * (0.1 + 1.6 * much * (i % 2 ? 1 : 0.7))); c.stroke(); } // the more there are, the further it shines
+    });
+    const quill = (c, i) => { c.lineJoin = 'round'; c.lineWidth = 0.4; c.strokeStyle = INK; c.stroke(SHAPES.hand); c.fillStyle = !shot ? tone.main : i % 2 ? '#ffe9a8' : gold; c.fill(SHAPES.hand); }, short = (one, other) => ((((other - one) % TAU) + TAU * 1.5) % TAU) - Math.PI, stuck = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU, home = homes?.[i % homes.length], place = (t) => { const q = a + turned(t) - Math.PI / 2; return { x: mid.x + Math.cos(q) * far, y: mid.y + Math.sin(q) * far, turn: q + Math.PI / 2 }; };
+      const last = place(go), wide = n > 1 ? 0.5 : 0, goal = { x: to.x + Math.cos(i * 2.4) * to.r * wide, y: to.y + Math.sin(i * 2.4) * to.r * wide * 0.85 }, aim = Math.atan2(goal.y - last.y, goal.x - last.x) + Math.PI / 2, begin = i * step;
+      stuck.push({ ...goal, turn: aim + Math.cos(i * 2.4) * 0.35 });
+      scene(hit - begin, (c, _, rest) => {
+        const t = rest + begin, on = out(rest / 190), fly = Math.max(0, (t - go) / (hit - go)), q = fly ** 1.8, p = place(t);
+        let { x, y, turn } = p, s = size;
+        if (home && rest < 190) { x = lerp(home.x, p.x, on); y = lerp(home.y, p.y, on); const way = Math.atan2(p.y - home.y, p.x - home.x) + Math.PI / 2; turn = way + short(way, p.turn) * on ** 3; } else if (!home) s *= on;
+        if (fly) { x = lerp(last.x, goal.x, q); y = lerp(last.y, goal.y, q); turn = last.turn + short(last.turn, aim) * Math.min(1, fly * 2.2); }
+        c.translate(x, y); c.rotate(turn); c.scale(s, s * (fly ? 1.25 : 1)); c.globalAlpha = Math.min(1, rest / 40);
+        if (shot && fly) { c.save(); c.globalAlpha *= 0.5; c.fillStyle = '#ffe9a8'; c.beginPath(); c.moveTo(-0.3, 0.9); c.lineTo(0.3, 0.9); c.lineTo(0, 0.9 + 5 * q); c.fill(); c.restore(); }
+        quill(c, i);
+      }, begin);
+    }
+    await wait(hit - 6);
+    if (!shot) return;
+    light(to.x, to.y, to.r * (1.3 + 0.9 * much), gold, 440, 0, 0.8);
+    ring(to.x, to.y, to.r * 0.3, to.r * (1.2 + 0.9 * much), gold, 420, to.r * (0.08 + 0.08 * much));
+    burst(to.x, to.y, { n: Math.round(6 + 26 * much), colors: [gold, '#ffe9a8', tone.light], shape: ['star', 'shard'], speed: [to.r * 1.5, to.r * (3.5 + 4 * much)], size: [to.r * 0.05, to.r * (0.1 + 0.07 * much)], gravity: to.r * 5, life: [320, 760] });
+    const s = to.r * 0.3;
+    scene(680, (c, k, t) => { c.globalAlpha = Math.min(1, (1 - k) * 3); stuck.forEach(({ x, y, turn }, i) => { c.save(); c.translate(x, y); c.rotate(turn + Math.sin(t / 17 + i) * 0.13 * Math.max(0, 1 - k * 2.2)); c.translate(0, s * 1.3); c.scale(s, s); quill(c, i); c.restore(); }); }); // they stay in it for a moment
   },
   async wall({ throwIt, from, side, wait, ring, tone }) {
     const x = from.x + side * from.r * 0.75, bw = from.r * 0.3, bh = from.r * 0.17, colors = ['#f0c987', '#e2b06c', '#f7dba4'];
@@ -480,8 +523,14 @@ function hole(scene, x, y, r, tone, ms, out, feed = 0) {
   });
 }
 
+/** How a storm of quills goes: how many of them are drawn, how full it looks from 0 to 1, how long after one the next one leaves, and when they stand, have turned and are there, in ms. */
+export const quillsOf = (shot) => { const n = Math.max(1, Math.min(12, shot)), step = n > 1 ? Math.min(30, 190 / (n - 1)) : 0, stand = shot ? 200 + step * (n - 1) : 110, go = stand + (shot ? 330 : 190); return { n, much: Math.min(1, Math.max(0, (shot - 1) / 17)), step, stand, go, hit: go + 165 }; };
+
 /** How strong a hole is that swallows so much charge, from 0 to 1, and for how long it feeds. */
 export const feeding = (paid) => { const much = Math.min(1, paid / 30); return { much, feed: 430 + 420 * much }; };
+const SNAP = 200; // ms until the jaws of a wave are shut
+/** The bite of a wave. It runs over the rows that it eats for `run` ms and is at a gem after `when(i)`. Water that jumps after `late` ms is at the enemy `fly` ms later, and when all of it is there the jaws shut: `hit(drops)` ms after the start. */
+export const tideOf = (dir) => { const run = 460, fly = 330; return { dir, run, fly, when: (i) => (((dir > 0 ? col(i) : W - 1 - col(i)) + 1.1) / (W + 2)) * run, hit: (drops) => Math.max(run * 0.8, ...drops.map(({ late }) => late + fly)) + 120 }; };
 
 // ---------------------------------------------------------------- how gems go that a move or an evolution takes
 
@@ -555,7 +604,7 @@ export const FIELDS = {
     return { ...oneByOne(at, when), box };
   },
   /** A wave runs along the ground and carries them off, as high as the rows it takes. */
-  bottom({ s, box, X, Y, at, cells, dir, tone, burst, wave }) {
+  rows({ s, box, X, Y, at, cells, dir, tone, burst, wave }) {
     const ms = 520, deep = new Set(cells.map(row)).size, when = (i) => (((dir > 0 ? col(i) : W - 1 - col(i)) + 1.1) / (W + 2)) * ms;
     wave(dir > 0 ? box.x - s : box.x + box.w + s, dir > 0 ? box.x + box.w + s : box.x - s, box.y + box.h, s * (0.75 + deep * 0.95), tone, ms);
     for (const i of cells) { const p = at(i); burst(p.x, p.y, { n: 6, colors: [tone.main, tone.light, '#ffffff'], shape: ['drop', 'dot'], speed: [s, s * 4.5], angle: dir > 0 ? [-1.6, -0.3] : [-2.9, -1.5], size: [s * 0.07, s * 0.18], gravity: s * 11, drag: 0.8, life: [380, 760], delay: when(i) }); }
@@ -576,4 +625,4 @@ export const FIELDS = {
     return oneByOne(at, when);
   },
 };
-FIELDS.rows = FIELDS.bottom; FIELDS.random = FIELDS.some; FIELDS.area = FIELDS.hole;
+FIELDS.random = FIELDS.some; FIELDS.area = FIELDS.hole;

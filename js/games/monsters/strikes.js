@@ -133,14 +133,18 @@ export function createStrikes(v, { spot, body, silver, fighter, number, flinch, 
     sound('sting');
     if (!many) await wait(pace.calm ? 500 : 120);
   }
-  /** All of them at once, as many as there are: from the health bar they sit on. */
+  /** So many places along the health bar of a player: that is where the spikes sit. */
+  function along(seat, n) {
+    const bar = huds[seat].bar.getBoundingClientRect(), b = wrap.getBoundingClientRect();
+    return Array.from({ length: n }, (_, i) => ({ x: bar.left - b.left + bar.width * ((i + 0.5) / n), y: bar.top + bar.height / 2 - b.top }));
+  }
+  /** All of them at once, as many as there are. */
   async function shoot(seat, n, to) {
     if (pace.calm) return;
-    const bar = huds[seat].bar.getBoundingClientRect(), b = wrap.getBoundingClientRect(), y = bar.top + bar.height / 2 - b.top, many = Math.min(14, n);
-    for (let i = 0; i < many; i++) {
-      const from = { x: bar.left - b.left + bar.width * ((i + 0.5) / many), y }, at = { x: to.x + (Math.random() - 0.5) * to.r, y: to.y + (Math.random() - 0.5) * to.r };
+    along(seat, Math.min(14, n)).forEach((from, i) => {
+      const at = { x: to.x + (Math.random() - 0.5) * to.r, y: to.y + (Math.random() - 0.5) * to.r };
       fx.throwIt(from, at, 300, spike(to.r * 0.26, Math.atan2(at.y - from.y, at.x - from.x) + Math.PI / 2, i), { delay: i * 16, lift: 0.05 });
-    }
+    });
     api.sound('slash');
     await wait(300);
   }
@@ -204,5 +208,5 @@ export function createStrikes(v, { spot, body, silver, fighter, number, flinch, 
     await wait(pace.calm ? 650 : 120); // the number stays, and what comes next has already begun
   }
 
-  return { strike, volley, sting, shoot, zap, kindle, smoulder, flames };
+  return { strike, volley, sting, along, shoot, zap, kindle, smoulder, flames };
 }

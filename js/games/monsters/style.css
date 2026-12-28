@@ -112,7 +112,8 @@
 .g-monsters .mm-price { display: inline-flex; flex-wrap: wrap; gap: 0 3px; max-width: 62px; }
 .g-monsters .mm-price b { display: inline-flex; align-items: center; font-size: 13px; line-height: 1; } .g-monsters .mm-price b svg { width: 14px; height: 14px; }
 .g-monsters .mm-price.is-trade { flex-wrap: nowrap; align-items: center; gap: 1px; } .g-monsters .mm-price.is-trade > i { width: 11px; height: 11px; color: var(--soft); } .g-monsters .mm-price.is-trade > b > .mm-sign { color: #cfe0ff; }
-.g-monsters .mm-price b.is-blood { color: #ffb1bd; } .g-monsters .mm-price b.is-blood svg { color: #ff7b90; }
+/* a price in health. On a small card it leads the words, so that the column of the prices stays narrow */
+.g-monsters .mm-price b.is-blood, .g-monsters .mm-toll { color: #ffb1bd; } .g-monsters .mm-price b.is-blood svg, .g-monsters .mm-toll svg { color: #ff7b90; } .g-monsters .mm-toll { display: none; align-items: center; margin-right: 5px; font-weight: 700; line-height: 1; } .g-monsters .mm-toll svg { width: 1.06em; height: 1.06em; }
 .g-monsters .mm-price.is-all { gap: 0; max-width: 54px; } .g-monsters .mm-price.is-all b { width: 18px; } .g-monsters .mm-price.is-all i { width: 13px; height: 13px; margin-right: -1px; }
 .g-monsters .mm-row.is-evolve b, .g-monsters .mm-row.is-evolve { color: #ffc3dc; }
 .g-monsters .mm-card__owner { position: absolute; z-index: 2; display: none; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 10px 3px; background: var(--side); color: #14161c; font: 700 13px/1.25 var(--font-body); }
@@ -131,11 +132,12 @@
   .g-monsters .mm-offer .mm-card__stage { grid-row: 1 / 3; min-height: 0; }
   .g-monsters .mm-offer .mm-card__name { padding: 4px 8px 0 0; }
   .g-monsters .mm-offer .mm-card__text { padding: 0 6px 3px 0; gap: 1px 8px; } .g-monsters .mm-offer .mm-row > span:last-child > b { display: none; } /* a finger on the card says the names */
-  .g-monsters .mm-offer .mm-card__owner { left: 0; bottom: 0; border-radius: 0 9px 0 0; } .g-monsters .mm-offer .mm-price.is-all { flex-wrap: nowrap; max-width: none; } .g-monsters .mm-offer .mm-price b.is-blood { display: none; } /* the words say what it costs in health */
+  .g-monsters .mm-offer .mm-card__owner { left: 0; bottom: 0; border-radius: 0 9px 0 0; } .g-monsters .mm-offer .mm-price.is-all { flex-wrap: nowrap; max-width: none; } .g-monsters .mm-offer .mm-price b.is-blood { display: none; } .g-monsters .mm-offer .mm-toll { display: inline-flex; }
 }
 /* the name goes below the picture, so that there is room for four rows */
-@container monsters ((max-width: 559px) and (max-height: 760px)) or ((min-width: 560px) and (max-width: 939px) and (min-height: 480px) and (max-height: 599px)) { .g-monsters .mm-pick .mm-offer .mm-card:nth-child(n) { grid-template-rows: minmax(0, 1fr); } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__stage { grid-row: 1; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__name { position: absolute; left: 0; bottom: 0; z-index: 2; justify-content: center; width: var(--face); padding: 5px 0 2px; background: linear-gradient(transparent, rgb(14 8 36 / .9) 45%); font-size: 13px; } .g-monsters .mm-offer .mm-card .mm-gems-of { display: none; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__owner { left: auto; right: 0; border-radius: 9px 0 0; } }
-@container monsters (max-width: 559px) and (max-height: 700px) { .g-monsters .mm-pick { gap: 4px; padding-block: 4px 6px; } .g-monsters .mm-pick header { gap: 4px 12px; } .g-monsters .mm-offer { gap: 4px; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__name { font-size: 12.5px; } .g-monsters .mm-offer .mm-row { font-size: 11.5px; line-height: 1.16; } .g-monsters .mm-offer .mm-price b { font-size: 12px; } .g-monsters .mm-offer .mm-price b svg { width: 12px; height: 12px; } .g-monsters .mm-offer .mm-price.is-all b { width: 16px; } .g-monsters .mm-offer .mm-price.is-all i { width: 12px; height: 12px; margin-right: -3px; } .g-monsters .mm-offer .mm-card { --face: clamp(70px, 21cqw, 112px); } }
+@container monsters ((max-width: 559px) and (max-height: 760px)) or ((min-width: 560px) and (max-width: 939px) and (min-height: 480px) and (max-height: 659px)) { .g-monsters .mm-pick .mm-offer .mm-card:nth-child(n) { grid-template-rows: minmax(0, 1fr); } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__stage { grid-row: 1; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__name { position: absolute; left: 0; bottom: 0; z-index: 2; justify-content: center; width: var(--face); padding: 5px 0 2px; background: linear-gradient(transparent, rgb(14 8 36 / .9) 45%); font-size: 13px; } .g-monsters .mm-offer .mm-card .mm-gems-of { display: none; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__owner { left: auto; right: 0; border-radius: 9px 0 0; } }
+/* on a low phone a card with five rows takes some room from those with four */
+@container monsters (max-width: 559px) and (max-height: 700px) { .g-monsters .mm-pick { gap: 4px; padding-block: 4px 6px; } .g-monsters .mm-pick header { gap: 4px 12px; } .g-monsters .mm-offer { grid-template-rows: repeat(6, minmax(min-content, 1fr)); gap: 4px; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__text { row-gap: 0; margin-block: .5px; padding-bottom: 0; } .g-monsters .mm-offer .mm-card:nth-child(n) .mm-card__name { font-size: 12.5px; } .g-monsters .mm-offer .mm-row { font-size: 11.5px; line-height: 1.16; } .g-monsters .mm-offer .mm-price b { font-size: 12px; } .g-monsters .mm-offer .mm-price b svg { width: 12px; height: 12px; } .g-monsters .mm-offer .mm-price.is-all b { width: 16px; } .g-monsters .mm-offer .mm-price.is-all i { width: 12px; height: 12px; margin-right: -3px; } .g-monsters .mm-offer .mm-card { --face: clamp(70px, 21cqw, 112px); } }
 
 /* ---------------------------------------------------------------- battle, narrow */
 .g-monsters .mm-battle {
@@ -197,7 +199,7 @@
 @container monsters (max-width: 559px) or (max-height: 479px) { .g-monsters .mm-signs:has(.mm-chip:nth-child(6)) { gap: 3px; } .g-monsters .mm-signs:has(.mm-chip:nth-child(6)) .mm-chip:not(.is-burn, .is-slow) { width: 19px; } }
 /* one dot for every turn it has left */
 .g-monsters .mm-dots { display: inline-flex; gap: 2.5px; margin-left: 1px; } .g-monsters .mm-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.g-monsters .mm-move__words, .g-monsters .mm-evolve__words { text-wrap: balance; } .g-monsters .mm-row > span:last-child { text-wrap: pretty; } /* no word on a line of its own */
+.g-monsters .mm-move__does, .g-monsters .mm-evolve__words { text-wrap: balance; } .g-monsters .mm-row > span:last-child { text-wrap: pretty; } /* no word on a line of its own */
 .g-monsters .mm-move__words.is-boosted { color: var(--accent); font-weight: 700; }
 
 .g-monsters .mm-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-height: 0; height: 100%; }
@@ -238,24 +240,33 @@
 @container cost (max-width: 130px) { .g-monsters .mm-marks.is-long > b + i { margin-left: 3px; } .g-monsters .mm-marks.is-long:has(+ .mm-also .mm-sting:not([hidden])) > b > span { display: none; } } /* the heap says how much is there */
 /* so often in a row. Not used yet in this turn, the row is at stake */
 /* a part of the price is paid with health */
-.g-monsters .mm-blood { flex: none; display: inline-flex; align-items: center; gap: 1px; margin-left: 4px; padding: 1px 5px 1px 3px; border-radius: 99px; background: rgb(12 10 34 / .72); color: #ff9aaa; } .g-monsters .mm-marks > .mm-blood > i { width: calc(var(--mark) * .9); height: calc(var(--mark) * .9); } .g-monsters .mm-marks > .mm-blood > b { margin-left: 1px; color: #fff; font: 800 calc(var(--mark) * .92)/1 var(--font-display); }
+.g-monsters .mm-blood { flex: none; display: inline-flex; align-items: center; gap: 1px; margin-left: 4px; padding: 1px 5px 1px 3px; border-radius: 99px; background: rgb(12 10 34 / .72); box-shadow: inset 0 0 0 1.5px var(--side); color: #ff7b90; } .g-monsters .mm-marks > .mm-blood > i { width: calc(var(--mark) * .9); height: calc(var(--mark) * .9); } .g-monsters .mm-marks > .mm-blood > b { margin-left: 1px; color: #fff; font: 800 calc(var(--mark) * .92)/1 var(--font-display); }
 .g-monsters .mm-streak { flex: none; display: inline-flex; align-items: center; gap: 1px; padding: 1px 4px; border-radius: 99px; background: rgb(12 10 34 / .72); color: #ffe27a; font: 800 calc(var(--mark) * .92)/1 var(--font-display); } .g-monsters .mm-streak:empty { display: none; } .g-monsters .mm-streak i { width: calc(var(--mark) * .84); height: calc(var(--mark) * .84); }
 .g-monsters .mm-streak.is-loose { outline: 1.5px dashed #ffe27a; outline-offset: -1px; } .g-monsters .mm-streak.is-loose i { opacity: .72; }
 .g-monsters .mm-tag { flex: none; width: calc(var(--mark) * 1.24); height: calc(var(--mark) * 1.24); color: #e6b988; } .g-monsters .mm-tag[hidden] { display: none; } .g-monsters .mm-tag svg, .g-monsters .mm-rank svg { overflow: visible; stroke: var(--ink); stroke-width: 4; paint-order: stroke; }
 .g-monsters .mm-sting { flex: none; display: inline-flex; align-items: center; gap: 1px; padding: 1px 4px 1px 3px; border-radius: 99px; background: rgb(12 10 34 / .72); color: #ff9a86; font: 800 calc(var(--mark) * .92)/1 var(--font-display); } .g-monsters .mm-sting i { width: var(--mark); height: var(--mark); } .g-monsters .mm-sting[hidden] { display: none; }
 .g-monsters .mm-rank { flex: none; display: flex; color: #ffd469; } .g-monsters .mm-rank:empty { display: none; } .g-monsters .mm-rank i { width: calc(var(--mark) * 1.12); height: calc(var(--mark) * 1.12); }
-@container cost (max-width: 150px) { .g-monsters .mm-marks.is-many + .mm-also:has(.mm-sting:not([hidden])) .mm-rank { display: none; } } /* a long price needs the room, and the words say that evolving made it better */
-@container cost (max-width: 105px) { .g-monsters .mm-marks:has(+ .mm-also .mm-sting:not([hidden])) .mm-blood, .g-monsters .mm-streak:has(~ .mm-sting:not([hidden])) { display: none; } } /* they say what it costs in health as well, and how many hits it has */
+/* beside what spikes cost, the price needs the room: the words say that evolving made it better and that the bridge holds the first hit up, and the heap how much is there */
+@container cost (max-width: 15em) { .g-monsters .mm-marks.is-long:has(+ .mm-also .mm-sting:not([hidden]) ~ .mm-tag:not([hidden])) > b > span { display: none; } }
+@container cost (max-width: 10em) { .g-monsters .mm-marks.is-long + .mm-also .mm-sting:not([hidden]) ~ .mm-tag { display: none; } }
+@container cost (max-width: 150px) { .g-monsters .mm-marks.is-many + .mm-also:has(.mm-sting:not([hidden])) .mm-rank, .g-monsters .mm-sting:not([hidden]) ~ .mm-tag:not([hidden]) ~ .mm-rank, .g-monsters .mm-streak:has(~ .mm-sting:not([hidden]) ~ .mm-tag:not([hidden])) { display: none; } }
+@container cost (max-width: 115px) { .g-monsters .mm-sting:not([hidden]) ~ :is(.mm-tag, .mm-rank) { display: none; } }
+@container cost (max-width: 105px) { .g-monsters .mm-streak:has(~ .mm-sting:not([hidden])) { display: none; } } /* they say how many hits it has */
+/* beside what spikes cost there is often no room for the price in health: then the same sign stands in front of the words */
+.g-monsters .mm-blood.is-lead { display: none; gap: 0; margin: 0 .28em 0 0; padding: 0 .34em 0 .22em; vertical-align: -.1em; } .g-monsters .mm-blood.is-lead > i { width: .82em; height: .82em; } .g-monsters .mm-blood.is-lead > b { color: #fff; font: 800 .88em/1.12 var(--font-display); }
+.g-monsters .mm-move__does { container: does / inline-size; }
+@container cost (max-width: 11.2em) { .g-monsters .mm-marks:has(+ .mm-also .mm-sting:not([hidden])) > .mm-blood { display: none; } }
+@container does (max-width: 11.2em) { .g-monsters .mm-move:has(.mm-sting:not([hidden])) .mm-blood.is-lead:not(:empty) { display: inline-flex; } } /* it is as wide as the row of the price */
 .g-monsters .mm-move.is-better { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px #ffe9a8, 0 0 22px 3px #ffe9a8; }
 .g-monsters .mm-stock.is-flat .mm-pile__n { right: -.24em; bottom: -.3em; } .g-monsters .mm-stock.is-flat .mm-pile.is-over > i { animation: mm-fade 1s ease-in-out 6 alternate; opacity: .5; }
 /* the price of a move, gem by gem. Many of them move closer together, until they overlap */
 .g-monsters .mm-marks svg { pointer-events: none; } /* drawn anew while somebody may be pressing the button around it: what stays gets the click, or the browser drops it */
 .g-monsters .mm-marks { display: flex; flex-wrap: nowrap; gap: 1px; }
 .g-monsters .mm-marks i { flex: 0 1 var(--mark); min-width: 0; height: var(--mark); } .g-monsters .mm-marks i:last-child, .g-monsters .mm-marks i:has(+ .mm-blood) { flex-shrink: 0; } .g-monsters .mm-marks i svg { width: var(--mark); }
-.g-monsters .mm-evolve { position: absolute; font-size: 11px; line-height: 1.16; color: #ffc3dc; }
+.g-monsters .mm-evolve { position: absolute; z-index: 2; font-size: 11px; line-height: 1.16; color: #ffc3dc; }
 .g-monsters .mm-moves { display: grid; gap: 4px; }
 .g-monsters .mm-move {
-  --tone: #fff; --side: 6px; position: relative; min-width: 0; min-height: var(--move); padding: 3px var(--side) 4px calc(var(--side) + 5px); display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; gap: 2px; text-align: left;
+  --tone: #fff; --inset: 6px; position: relative; min-width: 0; min-height: var(--move); padding: 3px var(--inset) 4px calc(var(--inset) + 5px); display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; gap: 2px; text-align: left;
   border: 2.5px solid var(--ink); border-radius: 11px; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--edge); font-size: 11.5px; line-height: 1.16; color: var(--soft);
 }
 .g-monsters button.mm-move { cursor: default; }
@@ -286,17 +297,18 @@
   .g-monsters .mm-mon__name { left: 0; top: 0; z-index: 2; }
   .g-monsters .mm-evolve__words .is-old { display: none; } /* a finger on the monster says all of it */
   .g-monsters .is-mine .mm-mon__body:not(.is-ready) .mm-evolve { text-shadow: 0 1px 3px var(--ink), 0 0 2px var(--ink); }
-  .g-monsters .is-mine .mm-evolve { z-index: 2; right: 0; top: clamp(3px, 100% - 76px, 18px); width: 36%; padding: 3px 0 4px 5px; border-radius: 9px; }
+  .g-monsters .is-mine .mm-evolve { z-index: 2; right: 0; top: clamp(3px, 100% - 76px, 18px); width: 36%; padding: 3px 1px 4px 4px; border-radius: 9px; }
   .g-monsters .is-mine .mm-evolve__words { display: block; margin-top: 3px; } .g-monsters .is-mine .mm-mon[data-form="2"] .mm-evolve { top: 17px; } .g-monsters .is-mine .mm-mon[data-form="2"] .mm-evolve__words { margin-top: 0; } /* below the sign beside its name */
   .g-monsters .is-mine .mm-mon__body.is-ready .mm-evolve { background: linear-gradient(#ff8fbe, #b82f78); color: #fff; box-shadow: 0 0 0 2px var(--accent); }
   .g-monsters .is-theirs .mm-mon__body { position: absolute; inset: 0; cursor: pointer; }
   .g-monsters .is-theirs .mm-stand { inset: -6px 0 4px 42%; } .g-monsters .is-theirs .mm-rock { left: 45%; right: 2%; bottom: -2px; width: auto; height: 26px; } .g-monsters .is-theirs .mm-mon .mm-stock { --gem: 13px; left: var(--heaps, 45%); right: 3px; bottom: 3px; } .g-monsters .is-theirs .mm-mon .mm-stock.is-flat { left: 45%; }
   .g-monsters .is-theirs .mm-evolve { left: 0; bottom: 5px; } .g-monsters .is-theirs .mm-evolve__words { display: none; }
   .g-monsters .is-theirs .mm-moves { position: absolute; z-index: 2; left: 0; max-width: 44%; top: 50%; translate: 0 -46%; gap: 3px; pointer-events: none; }
-  /* what the spikes of the enemy cost makes a price longer. It ends where the heaps begin */
-  .g-monsters .is-theirs .mm-mon:has(.mm-sting:not([hidden]), .mm-marks.is-long) { --heaps: 57%; } .g-monsters .is-theirs .mm-mon:has(.mm-blood):has(.mm-sting:not([hidden])) { --heaps: 63%; } .g-monsters .is-theirs .mm-moves:has(.mm-sting:not([hidden]), .mm-marks.is-long) { max-width: var(--heaps); } .g-monsters .is-theirs .mm-streak:has(~ .mm-sting:not([hidden])) { display: none; }
+  /* health to pay and what the spikes of the enemy cost make a price longer. It ends where the heaps begin */
+  .g-monsters .is-theirs .mm-mon:has(.mm-sting:not([hidden]), .mm-marks.is-long, .mm-marks > .mm-blood) { --heaps: 57%; } .g-monsters .is-theirs .mm-mon:has(.mm-marks > .mm-blood):has(.mm-sting:not([hidden])) { --heaps: 68%; } .g-monsters .is-theirs .mm-moves:has(.mm-sting:not([hidden]), .mm-marks.is-long, .mm-marks > .mm-blood) { max-width: var(--heaps); }
+  .g-monsters .is-theirs .mm-cost { gap: 3px; } .g-monsters .is-theirs .mm-marks > .mm-blood { margin-left: 2px; padding: 0 3px 0 2px; } .g-monsters .is-theirs .mm-sting { padding: 1px 3px 1px 2px; } .g-monsters .is-theirs :is(.mm-streak:has(~ .mm-sting:not([hidden])), .mm-sting:not([hidden]) ~ .mm-tag) { display: none; }
   .g-monsters .is-theirs .mm-move, .g-monsters .is-theirs .mm-evolve { --mark: 10.5px; } .g-monsters .is-theirs .mm-marks:is(.is-many, .is-long) { --mark: 9.5px; --sum: var(--mark); gap: 0; } .g-monsters .is-theirs .mm-marks.is-long > b + i { margin-left: 2px; } .g-monsters .is-theirs .mm-marks.is-long:has(+ .mm-also .mm-sting:not([hidden])) > b > span { display: none; } .g-monsters .is-theirs .mm-move { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; }
-  .g-monsters .is-theirs .mm-move__name, .g-monsters .is-theirs .mm-move__words { display: none; }
+  .g-monsters .is-theirs .mm-move__name, .g-monsters .is-theirs .mm-move__does { display: none; }
   .g-monsters .is-theirs .mm-move { padding-left: 18px; } .g-monsters .is-theirs .mm-uses { --dot: 6.5px; left: 1.5px; flex-direction: row; gap: 3px; } .g-monsters .is-theirs .mm-uses i { box-shadow: 0 0 0 1.5px var(--ink); } .g-monsters .is-theirs .mm-uses i.is-used { box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.25px #a79fc9; }
   .g-monsters .is-theirs .mm-frost { right: auto; left: 0; }
   .g-monsters .mm-moon { opacity: .5; }
@@ -415,7 +427,7 @@
 
 /* ---------------------------------------------------------------- half a screen, tablets */
 @container monsters (min-width: 560px) {
-  .g-monsters .mm-battle { --pad: 14px; --gap: 7px; --crown: 42px; --coin: 31px; --gem: 19px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 454px - var(--crown)) / 6, 96px); --hp-h: 26px; --move: 57px; --mark: 14px; padding: 8px var(--pad) 10px; column-gap: 14px;
+  .g-monsters .mm-battle { --pad: 14px; --gap: 7px; --crown: 42px; --coin: 31px; --gem: 19px; --cell: min((100cqw - 2 * var(--pad)) / 7, (100cqh - 460px - var(--crown)) / 6, 96px); --hp-h: 26px; --move: 57px; --mark: 14px; padding: 8px var(--pad) 10px; column-gap: 14px;
     grid-template-rows: auto minmax(0, 1fr) auto auto auto auto minmax(0, 1.12fr); }
   .g-monsters .mm-hud__name { font-size: 15px; } .g-monsters .mm-hp__text { font-size: 16px; } .g-monsters .mm-hp__shield { font-size: 15px; } .g-monsters .mm-hud .mm-stock { --gem: 14px; --most: 110px; }
   .g-monsters .mm-side { gap: 16px; }
@@ -428,8 +440,8 @@
   .g-monsters .mm-rock { left: 0; width: var(--art); height: 38px; bottom: -6px; aspect-ratio: auto; } .g-monsters .is-theirs .mm-rock { left: auto; right: 0; }
   .g-monsters .mm-mon .mm-stock { left: 0; width: calc(var(--art) - 8px); bottom: 0; } .g-monsters .is-theirs .mm-mon .mm-stock { left: auto; right: 0; }
   .g-monsters .mm-mon__name { left: 0; top: -2px; z-index: 2; max-width: calc(var(--art) + 10px); font-size: 14px; } .g-monsters .is-theirs .mm-mon__name { left: auto; right: 0; }
-  .g-monsters .is-theirs .mm-uses { left: auto; right: calc(var(--dot) / -2 - 1px); } .g-monsters .is-theirs .mm-move { padding-inline: var(--side) calc(var(--side) + 5px); } /* always at the edge where the monster stands */
-  .g-monsters .mm-moves { margin-bottom: 40px; } .g-monsters .mm-move { height: var(--move); min-height: 0; } /* no padding: it would lie over evolving, and take its clicks */
+  .g-monsters .is-theirs .mm-uses { left: auto; right: calc(var(--dot) / -2 - 1px); } .g-monsters .is-theirs .mm-move { padding-inline: var(--inset) calc(var(--inset) + 5px); } /* always at the edge where the monster stands */
+  .g-monsters .mm-moves { margin-bottom: 40px; } .g-monsters .mm-move { height: var(--move); min-height: 0; gap: 0; } /* no padding: it would lie over evolving, and take its clicks */
   .g-monsters .mm-evolve { left: calc(var(--art) + 6px); right: 0; bottom: calc(50% - var(--move) - 22px); height: 36px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; align-content: center; gap: 1px 7px; padding: 2px 8px; border-radius: 11px; background: var(--panel); box-shadow: inset 0 0 0 1.5px #7e4676; }
   .g-monsters .mm-mon[data-form="1"] .mm-evolve { grid-template-columns: minmax(0, 1fr); } .g-monsters :where(.mm-mon[data-form="1"]) .mm-evolve { --mark: 11px; row-gap: 0; padding: 1px 3px; line-height: 1.06; justify-items: center; text-align: center; } /* a price of six berries stands above the words */
   .g-monsters .is-theirs .mm-evolve { left: 0; right: calc(var(--art) + 6px); }
@@ -475,8 +487,9 @@
   .g-monsters .mm-mon__body { position: relative; height: auto; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; }
   .g-monsters .is-theirs .mm-mon__body, .g-monsters .is-theirs .mm-moves { grid-area: auto; cursor: default; }
   .g-monsters .mm-moves { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
-  .g-monsters .mm-uses { --dot: 13px; } .g-monsters .is-theirs .mm-uses { left: calc(var(--dot) / -2 - 1px); right: auto; } .g-monsters .is-theirs .mm-move { padding-inline: calc(var(--side) + 5px) var(--side); }
-  .g-monsters .mm-move { --side: 9px; height: auto; min-height: var(--move); padding-block: 6px 8px; border-width: 3px; border-radius: 14px; font-size: clamp(12.5px, 1.75cqh, 17px); }
+  .g-monsters .mm-uses { --dot: 13px; } .g-monsters .is-theirs .mm-uses { left: calc(var(--dot) / -2 - 1px); right: auto; } .g-monsters .is-theirs .mm-move { padding-inline: calc(var(--inset) + 5px) var(--inset); }
+  .g-monsters .mm-move { --inset: 9px; height: auto; min-height: var(--move); gap: 2px; padding-block: 6px 8px; border-width: 3px; border-radius: 14px; font-size: clamp(12.5px, 1.75cqh, 17px); }
+  @container monsters (min-height: 700px) and ((max-width: 1180px) or (max-aspect-ratio: 7/5)) { .g-monsters .mm-cost:has(.mm-sting:not([hidden])) { flex-wrap: wrap; row-gap: 3px; } .g-monsters .mm-cost:has(.mm-sting:not([hidden])) > .mm-marks:has(.mm-meter) { flex-basis: 100%; } } /* narrow, but high enough: what spikes cost goes below a long price, so that all its gems can be counted */
   .g-monsters .mm-move__name, .g-monsters .mm-move.is-long .mm-move__name { display: block; font-size: clamp(13px, min(2cqh, 1.26cqw), 20px); white-space: normal; } /* with the past turns open a long name takes two lines */
   .g-monsters .mm-stand { z-index: 1; width: 100%; height: auto; margin: 0; align-self: stretch; }
   .g-monsters .mm-rock, .g-monsters .is-theirs .mm-rock { left: 50%; right: auto; translate: -50% 0; width: min(82%, 36cqh); height: 21%; bottom: clamp(5px, 1.2cqh, 12px); }
@@ -505,7 +518,7 @@
     .g-monsters .mm-crown { --tag: clamp(11.4px, .27 * var(--cell), 15px); --out: 8px; margin-inline: 0; } .g-monsters .mm-crown .mm-plate { --least: 19px; --ends: .8; } .g-monsters .mm-gains .mm-chip { height: 26px; padding-inline: 5px; } .g-monsters .mm-gains .mm-chip > i { width: 20px; height: 20px; }
     .g-monsters .mm-end { min-width: 96px; padding-inline: 12px; }
     .g-monsters .mm-moves { grid-template-columns: minmax(0, 1fr); gap: 5px; } .g-monsters .mm-frost { grid-area: 1 / 1 / 2 / 2; inset: auto 8px -10px auto; translate: none; } .g-monsters .mm-frost .mm-chip { flex-direction: row; width: auto; height: 28px; padding: 0 10px 0 7px; }
-    .g-monsters .mm-uses { --dot: 11px; } .g-monsters .mm-move { --side: 7px; padding-block: 4px 6px; border-width: 2.5px; border-radius: 12px; }
+    .g-monsters .mm-uses { --dot: 11px; } .g-monsters .mm-move { --inset: 7px; padding-block: 4px 6px; border-width: 2.5px; border-radius: 12px; }
     .g-monsters .mm-evolve, .g-monsters .is-theirs .mm-evolve { flex-wrap: wrap; justify-content: center; gap: 2px 6px; padding: 3px 7px 4px; border-radius: 13px; font-size: 12px; text-align: center; }
   }
   /* little room for the monsters: long words need no name above them */
@@ -516,7 +529,7 @@
   /* low as well: what evolving does stands beside the monster, on the side of the board */
   @container monsters (max-width: 939px) and (min-height: 480px) and (max-height: 599px) {
     .g-monsters .mm-battle { --move: 50px; --mark: 11.5px; --beside: max(42%, 70px); } .g-monsters .mm-side { grid-template-rows: repeat(2, auto); } /* the more lines its moves have, the more height a monster gets */
-    .g-monsters .mm-move { --side: 5px; font-size: 12px; }
+    .g-monsters .mm-move { --inset: 5px; font-size: 12px; }
     .g-monsters .mm-mon__body { display: block; } .g-monsters .mm-mon { --name: clamp(12px, 2.14cqw, 15px); } .g-monsters .mm-mon[data-form="2"] .mm-each { display: none; }
     .g-monsters .mm-stand { position: absolute; inset: 0 var(--beside) 2px 0; width: auto; } .g-monsters .is-theirs .mm-stand { inset: 0 0 2px var(--beside); }
     .g-monsters .mm-rock, .g-monsters .is-theirs .mm-rock { left: 0; right: var(--beside); width: auto; translate: none; } .g-monsters .is-theirs .mm-rock { left: var(--beside); right: 0; }
@@ -570,26 +583,26 @@
   .g-monsters .mm-offer .mm-card__stage { grid-row: 1 / 3; } .g-monsters .mm-offer .mm-card__name { padding: 3px 7px 0 0; font-size: 16px; } .g-monsters .mm-offer .mm-gems-of i { width: 17px; height: 17px; }
   .g-monsters .mm-offer .mm-card__text { grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 1px 7px; padding: 0 5px 3px 0; } .g-monsters .mm-offer .mm-row { font-size: 12px; line-height: 1.18; } .g-monsters .mm-offer .mm-row > span:last-child > b { display: inline; }
   .g-monsters .mm-offer .mm-row .mm-price { flex-wrap: wrap; max-width: 62px; margin: 0; } .g-monsters .mm-offer .mm-card__owner { left: 0; top: auto; bottom: 0; border-radius: 0 9px 0 0; font-size: 13px; }
-  @container monsters (min-height: 600px) { .g-monsters .mm-offer .mm-row .mm-price:not(.is-all, .is-trade) { max-width: 36px; } .g-monsters .mm-offer .mm-price b.is-blood { display: none; } } /* two colours stand one below the other, or a long price leaves no room for the words */
-  @container monsters (max-height: 599px) { .g-monsters .mm-offer .mm-card__text { grid-template-columns: minmax(0, 1fr); gap: 2px; } .g-monsters .mm-offer .mm-row { display: block; } .g-monsters .mm-offer .mm-row > span:last-child > b { display: none; } .g-monsters .mm-offer .mm-row .mm-price { display: inline-flex; flex-wrap: nowrap; max-width: none; margin: 0 4px 0 0; vertical-align: -.24em; } }
+  @container monsters (min-height: 660px) { .g-monsters .mm-offer .mm-row .mm-price:not(.is-all, .is-trade) { max-width: 36px; } .g-monsters .mm-offer .mm-price b.is-blood { display: none; } .g-monsters .mm-offer .mm-toll { display: inline-flex; } } /* two colours stand one below the other, or a long price leaves no room for the words */
+  @container monsters (max-height: 659px) { .g-monsters .mm-offer .mm-card__text { grid-template-columns: minmax(0, 1fr); gap: 2px; } .g-monsters .mm-offer .mm-row { display: block; } .g-monsters .mm-offer .mm-row > span:last-child > b { display: none; } .g-monsters .mm-offer .mm-row .mm-price { display: inline-flex; flex-wrap: nowrap; max-width: none; margin: 0 4px 0 0; vertical-align: -.24em; } }
   @container monsters (max-width: 659px) and (max-height: 529px) { .g-monsters .mm-offer .mm-card__text { gap: 1px; padding-bottom: 0; } .g-monsters .mm-offer .mm-row { font-size: 11.2px; line-height: 1.14; } .g-monsters .mm-offer .mm-price b { font-size: 12px; } .g-monsters .mm-offer .mm-price b svg { width: 12px; height: 12px; } }
 }
 /* a phone on its side */
 @container monsters (min-width: 560px) and (max-height: 479px) {
-  .g-monsters .mm-battle { --gap: 3px; --crown: 28px; --coin: 24px; --gem: 14px; --cell: min((100cqh - 24px - var(--crown) - 1.32 * var(--coin)) / 6, 44cqw / 7); --move: 38px; --mark: 10px; --hp-h: 20px; padding-block: 4px; column-gap: 10px; grid-template: 'hudM table hudT' auto 'mine table theirs' minmax(0, 1fr) 'bar table theirs' auto / minmax(0, 1fr) auto minmax(0, 1fr); }
+  .g-monsters .mm-battle { --gap: 3px; --crown: 28px; --coin: 24px; --gem: 14px; --cell: min((100cqh - 24px - var(--crown) - 1.32 * var(--coin)) / 6, 44cqw / 7); --move: 38px; --mark: 10px; --hp-h: 20px; --stand: 38%; padding-block: 4px; column-gap: 10px; grid-template: 'hudM table hudT' auto 'mine table theirs' minmax(0, 1fr) 'bar table theirs' auto / minmax(0, 1fr) auto minmax(0, 1fr); }
   .g-monsters .mm-bar { min-height: 36px; gap: 5px; } .g-monsters .mm-end { flex: none; min-width: 0; min-height: 34px; padding-inline: 9px; font-size: 13px; white-space: nowrap; } .g-monsters .mm-past-button { flex: none; width: 34px; height: 34px; padding: 6px; border-radius: 10px; }
   .g-monsters .mm-crown { --tag: 11.6px; --out: 5px; margin-inline: -5px; } .g-monsters .mm-place { margin-top: 6px; padding-bottom: 6px; } .g-monsters .mm-place .mm-more { top: calc(50% - 1.18em - 5px); } .g-monsters .mm-night { padding: 1px 7px 1px 4px; } .g-monsters .mm-venue { --type: 12px; min-height: 36px; padding: 1px 11px 2px; line-height: 1.2; } .g-monsters .mm-crown .mm-plate, .g-monsters .mm-pick .mm-plate { --size: 20px; --least: 15px; --ends: .8; } .g-monsters .mm-news { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } /* no room here, but it is still read aloud */
   .g-monsters .mm-hud__line { height: 18px; gap: 5px; } .g-monsters .mm-hud:has(.mm-chip:nth-child(3)) .mm-hud__name { display: none; } .g-monsters .mm-hud { gap: 2px; } .g-monsters .mm-signs { position: relative; z-index: 2; } /* their numbers lie on the bar */
   .g-monsters .mm-hud .mm-chip { height: 18px; gap: 1px; padding: 0 4px 0 3px; font-size: 11px; } .g-monsters .mm-hud .mm-chip > i { width: 13px; height: 13px; } .g-monsters .mm-hud .mm-dots i { width: 4.5px; height: 4.5px; } .g-monsters .mm-hud__name { font-size: 13px; } .g-monsters .mm-hp__text { font-size: 14px; padding: 0 7px 0 6px; } .g-monsters .mm-hp__shield { font-size: 13px; } .g-monsters .mm-hud .mm-stock { --gem: 12px; --most: 60px; margin-inline: auto 6px; } .g-monsters .mm-hud.is-theirs .mm-stock { margin-inline: 6px auto; }
   .g-monsters .mm-gains .mm-chip { height: 21px; padding-inline: 3px; } .g-monsters .mm-gains .mm-chip > i { width: 15px; height: 15px; }
-  .g-monsters .mm-side { gap: 3px; } .g-monsters .mm-mon { grid-template: minmax(0, 1fr) / 38% minmax(0, 1fr); gap: 4px; } .g-monsters .is-theirs .mm-mon { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 38%; } .g-monsters .is-theirs .mm-mon__body { grid-area: 1 / 2; cursor: pointer; } .g-monsters .is-theirs .mm-moves { grid-area: 1 / 1; }
-  .g-monsters .mm-moves { grid-template-columns: minmax(0, 1fr); gap: 3px; align-content: center; } .g-monsters .mm-uses { --dot: 11px; } .g-monsters .is-theirs .mm-uses { left: auto; right: calc(var(--dot) / -2 - 1px); } .g-monsters .is-theirs .mm-move { padding-inline: var(--side) calc(var(--side) + 5px); } .g-monsters .mm-move { --side: 5px; padding-block: 2px 3px; font-size: 10.5px; line-height: 1.12; border-radius: 9px; border-width: 2px; } .g-monsters .mm-move__name, .g-monsters .mm-move.is-long .mm-move__name { display: none; }
+  .g-monsters .mm-side { gap: 3px; } .g-monsters .mm-mon { grid-template: minmax(0, 1fr) / var(--stand) minmax(0, 1fr); gap: 4px; } .g-monsters .is-theirs .mm-mon { grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--stand); } .g-monsters .is-theirs .mm-mon__body { grid-area: 1 / 2; cursor: pointer; } .g-monsters .is-theirs .mm-moves { grid-area: 1 / 1; }
+  .g-monsters .mm-moves { grid-template-columns: minmax(0, 1fr); gap: 3px; align-content: center; } .g-monsters .mm-uses { --dot: 11px; } .g-monsters .is-theirs .mm-uses { left: auto; right: calc(var(--dot) / -2 - 1px); } .g-monsters .is-theirs .mm-move { padding-inline: var(--inset) calc(var(--inset) + 5px); } .g-monsters .mm-move { --inset: 5px; padding-block: 2px 3px; font-size: 10.5px; line-height: 1.12; border-radius: 9px; border-width: 2px; } .g-monsters .mm-move__name, .g-monsters .mm-move.is-long .mm-move__name { display: none; }
   /* the berries under the name, and the feet of the monster are free for its stock. One with many colours has the whole width for it */
-  .g-monsters .mm-mon__body { position: static; display: block; height: 100%; } .g-monsters .mm-stand { height: 100%; } .g-monsters .mm-mon .mm-rock { left: 0; width: 38%; height: 26px; bottom: 0; translate: none; } .g-monsters .is-theirs .mm-mon .mm-rock { left: auto; right: 0; }
-  .g-monsters .mm-mon .mm-stock { left: 0; width: calc(38% - 6px); bottom: 3px; translate: none; } .g-monsters .is-theirs .mm-mon .mm-stock { left: auto; right: 0; bottom: 3px; width: calc(38% - 6px); translate: none; } .g-monsters .mm-side .mm-mon .mm-stock:has(.mm-pile:nth-child(3)) { width: 97%; --gem: 12px; }
+  .g-monsters .mm-mon__body { position: static; display: block; height: 100%; } .g-monsters .mm-stand { height: 100%; } .g-monsters .mm-mon .mm-rock { left: 0; width: var(--stand); height: 26px; bottom: 0; translate: none; } .g-monsters .is-theirs .mm-mon .mm-rock { left: auto; right: 0; }
+  .g-monsters .mm-mon .mm-stock { left: 0; width: calc(var(--stand) - 6px); bottom: 3px; translate: none; } .g-monsters .is-theirs .mm-mon .mm-stock { left: auto; right: 0; bottom: 3px; width: calc(var(--stand) - 6px); translate: none; } .g-monsters .mm-side .mm-mon .mm-stock:has(.mm-pile:nth-child(3)) { width: 97%; --gem: 12px; }
   .g-monsters .mm-mon__name { font-size: 11.5px; } .g-monsters .mm-moves { align-self: start; margin-top: 6px; }
   .g-monsters .mm-frost { grid-area: 1 / 1 / 2 / 2; inset: auto 4px -8px auto; translate: none; } .g-monsters .mm-frost .mm-chip { flex-direction: row; width: auto; height: 20px; padding: 0 8px 0 5px; } .g-monsters .mm-frost .mm-chip > i { width: 16px; height: 16px; }
-  .g-monsters .mm-evolve, .g-monsters .is-theirs .mm-evolve { position: absolute; left: 0; right: auto; top: 14px; margin: 0; padding: 1px 6px 2px; } .g-monsters .mm-side .mm-mon .mm-evolve { max-width: 38%; } .g-monsters .is-theirs .mm-evolve { left: auto; right: 0; } .g-monsters .mm-evolve__words, .g-monsters .mm-mon[data-form="2"] .mm-evolve { display: none; }
+  .g-monsters .mm-evolve, .g-monsters .is-theirs .mm-evolve { position: absolute; left: 0; right: auto; top: 14px; margin: 0; padding: 1px 6px 2px; } .g-monsters .mm-side .mm-mon .mm-evolve { max-width: var(--stand); } .g-monsters .is-theirs .mm-evolve { left: auto; right: 0; } .g-monsters .mm-evolve__words, .g-monsters .mm-mon[data-form="2"] .mm-evolve { display: none; }
   .g-monsters .mm-mon__name { overflow: visible; } .g-monsters .mm-each { position: absolute; left: 3px; top: 100%; } .g-monsters .is-theirs .mm-each { left: auto; right: 3px; } /* below the name, or it would lie on the moves. What the next evolution costs is below that */
   .g-monsters .mm-mon:has(.mm-each:not(:empty)) .mm-evolve { top: 34px; }
   .g-monsters .mm-pick { padding: 4px 8px; gap: 4px; grid-template-rows: auto minmax(0, 1fr); } .g-monsters .mm-slot { width: 32px; height: 32px; } .g-monsters .mm-pick header { min-height: 0; flex-wrap: nowrap; } .g-monsters .mm-pick header > * { flex: none; max-width: 34cqw; } .g-monsters .mm-pick .mm-venue { flex: 0 1 auto; min-width: 0; max-width: none; } .g-monsters .mm-venue .mm-more { top: -.2em; } /* its words wrap, so that all of it stays in one row and the pictures keep their height */
@@ -600,16 +613,16 @@
   .g-monsters[data-turn="over"] .mm-dock { width: auto; min-width: 0; }
   .g-monsters.mm[data-turn="over"] .mm-side .mm-mon { grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .g-monsters[data-turn="over"] .mm-side .mm-mon__body { grid-area: 1 / 1; }
 }
-@container monsters (min-width: 560px) and (max-height: 335px) { .g-monsters .mm-battle { --move: 34px; } .g-monsters .mm-moves { margin-top: 1px; } .g-monsters .mm-move { padding-block: 1px 2px; } }
+@container monsters (min-width: 560px) and (max-height: 335px) { .g-monsters .mm-battle { --move: 34px; } .g-monsters:not([data-turn="over"]) .mm-side { grid-template-rows: repeat(2, minmax(min-content, 1fr)); } .g-monsters .mm-moves { margin-top: 1px; } .g-monsters .mm-move { padding-block: 1px 2px; } } /* whoever has long moves gets more of the height */
+@container monsters (min-width: 560px) and (max-width: 660px) and (max-height: 335px) { .g-monsters .mm-battle { --stand: 34.5%; } .g-monsters .mm-moves { gap: 2px; } .g-monsters .mm-move { padding-block: 0 1px; line-height: 1.05; } .g-monsters .mm-evolve { --mark: 8.6px; padding-inline: 3px; } .g-monsters .mm-signs:has(.mm-chip:nth-child(6)) .mm-chip:not(.is-burn, .is-slow) { width: 18px; } .g-monsters .mm-offer .mm-price b { font-size: 12px; } .g-monsters .mm-offer .mm-price b svg { width: 12px; height: 12px; } .g-monsters .mm-offer .mm-price.is-all i { width: 12px; margin-right: -2px; } }
 @container monsters (min-width: 560px) and (max-width: 760px) and (max-height: 335px) { .g-monsters .mm-pick header { display: grid; grid-template: auto auto / auto minmax(0, 1fr); justify-items: start; gap: 4px 14px; } .g-monsters .mm-pick .mm-venue { grid-area: 1 / 2 / 3 / 3; justify-self: center; } .g-monsters .mm-slot { width: 28px; height: 28px; } }
 @container monsters (min-width: 560px) and (max-width: 720px) and (max-height: 479px) { .g-monsters[data-turn="over"] .mm-battle { --result: 146px; } }
 @container monsters (min-width: 560px) and (max-width: 760px) and (max-height: 479px) { .g-monsters .mm-crown .mm-plate { --size: 18px; --least: 16px; }
   .g-monsters .mm-mon__name { font-size: 10.6px; } .g-monsters .mm-each { font-size: 1em; } .g-monsters .mm-offer .mm-gems-of { display: none; } } /* the prices show them, too */
 /* the sign of berries that heal, beside many others */
 @container monsters (min-width: 560px) and (max-width: 760px) and (max-height: 479px) { .g-monsters .mm-hud:has(.is-health):has(.mm-chip:nth-child(2)) .mm-hud__name, .g-monsters .mm-hud:has(.mm-chip:nth-child(3)) .is-health b { display: none; } .g-monsters .mm-hud:has(.is-health):has(.mm-chip:nth-child(3)) :is(.mm-hud__line, .mm-signs) { gap: 3px; } .g-monsters .mm-hud:has(.is-health) .mm-signs:has(.mm-chip:nth-child(5)) { gap: 1px; margin-right: -1px; } }
-@container monsters (min-width: 560px) and (max-width: 639px) and (min-height: 480px) { .g-monsters .mm-evolve__words .is-old { display: none; } .g-monsters .mm-move.is-long { font-size: 11.5px; line-height: 1.1; } } /* three lines have to fit */
-@container monsters (min-width: 560px) and (max-width: 639px) and (min-height: 600px) { .g-monsters .mm-move.is-long { --mark: 11px; gap: 0; padding-block: 2px; font-size: 11px; line-height: 1.09; } }
-@container monsters (min-width: 640px) and (max-width: 659px) and (min-height: 600px) { .g-monsters .mm-evolve__words .is-old { display: none; } }
+@container monsters (min-width: 560px) and (max-width: 639px) and (min-height: 480px) { .g-monsters .mm-evolve__words .is-old { display: none; } .g-monsters .mm-move { font-size: 11.5px; line-height: 1.1; } } /* three lines have to fit. All moves get the same letters: with smaller ones a long text could fit into one line, count as short, and get the large ones back */
+@container monsters (min-width: 560px) and (max-width: 659px) and (min-height: 600px) { .g-monsters .mm-evolve__words .is-old { display: none; } .g-monsters .mm-move { font-size: 11px; line-height: 1.09; } .g-monsters .mm-move.is-long { --mark: 11px; gap: 0; padding-block: 2px; } }
 /* a small square beside an open chat */
 @container monsters (min-width: 560px) and (max-width: 639px) and (min-height: 480px) and (max-height: 599px) {
   .g-monsters .mm-crown { gap: 5px; } .g-monsters .mm-crown .mm-plate { --least: 17px; } .g-monsters .mm-battle { --beside: max(42%, 78px); }
@@ -635,7 +648,7 @@
 .g-monsters .mm-act:is(.is-ice, .is-stand) { margin: 0 -4px; padding: 0 4px; border-radius: 9px; background: linear-gradient(90deg, #1f5f86, #372e70); } .g-monsters .mm-act.is-stand { background: linear-gradient(90deg, #7b5a1c, #372e70); } .g-monsters .mm-act:is(.is-ice, .is-stand) > .mm-act__gem { width: 22px; height: 22px; margin-inline: 7px 9px; color: #d6f6ff; } .g-monsters .mm-act.is-stand > .mm-act__gem { color: #ffd75e; }
 .g-monsters .mm-act__to { flex: none; width: 0; height: 0; border: 5px solid transparent; border-left: 7px solid #ffc3dc; border-right: 0; }
 .g-monsters .mm-sum { display: inline-flex; align-items: center; gap: 2px; font: 800 15px/1 var(--font-display); color: #ffe14d; white-space: nowrap; } .g-monsters .mm-sum i { width: 14px; height: 14px; }
-.g-monsters .mm-sum.is-heal { color: #a6f58b; } .g-monsters .mm-sum.is-block { color: #9fd0ff; } .g-monsters .mm-sum.is-own { color: #ff9a86; } .g-monsters .mm-sum.is-berry { color: #ffc3dc; } .g-monsters .mm-sum.is-drain { color: var(--soft); }
+.g-monsters .mm-given { display: inline-flex; align-items: center; } .g-monsters .mm-sum.is-heal { color: #a6f58b; } .g-monsters .mm-sum.is-block { color: #9fd0ff; } .g-monsters .mm-sum.is-own { color: #ff9a86; } .g-monsters .mm-sum.is-berry { color: #ffc3dc; } .g-monsters .mm-sum.is-drain { color: var(--soft); }
 @container frame (min-width: 1100px) { .g-monsters .mm-history { position: relative; inset: auto; flex: none; width: clamp(256px, 21cqw, 340px); box-shadow: inset 2px 0 0 var(--edge); } }
 
 /* ---------------------------------------------------------------- effects */
@@ -643,12 +656,12 @@
 .g-monsters .mm-pops { position: absolute; inset: 0; z-index: 16; overflow: hidden; pointer-events: none; }
 .g-monsters .mm-num, .g-monsters .mm-cut__name, .g-monsters .mm-bloom__name { font-family: var(--font-display); font-weight: 800; paint-order: stroke fill; -webkit-text-stroke: .16em var(--ink); }
 .g-monsters .mm-num { position: absolute; transform: translate(-50%, -100%); display: inline-flex; align-items: center; gap: 3px; font-size: clamp(26px, 6.4cqmin, 58px); line-height: 1; color: #fff; white-space: nowrap; } .g-monsters .mm-num.is-down { transform: translate(-50%, 42%); }
-.g-monsters .mm-num.is-hurt { color: #ffe14d; } .g-monsters .mm-num.is-own { color: #ff9a86; font-size: clamp(20px, 5cqmin, 42px); } .g-monsters .mm-num.is-heal { color: #a6f58b; } .g-monsters .mm-num.is-block { color: #9fd0ff; font-size: clamp(20px, 4.6cqmin, 40px); }
+.g-monsters .mm-num.is-hurt { color: #ffe14d; } .g-monsters .mm-num.is-own { color: #ff9a86; font-size: clamp(20px, 5cqmin, 42px); } .g-monsters .mm-num.is-heal { color: #a6f58b; } .g-monsters .mm-num.is-block { color: #9fd0ff; font-size: clamp(20px, 4.6cqmin, 40px); } .g-monsters .mm-num.is-spikes { color: #ffd98a; font-size: clamp(20px, 4.6cqmin, 40px); }
 .g-monsters .mm-num.is-drain { color: #d6c8ff; font-size: clamp(20px, 4.4cqmin, 38px); } .g-monsters .mm-num.is-charge { font-size: clamp(28px, 6cqmin, 54px); } .g-monsters .mm-num i { width: .9em; height: .9em; filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink)); }
 .g-monsters .mm-num.is-fire { color: #ffb12e; } .g-monsters .mm-num.is-great { font-size: clamp(44px, 12cqmin, 108px); z-index: 1; }
 /* one number for a whole row of hits, and how many there were. It stands in front of the monster while they land */
 .g-monsters .mm-num.is-sum { transform: translate(-50%, -50%); z-index: 1; flex-direction: column; gap: 0; font-size: calc(var(--size, 1) * clamp(34px, 8.6cqmin, 78px)); font-variant-numeric: tabular-nums; } .g-monsters .mm-num.is-sum small { font-size: .42em; line-height: 1.05; color: #fff; } .g-monsters .mm-num.is-sum:is(.is-block, .is-own) { font-size: clamp(22px, 5.4cqmin, 46px); }
-.g-monsters .mm-num.is-words { transform: translate(-50%, -50%); width: max-content; font-size: clamp(30px, 8cqmin, 72px); line-height: 1.04; white-space: normal; text-align: center; text-wrap: balance; } .g-monsters .mm-num.is-again { color: #e2ccff; } .g-monsters .mm-num.is-storm { color: #ffe14d; } .g-monsters .mm-num.is-leaf { color: #c8f59a; } .g-monsters .mm-num.is-held { color: #c3ddff; } .g-monsters .mm-num.is-last { color: #ffd75e; font-size: clamp(38px, 11cqmin, 96px); } .g-monsters .mm-num.is-frost { color: #eafaff; font-size: clamp(38px, 11cqmin, 96px); text-shadow: 0 0 .5em #6fd0ff; } .g-monsters .mm-num.is-many { font-size: clamp(56px, 17cqmin, 150px); } .g-monsters .mm-num.is-double { font-size: clamp(70px, 24cqmin, 200px); color: #ffe14d; }
+.g-monsters .mm-num.is-words { transform: translate(-50%, -50%); width: max-content; font-size: clamp(30px, 8cqmin, 72px); line-height: 1.04; white-space: normal; text-align: center; text-wrap: balance; } .g-monsters .mm-num.is-again { color: #e2ccff; } .g-monsters .mm-num:is(.is-storm, .is-tick) { color: #ffe14d; } .g-monsters .mm-num.is-leaf { color: #c8f59a; } .g-monsters .mm-num.is-held { color: #c3ddff; } .g-monsters .mm-num.is-last { color: #ffd75e; font-size: clamp(38px, 11cqmin, 96px); } .g-monsters .mm-num.is-frost { color: #eafaff; font-size: clamp(38px, 11cqmin, 96px); text-shadow: 0 0 .5em #6fd0ff; } .g-monsters .mm-num.is-many { font-size: clamp(56px, 17cqmin, 150px); } .g-monsters .mm-num.is-double { font-size: clamp(70px, 24cqmin, 200px); color: #ffe14d; }
 .g-monsters .mm-call { position: absolute; transform: translate(-50%, -50%); padding: 3px 14px 5px; border: 3px solid var(--ink); border-radius: 12px; background: linear-gradient(var(--tone), var(--tone-dark)); font: 750 clamp(15px, 2.6cqmin, 24px)/1.15 var(--font-display); white-space: nowrap; text-shadow: 0 1px 3px var(--ink); }
 .g-monsters .mm-curtain { position: absolute; inset: 0; z-index: 12; overflow: hidden; pointer-events: none; }
 .g-monsters .mm-curtain.is-dark { background: rgb(9 7 28 / .82); } .g-monsters .mm-curtain.is-dim { background: radial-gradient(75cqw 46cqh at 50% 50%, rgb(9 7 28 / .74), rgb(9 7 28 / .34)); }
@@ -714,6 +727,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .g-monsters *, .g-monsters *::before, .g-monsters *::after { animation: none !important; transition: none !important; }
-  /* nothing bursts or flies there, so a frame says which gems it is about */
+  /* nothing bursts or flies there, so a frame says which gems it is about, and what is only washed away fades */
+  .g-monsters .mm-gem.is-gone .mm-g { opacity: .28; }
   .g-monsters .mm-gem.is-match { z-index: 1; } .g-monsters .mm-gem.is-match::before { content: ''; position: absolute; inset: 4%; border-radius: 26%; background: color-mix(in srgb, var(--light) 20%, transparent); box-shadow: 0 0 0 3px var(--light), 0 0 0 5px var(--ink); }
 }
