@@ -3,204 +3,224 @@
 //
 // names   its three forms
 // moves   the quick one and the big one. Both are paid from the same charge.
-//           cost  gems by letter: F fire, W water, L leaf, E electric, C cosmic
+//           cost  gems by letter: F fire, W water, L leaf, E electric, C cosmic. `most`: of the colour it has the most of at that moment
+//           all   it always takes all the charge there is, and `cost` is the least it needs
 //           does  effects from effects.js
 //           fx    what it looks like, a name from fx.js
-// evolve  what happens once when it evolves for the first time
-// every   what its last form brings when it evolves again, and from then on at the start of every turn of its own. It needs a sign in signs.js
+// evolve  what its two evolutions bring, each any mixture of these. What the first one brings goes on after the second
+//           once    effects that happen when it evolves
+//           every   effects that come then, and from then on at the start of every turn of its own. They need a sign in signs.js
+//           later   they begin with its next turn
+//           ends    they come as a turn ends, and not as it begins
+//           always  what is different from then on: a stronger or another move, more room for charge. See ALWAYS in effects.js
+// store   how much charge it can keep if that is more than its big move costs
+//
+// A number can depend on the moment, for example { base: 4, plus: 3, per: 'charge' }: see PER in effects.js. `from`, in a lasting effect of a move: so much
+// of it is there from the start of the battle, and every use adds to that.
 import { COLOURS } from './board.js';
+import { ALWAYS, kindOf } from './effects.js';
 
 export const ROSTER = {
   cinderpaw: {
     names: ['Cinderpaw', 'Bruinder', 'Ursuvius'],
     moves: [
-      { name: 'Magma Maul', cost: { F: 5 }, does: [{ hit: 8 }, { next: 5 }], fx: 'claws' },
-      { name: 'Volcano Slam', cost: { F: 8 }, does: [{ hit: 29 }, { clear: 'column' }], fx: 'eruption' },
+      { name: 'Magma Maul', cost: { F: 4 }, does: [{ hit: 3, times: 2, each: [{ burn: 2 }] }], fx: 'slam' },
+      { name: 'Volcano Slam', cost: { F: 7 }, does: [{ hit: 29 }, { clear: 'column' }], fx: 'eruption' },
     ],
-    evolve: [{ max: 30 }],
-    every: [{ burn: 7, turns: 1 }],
+    evolve: [{ once: [{ grows: 1 }] }, { once: [{ sparks: 1 }] }],
   },
   finlet: {
     names: ['Finlet', 'Sharkour', 'Tidalodon'],
     moves: [
-      { name: 'Toothy Nip', cost: { W: 4 }, does: [{ hit: 9 }], fx: 'bite' },
-      { name: 'Tidal Chomp', cost: { W: 9 }, does: [{ hit: 24 }, { clear: 'bottom' }], fx: 'wave' },
+      { name: 'Toothy Nip', cost: { W: 3 }, does: [{ hit: 5 }, { paint: 'W', n: 1, low: 1 }], fx: 'nip' },
+      { name: 'Tidal Chomp', cost: { W: 8 }, does: [{ hit: { base: 0, plus: 7, per: 'W', low: 1 } }, { clear: 'bottom', low: 1 }], fx: 'tide' },
     ],
-    evolve: [{ paint: 'W', n: 5 }],
-    every: [{ paint: 'W', n: 3 }],
+    evolve: [{ every: [{ paint: 'W', n: 1, low: 1 }] }, { once: [{ paint: 'W', n: 'all', low: 1 }], always: [{ more: 'low', by: 1, k: 1 }] }],
   },
   sporling: {
     names: ['Sporling', 'Truffighter', 'Mushogun'],
     moves: [
-      { name: 'Twig Slash', cost: { L: 3 }, does: [{ hit: 7 }], fx: 'slash' },
-      { name: 'Five Thorns', cost: { L: 9 }, does: [{ hit: 7, times: 5 }], fx: 'thorns' },
+      { name: 'Boot Camp', cost: { L: 2 }, does: [{ hit: 1, each: [{ paint: 'L', n: 1 }] }], fx: 'drill' },
+      { name: 'Thorn Volley', cost: { L: 10 }, does: [{ hit: 7, times: 3 }], fx: 'thorns' },
     ],
-    evolve: [{ repeat: 2 }],
-    every: [{ paint: 'L', n: 3 }],
+    evolve: [{ always: [{ more: 'times', by: 2 }] }, { always: [{ more: 'times', plus: 1, per: 'L', of: 2, k: 1 }] }],
   },
   coilbit: {
     names: ['Coilbit', 'Scarabolt', 'Coilossus'],
     moves: [
-      { name: 'Static Shell', cost: { E: 3 }, does: [{ hit: 4 }, { shield: 10 }], fx: 'arc' },
-      { name: 'Coil Cannon', cost: { E: 10 }, does: [{ hit: 42 }], fx: 'cannon' },
+      { name: 'Static Shell', cost: { E: 4 }, does: [{ hit: 4 }, { shield: 12 }], fx: 'arc' },
+      { name: 'Coil Cannon', cost: { E: 10 }, does: [{ hit: 46 }], fx: 'cannon' },
     ],
-    evolve: [{ fill: true }],
-    every: [{ charge: 1 }],
+    evolve: [{ every: [{ charge: 1 }] }, { once: [{ tap: 'E' }] }], // `tap` works in `every` as well
   },
   nebkit: {
     names: ['Nebkit', 'Prowlaris', 'Constellion'],
     moves: [
-      { name: 'Star Scratch', cost: { C: 4 }, does: [{ hit: 8 }], fx: 'claws' },
-      { name: 'Comet Call', cost: { C: 8 }, does: [{ hit: 20 }, { clear: 'random', n: 4 }], fx: 'comet' },
+      { name: 'Star Scratch', cost: { E: 4, C: 2 }, does: [{ hit: 3, times: { base: 1, plus: 1, per: 'used' }, streak: true }], fx: 'scratch' }, // without `streak` it goes on for the whole battle
+      { name: 'Comet Call', cost: { C: 12 }, does: [{ hit: 26 }, { clear: 'colour', gem: 'E' }], fx: 'comet' },
     ],
-    evolve: [{ again: true }],
-    every: [{ clear: 'random', n: 3 }],
+    evolve: [{ every: [{ clear: 'some', n: 2 }] }, { once: [{ again: true }] }],
   },
   fusling: {
     names: ['Fusling', 'Dynadder', 'Bombaclat'],
     moves: [
-      { name: 'Fizz Bite', cost: { F: 2, E: 2 }, does: [{ hit: 5, times: 2 }], fx: 'bite' },
-      { name: 'Kaboom', cost: { F: 5, E: 5 }, does: [{ hit: 36 }, { self: 8 }], fx: 'bomb' },
+      { name: 'Fizz Bite', cost: { F: 2, E: 2 }, does: [{ self: 4 }, { hit: 5, times: 2 }, { burn: 2 }], fx: 'fizz' },
+      { name: 'Kaboom', cost: { F: 5, E: 5 }, does: [{ self: 8 }, { burn: { base: 5, plus: 1, per: 'missing', of: 30 } }, { hit: 20 }], fx: 'kaboom' }, // burn first, so that the card knows how much
     ],
-    evolve: [{ hit: 28 }],
-    every: [{ blast: 6 }],
+    evolve: [{ every: [{ bleed: 4 }] }, { once: [{ stand: 25 }] }],
   },
   embercrow: {
     names: ['Embercrow', 'Rookindle', 'Ravenova'],
     moves: [
-      { name: 'Cheeky Peck', cost: { F: 3 }, does: [{ hit: 4, times: 2 }, { steal: 1 }], fx: 'peck' },
-      { name: 'Midnight Dive', cost: { F: 4, C: 4 }, does: [{ hit: 22 }, { burn: 5, turns: 3 }], fx: 'dive' },
+      { name: 'Cheeky Peck', cost: { F: 3 }, does: [{ hit: 2, times: 3 }, { steal: 1 }], fx: 'peck' },
+      { name: 'Midnight Dive', cost: { F: 5, C: 5 }, does: [{ burn: 5 }, { hit: { base: 0, plus: 1, per: 'burn' } }], fx: 'dive' },
     ],
-    evolve: [{ steal: 'all' }],
-    every: [{ steal: 2 }],
+    evolve: [{ every: [{ steal: 2 }] }, { once: [{ hot: 2 }], always: [{ more: 'hit', plus: 1, k: 1 }] }],
   },
   inkpip: {
     names: ['Inkpip', 'Tentadet', 'Octomiral'],
     moves: [
-      { name: 'Ink Squirt', cost: { W: 3, C: 2 }, does: [{ hit: 6 }, { drain: 2 }], fx: 'ink' },
-      { name: 'Anchor Drop', cost: { W: 6, C: 4 }, does: [{ hit: 12 }, { slow: 1 }], fx: 'anchor' },
+      { name: 'Ink Squirt', cost: { W: 4 }, does: [{ hit: 6 }, { drain: 2 }], fx: 'ink' },
+      { name: 'Anchor Drop', cost: { W: 10, C: 10 }, does: [{ hit: 32 }, { slow: 1 }], fx: 'anchor' },
     ],
-    evolve: [{ drain: 'all' }],
-    every: [{ drain: 4 }],
+    evolve: [{ every: [{ drain: 2, keep: true }] }, { once: [{ drain: 'all', keep: true }] }],
   },
   twigator: {
     names: ['Twigator', 'Loggerjaw', 'Evergator'],
     moves: [
-      { name: 'Bark Bite', cost: { L: 4 }, does: [{ hit: 10 }], fx: 'bite' },
-      { name: 'Log Roll', cost: { L: 8 }, does: [{ hit: 25, plus: 'shield' }, { clear: 'rows', n: 1 }], fx: 'log' },
+      { name: 'Bark Bite', cost: { L: 4 }, does: [{ hit: { base: 0, plus: 7, per: 'max' } }], fx: 'bark' },
+      { name: 'Log Roll', cost: { L: 8 }, does: [{ hit: 28 }, { clear: 'rows', n: 1 }], fx: 'log' },
     ],
-    evolve: [{ heal: 35 }],
-    every: [{ heal: 8 }],
+    evolve: [{ every: [{ max: 6 }] }, { once: [{ max: { base: 0, plus: 1, per: 'gained' } }] }],
   },
   voltray: {
     names: ['Voltray', 'Mantamp', 'Tempestray'],
     moves: [
-      { name: 'Tail Zap', cost: { E: 3 }, does: [{ hit: 2, times: 3 }], fx: 'bolt' },
-      { name: 'Storm Glide', cost: { E: 5, W: 4 }, does: [{ hit: 26 }], fx: 'storm' },
+      { name: 'Tail Zap', cost: { E: 6 }, does: [{ zaps: 1, from: 1 }], fx: 'zap' },
+      { name: 'Storm Glide', cost: { E: 8, W: 8 }, does: [{ hit: { base: 16, plus: 2, per: 'matched' } }], fx: 'storm' },
     ],
-    evolve: [{ swaps: 1 }],
-    every: [{ swaps: 1 }],
+    evolve: [{ once: [{ swaps: 1 }, { zaps: 1 }] }, { every: [{ swaps: 1 }], later: true }],
   },
   tockling: {
     names: ['Tockling', 'Quarthoot', 'Eternowl'],
     moves: [
-      { name: 'Turn Back', cost: { C: 4 }, does: [{ payback: 10 }], fx: 'clock' },
-      { name: 'Overtime', cost: { C: 11 }, does: [{ again: true }], fx: 'clock' },
+      { name: 'Spike', cost: { C: 5 }, does: [{ spikes: 3 }], fx: 'spikes' },
+      { name: 'Overtime', cost: { C: 9 }, does: [{ again: true }], fx: 'clock' },
     ],
-    evolve: [{ rewind: 3 }],
-    every: [{ payback: 3 }],
+    evolve: [{ every: [{ blast: { base: 0, plus: 1, per: 'spikes' } }] }, { once: [{ rewind: 3 }] }],
   },
   snipkin: {
     names: ['Snipkin', 'Clawdel', 'Crabelot'],
     moves: [
       { name: 'Sand Wall', cost: { W: 2, L: 2 }, does: [{ shield: 11 }], fx: 'wall' },
-      { name: 'Castle Crush', cost: { W: 4, L: 4 }, does: [{ hit: 10, plus: 'shield' }], fx: 'crush' },
+      { name: 'Castle Crush', cost: { W: 4, L: 4 }, does: [{ hit: { base: 10, plus: 1, per: 'shield' } }], fx: 'crush' },
     ],
-    evolve: [{ shield: 25 }],
-    every: [{ shield: 6 }],
+    evolve: [{ every: [{ shield: 5 }] }, { once: [{ bridge: true }] }],
   },
   snaplet: {
     names: ['Snaplet', 'Chomposy', 'Gargantulip'],
     moves: [
-      { name: 'Nibble', cost: { L: 3 }, does: [{ hit: 4, leech: 3 }], fx: 'bite' },
-      { name: 'Triple Snap', cost: { L: 4, C: 3 }, does: [{ hit: 6, times: 3, leech: 3 }], fx: 'snap' },
+      { name: 'Nibble', cost: { L: 3 }, does: [{ hit: 4, each: [{ heal: 3 }] }], fx: 'bite' },
+      { name: 'Triple Snap', cost: { L: 4, C: 3 }, does: [{ hit: 7, times: 3, each: [{ heal: 4 }] }], fx: 'snap' },
     ],
-    evolve: [{ repeat: 3 }],
-    every: [{ max: 8 }],
+    evolve: [{ always: [{ more: 'times', by: 2, k: 0 }] }, { always: [{ more: 'heal', by: 4 }] }],
   },
   beatkin: {
     names: ['Beatkin', 'Grooveti', 'Decibeast'],
     moves: [
-      { name: 'Bass Drop', cost: { E: 3 }, does: [{ hit: 5, grow: 1 }], fx: 'sonic' },
-      { name: 'Encore', cost: { E: 4, L: 2 }, does: [{ echo: true }], fx: 'encore' },
+      { name: 'Bass Drop', cost: { L: 2 }, does: [{ heal: 11 }], fx: 'bass' },
+      { name: 'Encore', cost: { E: 3, L: 3 }, does: [{ echo: true }], fx: 'encore' },
     ],
-    evolve: [{ double: true }],
-    every: [{ next: 4 }],
+    evolve: [{ always: [{ more: 'heal', by: 8, k: 0 }] }, { once: [{ double: true }] }],
   },
   prismite: {
     names: ['Prismite', 'Shardrake', 'Kaleidragon'],
     moves: [
-      { name: 'Glint', cost: { F: 1, W: 1, L: 1, E: 1, C: 1 }, does: [{ hit: 4 }], fx: 'glint' },
+      { name: 'Glint', cost: { most: 3 }, does: [{ trade: 2 }], fx: 'glint' },
       { name: 'Full Spectrum', cost: { F: 3, W: 3, L: 3, E: 3, C: 3 }, does: [{ hit: 25 }], fx: 'spectrum' },
     ],
-    evolve: [{ paint: '*', n: 4 }],
-    every: [{ paint: '*', n: 1 }],
+    evolve: [{ always: [{ store: 2 }] }, { once: [{ paint: '*', n: 4 }], every: [{ paint: '*', n: 1 }], later: true }],
   },
   voidling: {
     names: ['Voidling', 'Gulpulsar', 'Oblivore'],
     moves: [
-      { name: 'Gulp', cost: { C: 6 }, does: [{ hit: 9 }, { clear: 'area', n: 2 }], fx: 'hole' },
-      { name: 'Event Horizon', cost: { C: 12 }, does: [{ hit: 4, feast: 2 }], fx: 'horizon' },
+      { name: 'Gulp', cost: { C: 3 }, does: [{ clear: 'area', n: 2, gem: 'C' }], fx: 'hole' },
+      { name: 'Event Horizon', cost: { C: 6 }, all: true, does: [{ hit: { base: 10, plus: 3, per: 'charge' } }], fx: 'horizon' },
     ],
-    evolve: [{ clear: 'colour', gem: 'C' }],
-    every: [{ clear: 'random', n: 4 }],
+    evolve: [{ every: [{ clear: 'some', n: 1, gem: 'C' }] }, { once: [{ clear: 'colour', gem: 'C' }], always: [{ more: 'hit', plus: 1, k: 1 }] }],
+    store: { C: 30 },
   },
   narlet: {
     names: ['Narlet', 'Jousticle', 'Excalibrine'],
     moves: [
-      { name: 'Cold Front', cost: { W: 3 }, does: [{ hit: 2, times: 3 }, { freeze: 5 }], fx: 'shards' },
-      { name: 'Frost Charge', cost: { W: 9 }, does: [{ hit: 25, pierce: true }], fx: 'lance' },
+      { name: 'Cold Front', cost: { W: 3 }, does: [{ hit: 4, times: 2 }, { freeze: 5 }], fx: 'shards' },
+      { name: 'Frost Charge', cost: { W: 9 }, does: [{ hit: { base: 24, plus: 2, per: 'ice' }, pierce: true }, { clear: 'ice' }], fx: 'lance' },
     ],
-    evolve: [{ shield: 12 }, { hold: 2 }],
-    every: [{ shield: 4 }],
+    evolve: [{ every: [{ freeze: 3 }], ends: true }, { once: [{ hold: 1 }, { firm: true }] }],
   },
   kilnling: {
     names: ['Kilnling', 'Stovine', 'Crucibull'],
     moves: [
-      { name: 'Stoke', cost: { F: 3 }, does: [{ next: 6 }], fx: 'stoke' },
-      { name: 'Furnace Ram', cost: { F: 5, L: 3 }, does: [{ hit: 22 }], fx: 'ram' },
+      { name: 'Stoke', cost: { F: 3 }, does: [{ next: 8 }], fx: 'stoke' },
+      { name: 'Furnace Blast', cost: { F: 3, L: 3 }, does: [{ burn: { base: 0, plus: 1, per: 'bonus' }, spend: true }], fx: 'furnace' },
     ],
-    evolve: [{ max: 15 }, { rage: 3 }],
-    every: [{ rage: 2 }],
+    evolve: [{ once: [{ rage: 4 }] }, { once: [{ max: 20 }], every: [{ rage: 3 }] }],
   },
 };
 
 export const IDS = Object.keys(ROSTER);
 export const isMonster = (id) => typeof id === 'string' && Object.hasOwn(ROSTER, id);
+/** The forms of a monster: `mon.evolved` counts how often it has evolved. */
+export const LAST_FORM = 2;
 
 // ---- worked out once from the entries above
 
 for (const m of Object.values(ROSTER)) {
-  /** A full charge: enough of each colour for the dearer move. It can have any number of them. */
+  /** The dearer price of each colour: with that much it can pay for either move. */
   m.full = {};
   for (const g of COLOURS) {
     const most = Math.max(...m.moves.map(({ cost }) => cost[g] ?? 0));
     if (most) m.full[g] = most;
   }
   m.gems = Object.keys(m.full);
+  m.streak = m.moves.some(({ does }) => does.some((e) => e.streak));
+  m.evolve = m.evolve.map(({ once = [], every = [], always = [], later = false, ends = false }) => ({ once, every, always, later, ends }));
+  /** What it is in each of its forms: both moves, what comes every turn as [{ form, does, ends }], how much charge it can keep, and how many times as much both of its team can because of it. */
+  let now = { moves: m.moves, every: [], store: { ...m.full, ...m.store }, room: 1 };
+  m.forms = [now, ...m.evolve.map(({ every, always, ends }, i) => { now = always.reduce((form, u) => ALWAYS[kindOf(u, ALWAYS)].on(form, u), { ...now, every: every.length ? [...now.every, { form: i + 1, does: every, ends }] : now.every }); return now; })];
 }
 
-/** What a monster pays for a move, as { F: 4 }, or null if it cannot right now. */
+// ---- a monster as it is right now. Each of these takes { id, evolved, used, charge } as it is in the state. While choosing, the id is enough
+
+const formOf = ({ id, evolved = 0 }) => ROSTER[id].forms[evolved] ?? ROSTER[id].forms[0];
+/** Its two moves, with everything that evolving has changed. */
+export const movesOf = (mon) => formOf(mon).moves;
+/** What a move does. */
+export const effectsOf = (mon, k) => movesOf(mon)[k].does;
+/** What its evolutions bring every turn, as [{ form, does, ends }]. */
+export const everyOf = (mon) => formOf(mon).every;
+/** How much charge of every colour it can keep on its own, and how many times as much together with this team. See `mostOf` in logic.js, which knows the arena as well. */
+export const storeOf = (mon) => formOf(mon).store;
+export const roomOf = (team) => team.reduce((n, mon) => n * formOf(mon).room, 1);
+
+/** The colours it has the most and the least of, the first one in the usual order if there are several. They are never the same. */
+function ends({ charge }) {
+  const all = Object.keys(charge), top = all.reduce((a, b) => (charge[b] > charge[a] ? b : a));
+  return [top, all.filter((g) => g !== top).reduce((a, b) => (charge[b] < charge[a] ? b : a))];
+}
+/**
+ * What a move asks for, whether it can be paid or not: `pay`, as { F: 4 }. `all`: at least that, and then everything there is. `health`: so much of that as
+ * well, but never the last of it. `get`: the charge it brings. While nobody has any charge, colours that depend on it are called `most` and `least`.
+ */
+export function askOf(mon, k) {
+  const { cost, all, does } = movesOf(mon)[k], health = does.find((e) => e.self)?.self;
+  if (!cost.most) return { pay: cost, ...(all && { all }), ...(health && { health }) };
+  const [from, to] = mon.charge ? ends(mon) : ['most', 'least'];
+  return { pay: { [from]: cost.most }, get: { [to]: does.find((e) => e.trade).trade } };
+}
+/** What it pays for a move, as { F: 4 }, or null if it cannot right now. */
 export function priceOf(mon, k) {
-  const { cost } = ROSTER[mon.id].moves[k];
-  return Object.entries(cost).every(([g, n]) => mon.charge[g] >= n) ? cost : null;
-}
-
-/** The forms of a monster: `mon.evolved` counts how often it has evolved. */
-export const LAST_FORM = 2;
-
-/** The effects of a move as they are now, with everything the monster has gained by evolving or by practice. */
-export function effectsOf({ id, evolved, used = 0 }, k) {
-  const { moves, evolve } = ROSTER[id], often = k === 0 && evolved ? evolve.find((e) => e.repeat)?.repeat ?? 1 : 1;
-  return moves[k].does.map((e) => (e.hit && (often > 1 || e.grow) ? { ...e, hit: e.hit + (e.grow ?? 0) * used, times: (e.times ?? 1) * often } : e));
+  const { pay, all } = askOf(mon, k);
+  if (!Object.entries(pay).every(([g, n]) => mon.charge[g] >= n)) return null;
+  return all ? Object.fromEntries(Object.keys(pay).map((g) => [g, mon.charge[g]])) : pay;
 }

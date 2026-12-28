@@ -1,5 +1,7 @@
 // The gem board: matching, falling, refilling. Pure, over a small array of numbers; the state keeps it as a string.
 export const W = 7, H = 6, CELLS = W * H;
+export const SWAPS = 2;               // in a turn
+export const LARGE = 4;               // a match of so many gems brings one more swap, and sets off the arena
 
 /** Fire, water, leaf, electric, cosmic: what moves are paid with. */
 export const COLOURS = ['F', 'W', 'L', 'E', 'C'];
@@ -7,7 +9,8 @@ export const BERRY = 'B';
 export const GEMS = [...COLOURS, BERRY];
 export const GEM_NAMES = { F: 'fire', W: 'water', L: 'leaf', E: 'electric', C: 'cosmic', B: 'berry', '*': 'rainbow' };
 export const RAINBOW = GEMS.length;   // counts as any gem
-export const ICE = 8;                 // added to a gem that cannot be swapped. It still falls and matches.
+export const ICE = 8;                 // added to a frozen gem: whoever it holds up cannot swap it, but it still falls and matches
+export const THIN = 16;               // added on top of that to ice that melts when this turn ends. The text of a board does not show it
 
 const CHARS = `${GEMS.join('')}*`;    // lower case: frozen
 const CODES = new Map([...CHARS].flatMap((char, i) => [[char.toLowerCase(), i + ICE], [char, i]]));
@@ -17,10 +20,12 @@ export function decode(text) {
   for (let i = 0; i < CELLS; i++) cells[i] = CODES.get(text[i]) ?? 0;
   return cells;
 }
-export const encode = (cells) => cells.map((c) => (c >= ICE ? CHARS[c - ICE].toLowerCase() : CHARS[c])).join('');
+export const encode = (cells) => cells.map((c) => (c >= ICE ? CHARS[c % ICE].toLowerCase() : CHARS[c])).join('');
 
-const plain = (c) => (c >= ICE ? c - ICE : c);
+const plain = (c) => (c >= ICE ? c % ICE : c);
 export const isFrozen = (c) => c >= ICE;
+/** The same board without its ice. */
+export const melted = (cells) => cells.map(plain);
 /** The gem in a cell as its letter; '*' for a rainbow gem. */
 export const gemAt = (cells, i) => CHARS[plain(cells[i])];
 

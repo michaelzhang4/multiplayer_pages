@@ -50,9 +50,10 @@ export function createTips({ root, id, draw, onHold }) {
     return { left: edge(Math.min, 'left') - r.left, right: edge(Math.max, 'right') - r.left, top: edge(Math.min, 'top') - r.top, bottom: edge(Math.max, 'bottom') - r.top };
   }
 
-  function place() {
+  function place(dense = false) {
     const { clear, beside, free } = known.get(shown);
     if (free) return leave(free());
+    box.classList.toggle('is-dense', dense);
     const at = area(shown), keep = clear ? area(clear()) : at, W = root.clientWidth, H = root.clientHeight, w = box.offsetWidth, h = box.offsetHeight;
     const cx = (at.left + at.right) / 2, cy = (at.top + at.bottom) / 2, into = (v, size, all) => Math.max(EDGE, Math.min(all - EDGE - size, v));
     const sides = {
@@ -62,7 +63,8 @@ export function createTips({ root, id, draw, onHold }) {
       left: { x: keep.left - GAP - w, y: into(cy - h / 2, h, H), room: keep.left - GAP - EDGE - w },
     };
     const order = beside ? ['right', 'left', 'above', 'below'] : ['above', 'below', 'right', 'left'];
-    const side = order.find((s) => sides[s].room >= 0) ?? order.reduce((a, b) => (sides[b].room > sides[a].room ? b : a));
+    const fits = order.find((s) => sides[s].room >= 0), side = fits ?? order.reduce((a, b) => (sides[b].room > sides[a].room ? b : a));
+    if (!fits && !dense) return place(true); // a very long one is written smaller
     const x = Math.round(into(sides[side].x, w, W)), y = Math.round(into(sides[side].y, h, H)), flat = side === 'above' || side === 'below';
     box.dataset.side = side;
     box.style.translate = `${x}px ${y}px`;
@@ -119,7 +121,7 @@ export function createTips({ root, id, draw, onHold }) {
     shown = null;
     box.hidden = true;
     box.style.maxWidth = '';
-    box.classList.remove('is-free', 'is-slim');
+    box.classList.remove('is-free', 'is-slim', 'is-dense');
     covers = false;
   }
 
