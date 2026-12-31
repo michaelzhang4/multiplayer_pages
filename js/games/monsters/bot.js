@@ -144,7 +144,7 @@ const prepared = (cells, many) => swaps(cells).find(([a, b]) => {
 });
 
 /** From so many seconds on it swaps no more, and ends its turn. With what is still going on by then, one turn in ten takes longer than 32, and one in a hundred longer than 40. */
-const LONG = 28, ENOUGH = 33;
+const LONG = 80, ENOUGH = 120;
 /** About how many seconds this turn has taken, from what the state knows of it: a few to begin with, three for each move and evolution, two for each time the arena was set off, and some for each match. */
 const soFar = ({ log, players, turn }) => 5 + sum(log.at(-1).acts, (a) => (a.kind === 'power' ? 2 * a.times : a.kind === 'every' ? 0 : 3.2)) + 0.6 * players[turn].matched;
 
